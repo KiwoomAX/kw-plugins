@@ -231,6 +231,82 @@ Assert 'managing-sandbox docs use no em dash' (-not (($sbText + $sbBackText) -ma
 $sbSelf = & python $sbPy --selfcheck 2>&1 | Out-String
 Assert 'sandbox.py --selfcheck passes' ($LASTEXITCODE -eq 0 -and $sbSelf -match 'selfcheck ok')
 
+Write-Host '--- linking-excel-to-winus ---'
+# Installs Power Query into the user's own workbook through Excel COM. The script decides nothing:
+# Claude writes the plan and the query files, the script runs them behind fixed guards.
+$leDir    = Join-Path $PluginDir 'skills/linking-excel-to-winus'
+$leMd     = Join-Path $leDir 'SKILL.md'
+$leRefs   = @('query-files.md', 'user-guide.md')
+$lePs     = Join-Path $leDir 'scripts/add_queries.ps1'
+$leTpls   = @('Cell', 'CellList', 'Ymd', 'FundCode', 'Periods', 'Gateway', 'series')
+Assert 'linking-excel-to-winus ships SKILL.md and add_queries.ps1' ((Test-Path $leMd) -and (Test-Path $lePs))
+foreach ($t in $leTpls) { Assert "linking-excel-to-winus ships templates/$t.pq" (Test-Path (Join-Path $leDir "templates/$t.pq")) }
+$leText = if (Test-Path $leMd) { [IO.File]::ReadAllText($leMd) } else { '' }
+foreach ($ref in $leRefs) {
+    Assert "linking-excel-to-winus ships $ref" (Test-Path (Join-Path $leDir $ref))
+    Assert "linking-excel-to-winus SKILL.md links $ref" ($leText -match [regex]::Escape("]($ref)"))
+}
+$leRefText = @($leRefs | ForEach-Object { $p = Join-Path $leDir $_; if (Test-Path $p) { [IO.File]::ReadAllText($p) } }) -join "`n"
+$lePsText  = if (Test-Path $lePs) { [IO.File]::ReadAllText($lePs) } else { '' }
+$leTplText = @{}
+foreach ($t in $leTpls) { $p = Join-Path $leDir "templates/$t.pq"; $leTplText[$t] = if (Test-Path $p) { [IO.File]::ReadAllText($p) } else { '' } }
+$leDocs = $leText + "`n" + $leRefText
+Assert 'linking-excel-to-winus frontmatter name matches the folder' (([regex]::Match($leText, '(?m)^name:\s*(\S+)\s*$')).Groups[1].Value -eq 'linking-excel-to-winus')
+Assert 'linking-excel-to-winus reference files carry no CLAUDE_SKILL_DIR' (-not ($leRefText -match 'CLAUDE_SKILL_DIR'))
+Assert 'linking-excel-to-winus calls the installer through CLAUDE_SKILL_DIR with Windows PowerShell' ($leText -match '(?m)^powershell -NoProfile -ExecutionPolicy Bypass -File "\$\{CLAUDE_SKILL_DIR\}/scripts/add_queries\.ps1"')
+Assert 'linking-excel-to-winus docs carry no build-history notes' (-not (($leDocs + $lePsText) -match '\b20\d\d-\d\d-\d\d\b|실측'))
+Assert 'linking-excel-to-winus docs use no em dash' (-not ($leDocs -match '—'))
+Assert 'linking-excel-to-winus sends the reader to searching-winus first' ($leText -match 'searching-winus 스킬을 먼저 연다')
+# Windows PowerShell 5.1 reads a BOM-less script as cp949 and breaks every Korean string in it.
+$leBom = if (Test-Path $lePs) { [IO.File]::ReadAllBytes($lePs)[0..2] } else { @() }
+Assert 'add_queries.ps1 carries a UTF-8 BOM' (($leBom -join ',') -eq '239,187,191')
+# kw-doc-formats:common: Quit() on an Excel the user already had open closes every document they had.
+$leBefore = $lePsText.IndexOf('$before = @(Get-Process EXCEL')
+$leNew    = $lePsText.IndexOf('New-Object -ComObject Excel.Application')
+$leAfter  = $lePsText.IndexOf('$after = @(Get-Process EXCEL')
+Assert 'add_queries.ps1 records EXCEL processes before and after starting Excel' ($leBefore -ge 0 -and $leBefore -lt $leNew -and $leNew -lt $leAfter)
+Assert 'add_queries.ps1 stops when it did not start a new Excel' ($lePsText -match '\$ours\.Count -ne 1 -or \$excel\.Workbooks\.Count -ne 0')
+Assert 'add_queries.ps1 quits only when no other workbook joined' (([regex]::Matches($lePsText, '\.Quit\(\)')).Count -eq 1 -and $lePsText -match 'if \(\$excel\.Workbooks\.Count -eq 0\) \{\s*\$excel\.Quit\(\)')
+Assert 'add_queries.ps1 backs up before opening the workbook' ($lePsText.IndexOf('Copy-Item -LiteralPath $Workbook') -ge 0 -and $lePsText.IndexOf('Copy-Item -LiteralPath $Workbook') -lt $lePsText.IndexOf('Workbooks.Open('))
+Assert 'add_queries.ps1 never prints the access key' (-not ($lePsText -match 'Write-(Output|Host)[^\r\n]*\$key|(?m)^\s*\$key\s*$'))
+Assert 'add_queries.ps1 runs no macro in the workbook' ($lePsText -match 'AutomationSecurity = 3')
+# The query files Claude writes reach DBGateway only through the Gateway template.
+Assert 'Gateway template keeps the error body and takes the address from the installer' ($leTplText['Gateway'] -match 'ManualStatusHandling' -and $leTplText['Gateway'] -match '\{\{GATEWAY_URL\}\}' -and -not ($leTplText['Gateway'] -match ':9101'))
+# Where the key lives is the user's choice; Gateway reads the key file first when the installer left its path.
+$leGw = $leTplText['Gateway']
+Assert 'Gateway template reads the key file before the key cell' ($leGw.IndexOf('Cell("접근키파일")') -ge 0 -and $leGw.IndexOf('Cell("접근키파일")') -lt $leGw.IndexOf('Cell("접근키")') -and $leGw -match 'File\.Contents')
+Assert 'add_queries.ps1 defaults to the DBGateway address' ($lePsText -match "DefaultGatewayUrl = 'http://192\.7\.9\.45:9101'")
+Assert 'Ymd template stops on anything that is not 8 digits' ($leTplText['Ymd'] -match 'Text\.Length\(Digits\) = 8' -and $leTplText['Ymd'] -match 'error Error\.Record')
+# Excel creates an empty table before the first refresh; without this guard the series query fails on it.
+Assert 'series template reads its own table and checks its columns first' ($leTplText['series'] -match 'Excel\.CurrentWorkbook' -and $leTplText['series'] -match 'Table\.HasColumns\(Old, DateColumn\)' -and $leTplText['series'] -match 'Periods\(')
+# -CheckOnly reads the plan and the query files without starting Excel.
+$leTmp = Join-Path ([IO.Path]::GetTempPath()) ('le-check-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $leTmp | Out-Null
+function Invoke-LeCheck([string]$query, [string]$queryJson, [string]$keyJson = '{"store": "cell"}') {
+    [IO.File]::WriteAllText((Join-Path $leTmp 'q.pq'), $query, [Text.UTF8Encoding]::new($false))
+    $keyPart = if ($keyJson) { "`"key`": $keyJson, " } else { '' }
+    [IO.File]::WriteAllText((Join-Path $leTmp 'plan.json'), "{$keyPart`"queries`": [$queryJson]}", [Text.UTF8Encoding]::new($false))
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $lePs -Workbook (Join-Path $leTmp 'x.xlsx') -Plan (Join-Path $leTmp 'plan.json') -CheckOnly | Out-Null
+    return $LASTEXITCODE
+}
+try {
+    Assert '-CheckOnly accepts a Gateway call' ((Invoke-LeCheck 'Gateway(7, [#"오늘" = "20261127"])' '{"name": "기준일조회", "file": "q.pq", "load": "connection"}') -eq 0)
+    Assert '-CheckOnly refuses Web.Contents in a query file' ((Invoke-LeCheck 'Web.Contents("http://x")' '{"name": "a", "file": "q.pq"}') -eq 2)
+    Assert '-CheckOnly refuses an access key in a query file' ((Invoke-LeCheck 'Gateway(7, [k = "kwam_x"])' '{"name": "a", "file": "q.pq"}') -eq 2)
+    Assert '-CheckOnly refuses an unfilled template' ((Invoke-LeCheck 'Gateway(<<쿼리 id>>, [])' '{"name": "a", "file": "q.pq"}') -eq 2)
+    Assert '-CheckOnly refuses a shared query name' ((Invoke-LeCheck 'Gateway(7, [])' '{"name": "Gateway", "file": "q.pq"}') -eq 2)
+    Assert '-CheckOnly accepts an accumulating query written without the template' ((Invoke-LeCheck 'Excel.CurrentWorkbook(){[Name = "종가"]}[Content]' '{"name": "종가", "file": "q.pq", "load": "hidden", "series": true}') -eq 0)
+    $leCall = 'Gateway(7, [])'; $leQ = '{"name": "a", "file": "q.pq"}'
+    Assert '-CheckOnly refuses a plan that does not say where the key goes' ((Invoke-LeCheck $leCall $leQ '') -eq 2)
+    Assert '-CheckOnly accepts a key cell the user chose' ((Invoke-LeCheck $leCall $leQ '{"store": "cell", "cell": "''키 보관''!C3"}') -eq 0)
+    Assert '-CheckOnly refuses a key cell without its sheet' ((Invoke-LeCheck $leCall $leQ '{"store": "cell", "cell": "B2"}') -eq 2)
+    Assert '-CheckOnly accepts a key file under the user profile' ((Invoke-LeCheck $leCall $leQ '{"store": "file", "path": "%USERPROFILE%\\.kiwoom\\access_key"}') -eq 0)
+    Assert '-CheckOnly refuses a key file on a shared folder' ((Invoke-LeCheck $leCall $leQ '{"store": "file", "path": "\\\\server\\share\\access_key"}') -eq 2)
+    Assert '-CheckOnly refuses a series query without its own table' ((Invoke-LeCheck ($leTplText['series'].Replace('<<이 쿼리 이름>>', '종가') -replace '<<[^>]*>>', '1') '{"name": "종가", "file": "q.pq", "load": "connection", "series": true}') -eq 2)
+} finally {
+    Remove-Item -LiteralPath $leTmp -Recurse -Force
+}
+
 Write-Host '--- searching-document ---'
 # A reference skill: one SKILL.md and no scripts. The user's own Claude calls vdb-handler with it.
 $sdDir  = Join-Path $PluginDir 'skills/searching-document'

@@ -114,6 +114,22 @@ if (@(Get-Process EXCEL -ErrorAction SilentlyContinue).Count -gt 0) {
 `kw-doc-formats:xlsx` 와 `kw-doc-formats:pptx` 와 `kw-doc-formats:docx` 와 `kw-doc-formats:hwp` 의 COM 예제가 모두 이
 검사를 달고 있는 것이 그 때문이다.
 
+### 다른 문서를 열어 둔 채 진행해야 할 때
+
+사용자에게 프로그램을 모두 닫아 달라고 할 수 없으면, 떠 있는지 대신 **내가 띄운 프로그램인지**를
+확인한다. 아래 세 가지를 모두 건다. 하나라도 빼면 원래 사고로 돌아간다.
+
+- COM 을 부르기 전과 후의 프로세스 번호를 비교해, 새 번호가 하나 생겼을 때만 진행한다. 아니면
+  이미 떠 있는 프로그램에 붙은 것이므로 `Quit()` 없이 놓고 멈춘다.
+- 띄운 직후 열린 문서가 0개인지 본다.
+- 마무리에서 열린 문서가 0개일 때만 `Quit()` 한다. 작업 중 사용자가 연 문서가 그 프로그램으로
+  들어왔으면 닫지 않고 화면에 보이게 남긴다.
+
+엑셀에서 이 방식을 확인했다. 사용자가 연 엑셀이 떠 있어도 `New-Object -ComObject Excel.Application` 은
+새 프로그램을 띄웠고, 떠 있던 엑셀은 그대로 남았다. 작업할 파일 자체는 여전히 닫혀 있어야 한다. 열린
+파일은 다른 프로그램에서 읽기 전용으로만 열린다. 예제는 `kw-devops` 의 `linking-excel-to-winus`
+스킬에 있는 `scripts/add_queries.ps1` 이다.
+
 ## 기존 오피스 문서의 내용을 뽑을 때
 
 `python -m markitdown 파일경로` 로 내용을 뽑아낼 수 있다. 엑셀·워드·PPT·PDF에 모두 쓴다.
