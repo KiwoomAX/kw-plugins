@@ -81,7 +81,9 @@ Assert 'no skill file calls python3' (-not ($allText -match '\bpython3\b'))
 Assert 'skill documents carry no build-history notes' (-not ($allText -match '\b20\d\d-\d\d-\d\d\b|\(실측|실측\)|쓰던 때|섞여 있던'))
 
 # AX 팀 요청은 모두 AX 지원 문의 화면으로 안내한다. 메일로 보내는 길은 없다.
-Assert 'SKILL.md sends AX-team requests to the inquiry screen' ($text -match [regex]::Escape('http://192.7.9.45/ax/inquiry'))
+Assert 'SKILL.md sends AX-team requests to the inquiry screen' ($text -match [regex]::Escape('`http://192.7.9.45/ax/`'))
+# /ax/inquiry 는 관리자 메뉴에만 있는 주소라 일반 담당자에게는 「없는 주소」가 나온다.
+Assert 'no skill file sends people to the admin-only inquiry address' (-not ($allText -match [regex]::Escape('192.7.9.45/ax/inquiry')))
 foreach ($kind in @('스케줄 등록', '게이트웨이 등록')) {
     Assert "$kind goes to the infra inquiry type" ($text -match "(?m)^\| $kind \|.*「제공 인프라」 유형")
 }
