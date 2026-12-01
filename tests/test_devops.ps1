@@ -125,8 +125,8 @@ $lv = if (Test-Path $lvPath) { [IO.File]::ReadAllText($lvPath) } else { '' }
 Assert 'local-verify adds the Jenkins override only when it exists' ($lv -match 'Test-Path docker-compose\.jenkins\.yml')
 
 Write-Host '--- searching-winus ---'
-# The manifest lives in DBGateway, not in this repo: fetch_manifest.py pulls the index at
-# run time and caches it under ~/.claude/cache. This repo is public, so the publisher and the
+# The manifest lives in DBGateway, not in this repo: fetch_manifest.py pulls it at run time and
+# keeps it in a SQLite file under ~/.claude/cache. This repo is public, so the publisher and the
 # registry DDL are kept out of it entirely — they carry the kw_deploy table definitions and the
 # SQL that reads them, and only someone who may register a query needs them.
 $DbDir   = Join-Path $PluginDir 'skills/searching-winus'
@@ -174,8 +174,8 @@ Assert 'the skill calls queries with POST, not the retiring GET' ($dbText -match
 # fetch hands back the whole envelope: cached and produced_at tell the reader how old the rows are, and truncated
 # tells a table query called with limit that rows were cut (Kiwoom-DBgateway ADR-0053 · ADR-0063).
 Assert 'the skill fetch returns the envelope, not only rows' ($dbText -match '(?m)^\s+return r\.json\(\)\s*$' -and -not ($dbDocs -match 'return r\.json\(\)\["rows"\]'))
-# The bare /winus/manifest paths are deprecated in favour of /winus/manifest/queries and /winus/manifest/tables (Kiwoom-DBgateway ADR-0054).
-Assert 'fetch_manifest.py reads no deprecated manifest path' ($fetText -match '/winus/manifest/queries' -and $fetText -match '/winus/manifest/tables' -and -not ($fetText -match '/winus/manifest(?!/(queries|tables))'))
+# /winus/manifest is the whole manifest (Kiwoom-DBgateway ADR-0083); the old detail path below it stays deprecated.
+Assert 'fetch_manifest.py reads the whole manifest and no deprecated detail path' ($fetText -match '"/winus/manifest"' -and -not ($fetText -match '/winus/manifest/'))
 # Screen numbers and report names are internal detail; the manifest lists queries, not screens.
 Assert 'the skill names no WINUS screen numbers' (-not ($dbDocs -match '\b0\d{5}\b'))
 # The skill is installed as a plugin, so the run-time call must resolve through the skill dir.
@@ -192,7 +192,7 @@ Assert 'fetch_manifest.py --selfcheck passes' ($LASTEXITCODE -eq 0 -and $fetSelf
 Assert 'SKILL.md tells the reader to fetch the manifest before writing code' ($dbText -match 'fetch_manifest\.py')
 # The cache must not land in the plugin folder (replaced on update) or in the user's repo.
 Assert 'fetch_manifest.py caches under the Claude config dir' ($fetText -match 'CLAUDE_CONFIG_DIR' -and $fetText -match '"cache"')
-Assert 'fetch_manifest.py keeps a one hour TTL' ($fetText -match '(?m)^TTL_SECONDS = 3600\s*$')
+Assert 'fetch_manifest.py revalidates with If-None-Match instead of a time limit' ($fetText -match 'If-None-Match' -and -not ($fetText -match 'TTL_SECONDS'))
 Assert 'fetch_manifest.py defines no Korean identifiers' (-not ($fetText -match '(?m)^\s*(def|class)\s+[^\x00-\x7F]'))
 # The stale-copy warning carries an em dash that cp949 lacks; without these two lines the fallback dies while printing it.
 Assert 'fetch_manifest.py pins its output to UTF-8' ($fetText -match 'sys\.stdout\.reconfigure\(encoding="utf-8"\)' -and $fetText -match 'sys\.stderr\.reconfigure\(encoding="utf-8"\)')

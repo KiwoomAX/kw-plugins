@@ -20,10 +20,12 @@
 사용: python scripts/fetch_manifest.py [--query id ...]
 """
 import argparse
+import contextlib
 import hashlib
 import http.client
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -33,15 +35,12 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-TTL_SECONDS = 3600
 GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
 KEY_ENV = "KIWOOM_ACCESS_KEY"
 KEY_PAGE = "http://192.7.9.45:3000/#access-key"
 # 발급 · 등록 순서. managing-sandbox 도 이 종료 문구를 쓰므로 어느 스킬의 문서인지 경로로 알린다.
 KEY_STEPS = Path(__file__).resolve().parent.parent / "access-key.md"
-# 승인 쿼리와 테이블 쿼리의 목차는 따로 있다(Kiwoom-DBgateway ADR-0054). 상세는 테이블 쿼리여도 승인 쿼리 경로가 답한다.
-QUERIES_PATH = "/winus/manifest/queries"
-TABLES_PATH = "/winus/manifest/tables"
+# 모든 쿼리의 상세를 한 번에 주는 전체 매니페스트다(Kiwoom-DBgateway ADR-0083).
 MANIFEST_PATH = "/winus/manifest"
 SQL_OK = "정상"
 # 다른 OS 에서 그래픽 브라우저가 없으면 webbrowser 가 터미널 브라우저(lynx 등)를 앞에서 실행해 명령이 멈출 수 있다.
@@ -61,9 +60,22 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
 
 OPENER = urllib.request.build_opener(SameHostRedirect)
 CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-CACHE = CONFIG_DIR / "cache" / "searching-winus" / "manifest_index.json"
-# 이전 버전이 MongoDB 에서 받아 남긴 복사본이다. 쿼리 전체의 SQL 이 들어 있어 보이는 대로 지운다.
-OLD_CACHE = CACHE.with_name("query_index.json")
+DB = CONFIG_DIR / "cache" / "searching-winus" / "manifest.db"
+# 이전 버전이 남긴 복사본. 보이는 대로 지운다.
+OLD_FILES = (DB.with_name("manifest_index.json"), DB.with_name("query_index.json"))
+# 아래 테이블 구조를 바꾸면 올린다. 다르면 확인값을 보내지 않고 전체를 다시 받아 새 구조로 채운다.
+LAYOUT = "1"
+LOCK_SECONDS = 10
+TABLES = {
+    "meta": "name TEXT PRIMARY KEY, value TEXT",
+    "query": "query_id INTEGER PRIMARY KEY, query_name TEXT, description TEXT, type TEXT, sql TEXT, raw TEXT",
+    "query_table": "query_id INTEGER, table_name TEXT",
+    "query_screen": "query_id INTEGER, system TEXT, screen_code TEXT, screen_name TEXT",
+    "query_column": "query_id INTEGER, position INTEGER, column_name TEXT",
+    "query_argument": "query_id INTEGER, position INTEGER, arg_name TEXT, kind TEXT, format TEXT, note TEXT, max_items INTEGER",
+    "query_period": "query_id INTEGER, start_arg TEXT, end_arg TEXT, max_days_between INTEGER",
+}
+FORMAT_DIFFERS = "매니페스트 형식이 이 스킬과 다름. 플러그인을 업데이트하고, 업데이트해도 같으면 AX팀에 알림"
 
 
 REOPEN = ("클로드 코드를 실행한 프로그램의 창을 모두 닫고 다시 연 뒤 새 세션에서 같은 요청"
@@ -172,97 +184,219 @@ def get_manifest(key: str, etag: str | None) -> tuple[int, object | None, str | 
         return 200, None, new
 
 
-def get(path: str) -> dict:
-    """DBGateway GET. 400·401·3xx 는 DBGateway 앞에서 판정이 끝난 응답이라 오래된 복사본으로 건너뛰지 않고 멈춘다."""
-    key = access_key()
-    request = urllib.request.Request(GATEWAY + path, headers={"Authorization": f"Bearer {key}"})
+def is_texts(v: object) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def is_count(v: object, least: int) -> bool:
+    return type(v) is int and v >= least
+
+
+def is_dicts(v: object, *texts: str) -> bool:
+    """texts 의 항목이 모두 문자열인 dict 의 목록."""
+    return isinstance(v, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in texts) for x in v)
+
+
+# 빠지거나 형식이 달라도 그 항목만 빼고 쓰는 항목.
+OPTIONAL = {
+    "periods": lambda v: is_dicts(v, "start", "end") and all(is_count(p.get("max_days_between"), 0) for p in v),
+    "screens": lambda v: is_dicts(v, "system", "screen_code", "screen_name"),
+    "problems": is_texts,
+    "table_query_problems": is_texts,
+    "type": lambda v: isinstance(v, str),
+    "sql_analysis": lambda v: isinstance(v, str),
+}
+OPTIONAL_IN_ARGUMENT = {
+    "format": lambda v: v is None or isinstance(v, str),
+    "note": lambda v: v is None or isinstance(v, str),
+    "max_items": lambda v: v is None or is_count(v, 1),
+    "blocked_values": lambda v: v is None or is_texts(v),
+}
+
+
+def is_usable(q: object) -> bool:
+    """필수 항목이 모두 맞는 쿼리인가."""
+    return (isinstance(q, dict) and type(q.get("query_id")) is int and is_texts(q.get("tables"))
+            and all(isinstance(q.get(k), str) for k in ("query_name", "description", "sql"))
+            and is_dicts(q.get("arguments"), "name", "kind"))
+
+
+def split_rows(body: object) -> tuple[list[dict], list[str]]:
+    """(쓸 수 있는 쿼리, 쓸 수 없는 쿼리의 id). 같은 id 가 두 번 오면 뒤의 것은 쓸 수 없는 쿼리로 본다."""
+    queries = body.get("queries") if isinstance(body, dict) else None
+    rows, bad, seen = [], [], set()
+    for n, q in enumerate(queries if isinstance(queries, list) else [], 1):
+        if is_usable(q) and q["query_id"] not in seen:
+            seen.add(q["query_id"])
+            rows.append(q)
+        else:
+            bad.append(str(q["query_id"]) if isinstance(q, dict) and "query_id" in q else f"{n}번째")
+    return rows, bad
+
+
+def clean(q: dict) -> tuple[dict, list[str]]:
+    """형식이 다른 선택 항목을 뺀 사본과 그 항목 이름. columns 는 유무가 테이블 쿼리를 정하므로 빼지 않고 null 로 바꾼다."""
+    q, wrong = dict(q), []
+    for name, ok in OPTIONAL.items():
+        if name in q and not ok(q[name]):
+            del q[name]
+            wrong.append(name)
+        elif name not in q and name != "table_query_problems":  # 승인 쿼리에는 없는 항목이다
+            wrong.append(name)
+    if "columns" in q and q["columns"] is not None and not is_texts(q["columns"]):
+        q["columns"] = None
+        wrong.append("columns")
+    arguments = []
+    for a in q["arguments"]:
+        off = [name for name, ok in OPTIONAL_IN_ARGUMENT.items() if name in a and not ok(a[name])]
+        arguments.append({k: v for k, v in a.items() if k not in off})
+        wrong += off
+    q["arguments"] = arguments
+    return q, wrong
+
+
+def store(con: sqlite3.Connection, rows: list[dict], bad: list[str], etag: str | None, tag: str) -> None:
+    """모든 테이블을 다시 만들고 rows 로 채운다. 트랜잭션 하나라 실패하면 이전 내용이 남는다."""
+    con.execute("BEGIN IMMEDIATE")
     try:
-        with OPENER.open(request, timeout=30) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        refused = http_refusal(e, key)
-        if refused:
-            raise refused
-        if e.code != 400:
-            raise
-        raise SystemExit(f"DBGateway 가 거절했다: {refusal_detail(e)}")
+        for (name,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+            con.execute(f'DROP TABLE "{name}"')
+        for name, columns in TABLES.items():
+            con.execute(f"CREATE TABLE {name} ({columns})")
+
+        def put(table: str, values: list[tuple]) -> None:
+            if values:
+                con.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(values[0]))})", values)
+
+        for raw in rows:
+            q, _ = clean(raw)
+            i = q["query_id"]
+            put("query", [(i, q["query_name"], q["description"], q.get("type"), q["sql"], json.dumps(raw, ensure_ascii=False))])
+            put("query_table", [(i, name) for name in q["tables"]])
+            put("query_screen", [(i, s["system"], s["screen_code"], s["screen_name"]) for s in q.get("screens", [])])
+            put("query_column", [(i, n, name) for n, name in enumerate(q.get("columns") or [])])
+            put("query_argument", [(i, n, a["name"], a["kind"], a.get("format"), a.get("note"), a.get("max_items"))
+                                   for n, a in enumerate(q["arguments"])])
+            put("query_period", [(i, p["start"], p["end"], p["max_days_between"]) for p in q.get("periods", [])])
+        put("meta", [("etag", etag), ("key_tag", tag), ("layout", LAYOUT), ("checked_at", now()), ("bad", json.dumps(bad, ensure_ascii=False))])
+        con.execute("COMMIT")
+    except BaseException:
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
 
 
-def fetch_index() -> dict[str, list[dict]]:
-    """두 목차. 한쪽만 받으면 다른 쪽 쿼리가 없는 것처럼 보이므로 둘 다 받아야 성공이다."""
-    index = {"queries": get(QUERIES_PATH)["queries"], "tables": get(TABLES_PATH)["queries"]}
-    if not (index["queries"] or index["tables"]):
-        raise ValueError("DBGateway 목차가 비어 있다")
-    return index
+def now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def cache_age() -> float | None:
-    """복사본을 받은 지 몇 초 지났는가. 복사본이 없으면 None."""
+def connect() -> sqlite3.Connection:
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(DB, timeout=LOCK_SECONDS, isolation_level=None)
+
+
+def reopen_if_damaged(con: sqlite3.Connection, e: sqlite3.Error) -> sqlite3.Connection | None:
+    """손상된 파일이면 지우고 새로 연다. 손상이 아니거나 지우지 못하면 None. con 은 닫는다(열려 있으면 Windows 가 삭제를 거부한다)."""
+    con.close()
+    if not getattr(e, "sqlite_errorname", "").startswith(("SQLITE_NOTADB", "SQLITE_CORRUPT")):
+        return None
     try:
-        return time.time() - CACHE.stat().st_mtime
-    except FileNotFoundError:
+        DB.unlink()
+        return connect()
+    except (OSError, sqlite3.Error):
         return None
 
 
-def read_cache(tag: str) -> dict[str, list[dict]] | None:
-    """이 키(확인값 tag)로 받은 복사본의 두 목차. 다른 키로 받았거나 이전 형식(키가 없음, 테이블 목차가 없음)이면 None."""
+def open_saved(tag: str) -> tuple[sqlite3.Connection | None, dict[str, str]]:
+    """(연결, 저장 정보). 파일을 쓸 수 없으면 연결이 None 이고, 이 키와 이 구조로 저장한 것이 없으면 저장 정보가 비어 있다."""
     try:
-        saved = json.loads(CACHE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return None
-    if not (isinstance(saved, dict) and saved.get("key") == tag and "tables" in saved):
-        return None
-    return {"queries": saved["queries"], "tables": saved["tables"]}
+        con = connect()
+    except (OSError, sqlite3.Error):
+        return None, {}
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
+            return con, {}
+        meta = dict(con.execute("SELECT name, value FROM meta").fetchall())
+    except sqlite3.Error as e:
+        return reopen_if_damaged(con, e), {}
+    return con, meta if (meta.get("key_tag"), meta.get("layout")) == (tag, LAYOUT) else {}
 
 
-def manifest(key: str, fetch=fetch_index) -> tuple[dict[str, list[dict]], str | None]:
-    """(두 목차, 경고). 경고가 있으면 오래된 복사본을 낸 것이다. key 는 접근 키이고 확인값만 복사본에 남긴다."""
-    OLD_CACHE.unlink(missing_ok=True)
+def keep(con: sqlite3.Connection | None, *content) -> sqlite3.Connection:
+    """받은 매니페스트를 파일에 저장한 연결. 저장하지 못하면 이번 실행에만 쓰는 메모리 연결이다."""
+    for _ in range(2):  # 두 번째는 손상된 파일을 지우고 다시 저장할 때다
+        if con is None:
+            break
+        try:
+            store(con, *content)
+            return con
+        except sqlite3.Error as e:
+            con = reopen_if_damaged(con, e)
+    con = sqlite3.connect(":memory:", isolation_level=None)
+    store(con, *content)
+    return con
+
+
+def load(key: str, refresh: bool = False, fetch=None) -> tuple[sqlite3.Connection, list[str]]:
+    """(매니페스트 연결, 경고). 저장된 것이 최신인지 DBGateway 에 확인하고, 아니면 전체를 다시 받아 교체한다."""
+    for old in OLD_FILES:
+        with contextlib.suppress(OSError):
+            old.unlink(missing_ok=True)
     tag = key_tag(key)
-    age = cache_age()
-    cached = read_cache(tag) if age is not None else None
-    if cached is not None and age < TTL_SECONDS:
-        return cached, None
+    con, meta = open_saved(tag)
+
     try:
-        index = fetch()
-    except Exception as e:
-        detail = f"{type(e).__name__}: {e}"
-        if cached is None:
-            raise SystemExit(f"쿼리 목차를 받지 못했고 이 키로 받은 복사본도 없다. 사내망인지 확인한다. {detail}")
-        return cached, f"DBGateway 에서 목차를 받지 못해 {age / 3600:.1f}시간 지난 복사본을 쓴다: {detail}"
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    # 다른 세션이 반쯤 쓴 복사본을 읽지 않도록 임시 파일에 쓴 뒤 바꿔 끼운다. Windows 에서는 그 순간
-    # 다른 세션이 복사본을 열고 있으면 교체가 거부되는데, 복사본은 다음 실행에 다시 받으면 되므로 건너뛴다.
-    tmp = CACHE.with_name(f"{CACHE.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"key": tag, **index}, ensure_ascii=False), encoding="utf-8")
-    try:
-        os.replace(tmp, CACHE)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-    return index, None
+        return refreshed(con, meta, key, tag, None if refresh else meta.get("etag"), fetch or get_manifest)
+    except BaseException:
+        if con is not None:
+            con.close()
+        raise
 
 
-def cell(text: str) -> str:
-    return text.replace("|", "\\|").replace("\n", " ")
+def refreshed(con, meta, key, tag, held, fetch) -> tuple[sqlite3.Connection, list[str]]:
+    def kept(*warning: str) -> tuple[sqlite3.Connection, list[str]]:
+        return con, [*warning, *bad_warning(json.loads(meta["bad"]))]
+
+    try:
+        status, body, etag = fetch(key, held)
+    except Unreachable as e:
+        if not meta:
+            raise SystemExit(f"매니페스트를 받지 못했고 이 키로 받아 둔 것도 없음. 사내망인지 확인. {e}")
+        return kept(f"DBGateway 에서 매니페스트를 받지 못해 {meta['checked_at']}에 확인한 것을 사용: {e}")
+    if status == 304:
+        if not meta:
+            raise SystemExit("DBGateway 가 확인값 없이 물은 매니페스트에 304 로 답함. AX팀에 알림")
+        with contextlib.suppress(sqlite3.Error):
+            con.execute("PRAGMA busy_timeout = 0")  # 시각만 적으므로 다른 세션이 쓰는 중이면 기다리지 않는다
+            con.execute("UPDATE meta SET value = ? WHERE name = 'checked_at'", (now(),))
+        return kept()
+    rows, bad = split_rows(body)
+    if not rows:
+        if not meta:
+            raise SystemExit(FORMAT_DIFFERS)
+        return kept(f"{FORMAT_DIFFERS}. 그때까지 {meta['checked_at']}에 확인한 것을 사용")
+    return keep(con, rows, bad, etag, tag), bad_warning(bad)
+
+
+def bad_warning(bad: list[str]) -> list[str]:
+    return [f"형식이 달라 읽지 못한 쿼리 {len(bad)}건: {', '.join(bad)}. 없는 쿼리로 보지 않음"] if bad else []
+
+
+def items(con: sqlite3.Connection) -> tuple[list[dict], list[str]]:
+    """(쿼리 항목, 경고). 형식이 다른 선택 항목은 빼고, 어느 항목이 몇 건인지 알린다."""
+    rows, wrong = [], {}
+    for (raw,) in con.execute("SELECT raw FROM query ORDER BY query_id"):
+        q, names = clean(json.loads(raw))
+        rows.append(q)
+        for name in set(names):
+            wrong.setdefault(name, []).append(q["query_id"])
+    found = ", ".join(f"{name} {len(ids)}건" for name, ids in sorted(wrong.items()))
+    return rows, [f"형식이 다른 항목을 빼고 읽음: {found}"] if found else []
 
 
 def screens(q: dict) -> str:
     """쿼리가 쓰이는 화면. DBGateway 가 화면 표를 싣기 전의 응답에는 칸이 없다."""
     return ", ".join(f"{sc['system']} {sc['screen_code']} {sc['screen_name']}" for sc in q.get("screens") or [])
-
-
-def render_index(index: dict[str, list[dict]]) -> str:
-    tables = index["tables"]
-    # DBGateway 는 스킬이 테이블 목차를 읽기 전까지 WFS 테이블 쿼리를 승인 쿼리 목차에도 싣는다. 한 번만 보이게 뺀다.
-    table_ids = {q["query_id"] for q in tables}
-    queries = [q for q in index["queries"] if q["query_id"] not in table_ids]
-    lines = ["# DBGateway 쿼리 목차", "", "## 승인 쿼리", "", "| id | 이름 | 화면 | 설명 | 사용 테이블 |", "|---|---|---|---|---|"]
-    lines += [f"| {q['query_id']} | {cell(q['query_name'])} | {cell(screens(q))} | {cell(q['description'])}"
-              f" | {cell(', '.join(q['tables']))} |" for q in queries] or ["| (없음) | | | | |"]
-    lines += ["", "## 테이블 쿼리", "", "| id | 이름 | 종류 | 화면 | 설명 | 사용 테이블 |", "|---|---|---|---|---|---|"]
-    lines += [f"| {q['query_id']} | {cell(q['query_name'])} | {q['type']} | {cell(screens(q))} | {cell(q['description'])}"
-              f" | {cell(', '.join(q['tables']))} |" for q in tables] or ["| (없음) | | | | | |"]
-    return "\n".join(lines)
 
 
 def render_argument(a: dict) -> str:
@@ -300,104 +434,258 @@ def render_detail(q: dict) -> str:
     return "\n".join(lines + ["- 등록된 SQL:", "", "```sql", q["sql"], "```", ""])
 
 
-def _selfcheck() -> None:
+@contextlib.contextmanager
+def _isolated():
+    """시험이 사용자의 설정 폴더·접근 키·레지스트리·브라우저·DBGateway 에 닿지 않게 임시 값으로 바꾸고 끝나면 되돌린다."""
     import shutil
-    global CACHE, OLD_CACHE
-    # 사용자의 실제 복사본과 섞이지 않게 빈 임시 폴더를 쓴다.
-    saved = CACHE, OLD_CACHE
-    CACHE = Path(tempfile.mkdtemp()) / "manifest_index.json"
-    OLD_CACHE = CACHE.with_name("query_index.json")
-    boom = lambda: (_ for _ in ()).throw(RuntimeError("끊김"))
-    wfs = {"query_id": 3, "query_name": "다", "description": "셋", "tables": ["T_D"]}
-    new = {"queries": [{"query_id": 1, "query_name": "가", "description": "설명 | 하나", "tables": ["T_A", "T_B"]}, wfs],
-           "tables": [{**wfs, "type": "WFS", "columns": ["C1"]}]}
-    other = {"queries": [{"query_id": 2, "query_name": "나", "description": "둘", "tables": ["T_C"]}], "tables": []}
+    global DB, OLD_FILES, GATEWAY, OPEN_BROWSER, registry_key, LOCK_SECONDS, get_manifest
+    saved = DB, OLD_FILES, GATEWAY, OPEN_BROWSER, registry_key, LOCK_SECONDS, get_manifest
+    opener, key = webbrowser.open, os.environ.get(KEY_ENV)
+    folder = Path(tempfile.mkdtemp())
+    DB = folder / "cache" / "manifest.db"
+    OLD_FILES = tuple(DB.with_name(f.name) for f in saved[1])
+    GATEWAY, OPEN_BROWSER, registry_key = "http://127.0.0.1:9", False, lambda: ""
+    webbrowser.open = lambda url: True
+    os.environ[KEY_ENV] = "kwam_x"
     try:
-        OLD_CACHE.write_text("{}", encoding="utf-8")
-        assert manifest("kwam_a", lambda: new) == (new, None), "복사본이 없으면 받아서 낸다"
-        assert not OLD_CACHE.exists(), "이전 복사본은 지운다"
-        assert "kwam_a" not in CACHE.read_text(encoding="utf-8"), "키 원문은 복사본에 남기지 않는다"
-        assert manifest("kwam_a", lambda: other) == (new, None), "같은 키의 복사본이 한 시간 안이면 받지 않는다"
-        assert manifest("kwam_b", lambda: other) == (other, None), "다른 키로 받은 복사본은 다시 받는다"
-        os.utime(CACHE, (0, 0))
-        assert manifest("kwam_b", lambda: new) == (new, None), "복사본이 오래되면 다시 받는다"
-        os.utime(CACHE, (0, 0))
-        index, warning = manifest("kwam_b", boom)
-        assert (index, bool(warning)) == (new, True), "못 받으면 오래된 복사본을 내고 알린다"
-        try:
-            manifest("kwam_c", boom)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("다른 키로 받은 복사본은 못 받았을 때도 내지 않는다")
-        CACHE.write_text(json.dumps(new["queries"]), encoding="utf-8")  # 키를 남기지 않은 이전 형식
-        assert manifest("kwam_b", lambda: other) == (other, None), "이전 형식의 복사본은 다시 받는다"
-        # 테이블 목차를 남기지 않은 이전 형식
-        CACHE.write_text(json.dumps({"key": key_tag("kwam_b"), "queries": new["queries"]}), encoding="utf-8")
-        assert manifest("kwam_b", lambda: other) == (other, None), "테이블 목차가 없는 복사본은 다시 받는다"
-        os.utime(CACHE, (0, 0))
-        try:
-            manifest("kwam_b", lambda: (_ for _ in ()).throw(SystemExit("DBGateway 가 거절했다: x")))
-        except SystemExit as e:
-            assert "거절" in str(e), e
-        else:
-            raise AssertionError("DBGateway 가 거절하면 오래된 복사본으로 건너뛰지 않는다")
-        CACHE.unlink()
-        try:
-            manifest("kwam_b", boom)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("복사본이 없는데 못 받으면 멈춘다")
-        out = render_index(new)
-        assert "| 1 | 가 |  | 설명 \\| 하나 | T_A, T_B |" in out, out
-        assert out.count("| 3 | 다 |") == 1 and "| 3 | 다 | WFS |  | 셋 | T_D |" in out, "두 목차에 다 있는 쿼리는 테이블 쿼리 표에만 낸다"
-        assert "C1" not in out, "출력 컬럼은 목차에 내지 않는다"
-        assert "| (없음) | | | | | |" in render_index(other), "테이블 쿼리가 없으면 (없음)"
-        # 화면은 화면 표에서 온 칸이다. 화면 번호 · 이름으로 쿼리를 찾을 때 설명 문장 대신 이 칸을 본다
-        fs = {"system": "WINUS", "screen_code": "FS852001", "screen_name": "펀드별수익률"}
-        fas = {"system": "FAS", "screen_code": "8270", "screen_name": "자금현황"}
-        shown = render_index({"queries": [{**new["queries"][0], "screens": [fs, fas]}], "tables": [{**wfs, "type": "WFS",
-                              "columns": ["C1"], "screens": [fas]}]})
-        assert "| 1 | 가 | WINUS FS852001 펀드별수익률, FAS 8270 자금현황 | 설명 \\| 하나 | T_A, T_B |" in shown, shown
-        assert "| 3 | 다 | WFS | FAS 8270 자금현황 | 셋 | T_D |" in shown, shown
-        plain = {"query_id": 7, "query_name": "기준일", "description": "d", "tables": ["T"], "sql": "SELECT 1 FROM T",
-                 "sql_analysis": SQL_OK, "problems": [],
-                 "arguments": [{"name": "오늘", "kind": "스칼라"}, {"name": "codes", "kind": "목록", "max_items": 30}]}
-        d = render_detail(plain)
-        assert "## id 7 · 기준일" in d and "- 인자: `오늘`(스칼라), `codes`(목록, 최대 30개)" in d, d
-        assert "```sql\nSELECT 1 FROM T\n```" in d, d
-        assert not any(w in d for w in ("SQL 해석", "부를 수 없음", "종류", "출력 컬럼", "기간")), d
-        assert "- 인자: 없음" in render_detail({**plain, "arguments": []})
-        d = render_detail({**plain, "sql_analysis": "구문 분석 실패", "problems": ["개수 조건이 둘"]})
-        assert "- SQL 해석: 구문 분석 실패" in d and "- 부를 수 없음: 개수 조건이 둘" in d, d
-        table = {**plain, "type": "WINUS", "columns": ["펀드코드", "평가금액"], "table_query_problems": ["폭 조건 없음"],
-                 "periods": [{"start": "from_dt", "end": "to_dt", "max_days_between": 31}]}
-        d = render_detail(table)
-        assert "- 종류: 테이블 쿼리(WINUS)" in d and "- 출력 컬럼: 펀드코드, 평가금액" in d, d
-        assert "- 기간: `from_dt`~`to_dt`, 종료일 − 시작일 최대 31일" in d and "- 부를 수 없음: 폭 조건 없음" in d, d
-        assert "- 출력 컬럼: 알 수 없음" in render_detail({**table, "columns": None})
-        # 인자 표에 적힌 인자는 형식과 설명이 붙는다. 설명이 있으면 인자마다 한 줄로 낸다
-        noted = {**plain, "screens": [fs], "arguments": [
-            {"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"},
-            {"name": "codes", "kind": "목록", "max_items": 30, "format": "code", "note": "내부코드, 3자리"}]}
-        d = render_detail(noted)
-        assert "- 화면: WINUS FS852001 펀드별수익률" in d, d
-        assert "- 인자:\n  - `오늘`(스칼라, 형식 yyyymmdd)\n  - `codes`(목록, 최대 30개, 형식 code): 내부코드, 3자리" in d, d
-        d = render_detail({**plain, "arguments": [{"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"}]})
-        assert "- 인자: `오늘`(스칼라, 형식 yyyymmdd)" in d and "- 화면" not in d, d
-        # 전체를 뜻하는 값은 DBGateway 가 거절하므로 인자 줄에 알린다. 설명이 없어도 인자마다 한 줄로 낸다
-        blocked = {**plain, "arguments": [
-            {"name": "t_fund", "kind": "스칼라", "format": "fund_code", "blocked_values": ["0000"]},
-            {"name": "sabun", "kind": "스칼라", "note": "사번", "blocked_values": ["00000", "Y"]}]}
-        d = render_detail(blocked)
-        assert "- 인자:\n  - `t_fund`(스칼라, 형식 fund_code): `0000`(전체) 보낼 수 없음\n" in d, d
-        assert "  - `sabun`(스칼라): 사번. `00000`·`Y`(전체) 보낼 수 없음" in d, d
-        _selfcheck_registry()
-        _selfcheck_key_and_http()
+        yield folder
     finally:
-        shutil.rmtree(CACHE.parent, ignore_errors=True)
-        CACHE, OLD_CACHE = saved
+        DB, OLD_FILES, GATEWAY, OPEN_BROWSER, registry_key, LOCK_SECONDS, get_manifest = saved
+        webbrowser.open = opener
+        os.environ.pop(KEY_ENV, None)
+        if key is not None:
+            os.environ[KEY_ENV] = key
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _selfcheck() -> None:
+    _selfcheck_registry()
+    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store):
+        with _isolated():
+            check()
+
+
+def _row(i: int, **more) -> dict:
+    """정상 응답의 승인 쿼리 하나."""
+    return {"query_id": i, "query_name": f"q{i}", "description": "설명", "sql": "SELECT 1 FROM T", "tables": ["S.T"],
+            "screens": [], "type": "FSP", "sql_analysis": SQL_OK, "problems": [], "periods": [],
+            "arguments": [{"name": "dt", "kind": "스칼라", "format": "yyyymmdd"}], **more}
+
+
+def _stops(call, *said: str) -> str:
+    try:
+        call()
+    except SystemExit as e:
+        assert all(s in str(e) for s in said), e
+        return str(e)
+    raise AssertionError(f"멈춰야 한다: {said}")
+
+
+def _selfcheck_store() -> None:
+    """받기·저장·형식 변경. 가짜 fetch 가 받은 확인값을 asked 에 남긴다."""
+    import threading
+    global LOCK_SECONDS, DB
+    asked: list = []
+
+    def fetch(rows, etag='"a1"'):
+        def call(key, held):
+            asked.append(held)
+            if held is not None and held == etag:
+                return 304, None, None
+            return 200, {"queries": rows} if isinstance(rows, list) else rows, etag
+        return call
+
+    def down(key, held):
+        asked.append(held)
+        raise Unreachable("끊김")
+
+    def refused(key, held):
+        raise SystemExit("DBGateway 가 거절했다: x")
+
+    def got(key, how, **more):
+        con, warnings = load(key, fetch=how, **more)
+        rows, more_warnings = items(con)
+        con.close()
+        return rows, warnings + more_warnings
+
+    def fresh():
+        DB.unlink(missing_ok=True)
+        asked.clear()
+
+    two = [_row(1), _row(2)]
+    other = [_row(3)]
+    # 처음 받기
+    DB.parent.mkdir(parents=True)
+    for old in OLD_FILES:
+        old.write_text("{}", encoding="utf-8")
+    assert got("kwam_a", fetch(two)) == (two, []) and asked == [None], asked
+    assert not any(old.exists() for old in OLD_FILES), "이전 복사본은 지운다"
+    assert b"kwam_a" not in DB.read_bytes(), "키 원문은 남기지 않는다"
+    # 304 면 저장된 것을 쓰고 확인 시각을 바꾼다
+    with contextlib.closing(sqlite3.connect(DB, isolation_level=None)) as raw:
+        raw.execute("UPDATE meta SET value = '옛날' WHERE name = 'checked_at'")
+    assert got("kwam_a", fetch(other)) == (two, []) and asked[-1] == '"a1"', asked
+    assert "옛날" not in got("kwam_a", down)[1][0], "304 를 받은 시각으로 바뀐다"
+    with contextlib.closing(sqlite3.connect(DB, isolation_level=None)) as lock:
+        lock.execute("BEGIN IMMEDIATE")  # 읽기는 되고 쓰기는 안 되는 잠금
+        assert got("kwam_a", fetch(other)) == (two, []), "시각을 쓰지 못해도 쓴다"
+        lock.execute("ROLLBACK")
+    assert got("kwam_a", fetch(other, '"a2"'), refresh=True) == (other, []) and asked[-1] is None, asked
+    # 받지 못하면 같은 키로 받은 것을 쓰고 알린다. 거절이면 멈춘다
+    rows, warnings = got("kwam_a", down)
+    assert rows == other and "끊김" in warnings[0], warnings
+    _stops(lambda: load("kwam_a", fetch=refused), "거절")
+    _stops(lambda: load("kwam_b", fetch=down), "끊김")
+    # 다른 키
+    assert got("kwam_b", fetch(two)) == (two, []) and asked[-1] is None, asked
+    _stops(lambda: load("kwam_a", fetch=fetch("형식 다름")), "플러그인을 업데이트")
+    # 다른 layout: 열이 다른 테이블이 있어도 새 구조로 다시 만든다
+    for broken in (down, fetch(None)):
+        with contextlib.closing(sqlite3.connect(DB, isolation_level=None)) as raw:
+            raw.execute("DROP TABLE query")
+            raw.execute("CREATE TABLE query (x)")
+            raw.execute("UPDATE meta SET value = '0' WHERE name = 'layout'")
+        _stops(lambda: load("kwam_b", fetch=broken))
+    assert got("kwam_b", fetch(two)) == (two, []) and asked[-1] is None, asked
+    assert got("kwam_b", fetch(two)) == (two, []) and asked[-1] == '"a1"', "다음 실행은 확인값을 보낸다"
+    # 새 항목은 남는다
+    fresh()
+    added = [_row(1, owner_team="x")]
+    assert got("k", fetch(added)) == (added, [])
+    # 선택 항목의 형식이 다르면 그것만 빼고 알린다. 다음 304 에서도 알린다
+    arg = {"name": "f", "kind": "목록", "format": "fund_code", "note": "n", "max_items": 30, "blocked_values": ["0"]}
+    for name, bad in (("periods", "x"), ("periods", [{"start": "a", "end": "b"}]), ("periods", [{"start": "a", "end": "b", "max_days_between": "1"}]),
+                      ("screens", [{"system": "FAS"}]), ("problems", "x"), ("sql_analysis", 1), ("type", None), ("table_query_problems", "x")):
+        fresh()
+        for _ in range(2):
+            rows, warnings = got("k", fetch([_row(1, **{name: bad}), _row(2)]))
+            assert len(rows) == 2 and name not in rows[0] and len(warnings) == 1 and name in warnings[0], (name, rows, warnings)
+        assert asked == [None, '"a1"'], asked
+    for name in ("periods", "screens", "problems", "sql_analysis", "type"):
+        fresh()
+        less = _row(1)
+        del less[name]
+        assert name in got("k", fetch([less]))[1][0], "정상 응답에 항상 있는 항목이 빠지면 알린다"
+    for name, bad in (("format", 1), ("note", []), ("max_items", "30"), ("max_items", 0), ("max_items", True), ("blocked_values", "0")):
+        fresh()
+        rows, warnings = got("k", fetch([_row(1, arguments=[{**arg, name: bad}])]))
+        assert rows[0]["arguments"] == [{k: v for k, v in arg.items() if k != name}] and name in warnings[0], (name, rows, warnings)
+    # columns: 없음은 승인 쿼리, null 은 컬럼을 모르는 테이블 쿼리
+    fresh()
+    tables = [_row(1), _row(2, columns=None, table_query_problems=[]), _row(3, columns=["A"], table_query_problems=[])]
+    assert got("k", fetch(tables)) == (tables, [])
+    fresh()
+    rows, warnings = got("k", fetch([_row(1, columns="A")]))
+    assert rows[0]["columns"] is None and "columns" in warnings[0], (rows, warnings)
+    # 필수 항목이 일부만 다르면 나머지를 쓰고 매번 알린다
+    no_sql = _row(8)
+    del no_sql["sql"]
+    for bad, named in ((no_sql, "8"), (_row(8, arguments=[{"name": "a"}]), "8"), (_row(8, arguments={}), "8"), (_row(8, tables=[1]), "8"),
+                       (_row(1), "1"), ({**_row(0), "query_id": "x"}, "x"), ({**_row(0), "query_id": True}, "True"), ("x", "3번째")):
+        fresh()
+        for _ in range(2):
+            rows, warnings = got("k", fetch([*two, bad]))
+            assert rows == two and len(warnings) == 1 and "1건" in warnings[0] and named in warnings[0], (bad, rows, warnings)
+        assert asked == [None, '"a1"'], asked
+    # 모두 다르면 이전 것을 쓴다
+    fresh()
+    _stops(lambda: load("k", fetch=fetch([no_sql])), "플러그인을 업데이트")
+    got("k", fetch(two))
+    for body in ([no_sql], [], {"items": two}, None):
+        rows, warnings = got("k", fetch(body, '"b"'))
+        assert rows == two and "플러그인을 업데이트" in warnings[0], (body, warnings)
+        assert got("k", fetch(other))[0] == two and asked[-1] == '"a1"', "이전 확인값을 지킨다"
+    # 교체 도중 실패하면 이번 실행은 새 것, 파일은 이전 것
+    saved_clean, calls = clean, []
+
+    def failing(q):
+        calls.append(1)
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("disk I/O error")
+        return saved_clean(q)
+    globals()["clean"] = failing
+    try:
+        con, warnings = load("k", fetch=fetch([_row(5), _row(6)], '"c"'))
+    finally:
+        globals()["clean"] = saved_clean
+    assert [q["query_id"] for q in items(con)[0]] == [5, 6] and warnings == []
+    con.close()
+    assert got("k", fetch(other)) == (two, []) and asked[-1] == '"a1"', asked
+    # 손상된 파일은 지우고 복구한다. 지우지 못해도 결과를 낸다
+    DB.write_bytes(b"x" * 4096)
+    assert got("k", fetch(two)) == (two, []) and asked[-1] is None
+    assert got("k", fetch(two)) == (two, []) and asked[-1] == '"a1"', "파일이 복구된다"
+    DB.write_bytes(b"x" * 4096)
+    unlink = Path.unlink
+
+    def denied(self, *a, **k):
+        if self == DB:
+            raise PermissionError("사용 중")
+        return unlink(self, *a, **k)
+    Path.unlink = denied
+    try:
+        assert got("k", fetch(two)) == (two, [])
+    finally:
+        Path.unlink = unlink
+    # 다른 세션이 잠그고 있으면 이번 실행은 받은 것을 쓴다
+    fresh()
+    got("k", fetch(two))
+    LOCK_SECONDS = 0.2
+    with contextlib.closing(sqlite3.connect(DB, isolation_level=None)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        assert got("k", fetch(other)) == (other, []) and asked[-1] is None, asked
+        lock.execute("ROLLBACK")
+    # 폴더를 만들 수 없으면 이번 실행은 받은 것을 쓴다
+    here, DB = DB, DB.parent / "manifest.db" / "x" / "manifest.db"
+    assert got("k", fetch(other)) == (other, [])
+    DB = here
+    # 두 세션이 동시에 처음 만든다
+    LOCK_SECONDS = 10
+    for _ in range(5):
+        fresh()
+        results: list = []
+        threads = [threading.Thread(target=lambda: results.append(got("k", fetch(two)))) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert results == [(two, [])] * 2, results
+
+
+def _selfcheck_detail() -> None:
+    fs = {"system": "WINUS", "screen_code": "FS852001", "screen_name": "펀드별수익률"}
+    plain = {"query_id": 7, "query_name": "기준일", "description": "d", "tables": ["T"], "sql": "SELECT 1 FROM T",
+             "sql_analysis": SQL_OK, "problems": [],
+             "arguments": [{"name": "오늘", "kind": "스칼라"}, {"name": "codes", "kind": "목록", "max_items": 30}]}
+    d = render_detail(plain)
+    assert "## id 7 · 기준일" in d and "- 인자: `오늘`(스칼라), `codes`(목록, 최대 30개)" in d, d
+    assert "```sql\nSELECT 1 FROM T\n```" in d, d
+    assert not any(w in d for w in ("SQL 해석", "부를 수 없음", "종류", "출력 컬럼", "기간")), d
+    assert "- 인자: 없음" in render_detail({**plain, "arguments": []})
+    d = render_detail({**plain, "sql_analysis": "구문 분석 실패", "problems": ["개수 조건이 둘"]})
+    assert "- SQL 해석: 구문 분석 실패" in d and "- 부를 수 없음: 개수 조건이 둘" in d, d
+    table = {**plain, "type": "WINUS", "columns": ["펀드코드", "평가금액"], "table_query_problems": ["폭 조건 없음"],
+             "periods": [{"start": "from_dt", "end": "to_dt", "max_days_between": 31}]}
+    d = render_detail(table)
+    assert "- 종류: 테이블 쿼리(WINUS)" in d and "- 출력 컬럼: 펀드코드, 평가금액" in d, d
+    assert "- 기간: `from_dt`~`to_dt`, 종료일 − 시작일 최대 31일" in d and "- 부를 수 없음: 폭 조건 없음" in d, d
+    assert "- 출력 컬럼: 알 수 없음" in render_detail({**table, "columns": None})
+    # 인자 표에 적힌 인자는 형식과 설명이 붙는다. 설명이 있으면 인자마다 한 줄로 낸다
+    noted = {**plain, "screens": [fs], "arguments": [
+        {"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"},
+        {"name": "codes", "kind": "목록", "max_items": 30, "format": "code", "note": "내부코드, 3자리"}]}
+    d = render_detail(noted)
+    assert "- 화면: WINUS FS852001 펀드별수익률" in d, d
+    assert "- 인자:\n  - `오늘`(스칼라, 형식 yyyymmdd)\n  - `codes`(목록, 최대 30개, 형식 code): 내부코드, 3자리" in d, d
+    d = render_detail({**plain, "arguments": [{"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"}]})
+    assert "- 인자: `오늘`(스칼라, 형식 yyyymmdd)" in d and "- 화면" not in d, d
+    # 전체를 뜻하는 값은 DBGateway 가 거절하므로 인자 줄에 알린다. 설명이 없어도 인자마다 한 줄로 낸다
+    blocked = {**plain, "arguments": [
+        {"name": "t_fund", "kind": "스칼라", "format": "fund_code", "blocked_values": ["0000"]},
+        {"name": "sabun", "kind": "스칼라", "note": "사번", "blocked_values": ["00000", "Y"]}]}
+    d = render_detail(blocked)
+    assert "- 인자:\n  - `t_fund`(스칼라, 형식 fund_code): `0000`(전체) 보낼 수 없음\n" in d, d
+    assert "  - `sabun`(스칼라): 사번. `00000`·`Y`(전체) 보낼 수 없음" in d, d
 
 
 def _selfcheck_registry() -> None:
@@ -426,7 +714,6 @@ def _selfcheck_key_and_http() -> None:
     import http.server
     import threading
     global GATEWAY, OPEN_BROWSER, registry_key
-    saved = GATEWAY, OPEN_BROWSER, webbrowser.open, registry_key, os.environ.get(KEY_ENV)
     opened, paths = [], []
     webbrowser.open = lambda url: opened.append(url) or True
     registry = {"key": ""}  # 레지스트리 대신 쓴다. Windows 에서 실행해도 사용자의 실제 레지스트리를 읽지 않는다
@@ -465,14 +752,6 @@ def _selfcheck_key_and_http() -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     GATEWAY = f"http://127.0.0.1:{server.server_port}"
 
-    def stops(call, *said):
-        try:
-            call()
-        except SystemExit as e:
-            assert all(s in str(e) for s in said), e
-            return str(e)
-        raise AssertionError(f"멈춰야 한다: {said}")
-
     def raises(kind, call):
         try:
             call()
@@ -487,16 +766,16 @@ def _selfcheck_key_and_http() -> None:
         # 키가 없으면 DBGateway 를 부르지 않고 화면을 알린다. 열었는지는 문구로 구분한다
         os.environ.pop(KEY_ENV, None)
         OPEN_BROWSER = True
-        stops(access_key, f"접근 키 없음: 환경 변수 {KEY_ENV}", "브라우저로 열림", str(KEY_STEPS))
+        _stops(access_key, f"접근 키 없음: 환경 변수 {KEY_ENV}", "브라우저로 열림", str(KEY_STEPS))
         assert KEY_STEPS.is_file(), f"안내가 가리키는 순서 문서가 스킬에 없음: {KEY_STEPS}"
         assert opened == [KEY_PAGE] and paths == [], (opened, paths)
         OPEN_BROWSER = False
-        stops(access_key, "브라우저로 열지 못함", KEY_PAGE)
+        _stops(access_key, "브라우저로 열지 못함", KEY_PAGE)
         assert opened == [KEY_PAGE], opened
         # 레지스트리에는 있는데 이 창에 없으면 발급 화면을 열지 않고 창을 다시 열라고 한다
         OPEN_BROWSER = True
         registry["key"] = "kwam_new"
-        msg = stops(access_key, "접근 키는 설정됨: 이 창에는 아직 반영되지 않음", "창을 모두 닫고", "키를 다시 발급하지 않음")
+        msg = _stops(access_key, "접근 키는 설정됨: 이 창에는 아직 반영되지 않음", "창을 모두 닫고", "키를 다시 발급하지 않음")
         assert "kwam_new" not in msg and opened == [KEY_PAGE] and paths == [], (msg, opened, paths)
         OPEN_BROWSER = False
         registry["key"] = ""
@@ -512,21 +791,21 @@ def _selfcheck_key_and_http() -> None:
         reply["to"] = "/moved"
         assert ask()[0] == 200 and paths == [MANIFEST_PATH, "/moved"], paths
         reply["to"] = "http://localhost:PORT/stolen"
-        stops(ask, "다른 호스트로의 리다이렉트 거절", "/stolen")
+        _stops(ask, "다른 호스트로의 리다이렉트 거절", "/stolen")
         assert "/stolen" not in paths, paths
         reply["to"] = ""
         reply["status"] = 400
-        stops(ask, "DBGateway 가 거절했다: 폐기된 키")
+        _stops(ask, "DBGateway 가 거절했다: 폐기된 키")
         # 401 은 DBGateway 의 사유를 올린다
         reply["status"] = 401
-        stops(ask, "DBGateway 신원 거절(401): 폐기된 키")
+        _stops(ask, "DBGateway 신원 거절(401): 폐기된 키")
         # 401 인데 레지스트리에 다른(재발급한) 키가 있으면 이 창에 이전 키가 남은 것으로 보고 발급 화면을 열지 않는다
         OPEN_BROWSER = True
         registry["key"] = "kwam_new"
-        msg = stops(ask, "새 접근 키가 설정됨", "창을 모두 닫고", f"{KEY_PAGE}에서 재발급")
+        msg = _stops(ask, "새 접근 키가 설정됨", "창을 모두 닫고", f"{KEY_PAGE}에서 재발급")
         assert "키를 다시 발급하지 않음" not in msg and opened == [KEY_PAGE], (msg, opened)
         registry["key"] = "kwam_x"  # 같은 키가 거절되면 키 자체의 문제다
-        stops(ask, "DBGateway 신원 거절(401): 폐기된 키", "브라우저로 열림")
+        _stops(ask, "DBGateway 신원 거절(401): 폐기된 키", "브라우저로 열림")
         assert opened == [KEY_PAGE, KEY_PAGE], opened
         OPEN_BROWSER = False
         registry["key"] = ""
@@ -540,20 +819,12 @@ def _selfcheck_key_and_http() -> None:
         here, GATEWAY = GATEWAY, "http://127.0.0.1:9"
         raises(Unreachable, ask)
         GATEWAY = here
-        CACHE.write_text(json.dumps({"key": key_tag("kwam_x"), "queries": [{"query_id": 1}]}), encoding="utf-8")
-        os.utime(CACHE, (0, 0))
-        reply["status"] = 401
-        stops(lambda: manifest("kwam_x", ask), "신원 거절(401)")
         import io
         plain = urllib.error.HTTPError(GATEWAY, 500, "x", {}, io.BytesIO(b"{}"))
         assert http_refusal(plain, "kwam_x") is None, "401·3xx 밖의 상태는 호출한 쪽이 처리한다"
     finally:
         server.shutdown()
         server.server_close()
-        GATEWAY, OPEN_BROWSER, webbrowser.open, registry_key, real_key = saved
-        os.environ.pop(KEY_ENV, None)
-        if real_key is not None:
-            os.environ[KEY_ENV] = real_key
 
 
 def main() -> None:
@@ -570,15 +841,11 @@ def main() -> None:
         _selfcheck()
         print("selfcheck ok")
         return
-    key = access_key()  # 목차 복사본을 내는 경로도 키가 없으면 멈추게 요청보다 먼저 확인한다
-    if args.query:
-        print("\n".join(render_detail(get(f"{QUERIES_PATH}/{i}")) for i in args.query))
-        return
-    index, warning = manifest(key)
-    if warning:
+    con, warnings = load(access_key())
+    rows, more = items(con)
+    for warning in [*warnings, *more]:
         print(f"경고: {warning}", file=sys.stderr)
-        print(f"> **경고: {warning}**\n")
-    print(render_index(index))
+    print("\n".join(render_detail(q) for q in rows if q["query_id"] in args.query))
 
 
 if __name__ == "__main__":
