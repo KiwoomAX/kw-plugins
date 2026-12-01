@@ -1,23 +1,20 @@
-"""DBGateway 에서 쿼리 목차나 고른 쿼리의 상세를 받아 표준 출력에 낸다.
+"""DBGateway 의 매니페스트에서 쿼리 후보를 찾거나 고른 쿼리의 상세를 표준 출력에 낸다.
 
-인자 없이 실행하면 목차를 승인 쿼리와 테이블 쿼리 두 표로 낸다(id·이름·설명·사용 테이블, 테이블 쿼리는 종류도).
---query 뒤에 쿼리 id 를 주면 그 쿼리들의 이름·설명·사용 테이블·인자·등록된 SQL 을 내고, 테이블 쿼리면 기간과
-출력 컬럼도 낸다. 목차에는 SQL 과 출력 컬럼이 없고, 둘은 고른 id 만 DBGateway 에 묻는다. 쓰지 않을 쿼리의 SQL 까지
-사용자 PC 에 받지 않고, 컬럼이 수백 개인 테이블 쿼리로 목차가 길어지지 않게 하려고 나눴다.
+조건 없이 실행하면 접근 키와 매니페스트의 최신 여부를 확인하고 사용법을 낸다. --table·--screen·--text·--arg 로 후보를
+찾고, --detail 은 SQL 을 뺀 상세, --query 는 SQL 을 포함한 상세, --names 는 모든 쿼리의 id 와 이름을 낸다. --count·--days·
+--dates·--months 로 넣을 값의 개수를 주면 쿼리마다 요청 횟수를 계산하고, 조건을 지정할 수 없거나 50회를 넘는 쿼리를 뺀다.
 
 요청마다 환경 변수 KIWOOM_ACCESS_KEY 의 접근 키를 함께 보낸다. 키가 없거나 DBGateway 가 키를 거절하면
-접근 키 화면을 알리고(Windows 에서는 브라우저로 열고) 멈춘다. 오래된 목차 복사본으로 건너뛰지 않는다.
+접근 키 화면을 알리고(Windows 에서는 브라우저로 열고) 멈춘다. 저장된 매니페스트로 넘어가지 않는다.
 다만 Windows 레지스트리(HKCU\\Environment)에는 키가 있는데 이 프로그램의 환경 변수에 없거나 이전 키가 남았으면,
 발급 화면 대신 창을 모두 닫고 다시 열라고 안내하고 멈춘다. 레지스트리 값은 확인에만 쓰고 요청에는 쓰지 않는다.
 
-목차는 ~/.claude/cache/searching-winus/manifest_index.json 에 받은 키의 확인값과 함께 남긴다. DBGateway 는
-사람마다 허용된 쿼리만 목차에 포함하므로, 키가 다른 복사본은 없는 것으로 본다. 한 시간이 지나지 않은 복사본이
-있으면 DBGateway 를 부르지 않고 그것을 쓴다. 목차를 못 받았는데 복사본이 오래됐으면 오래된 것을 쓰되 첫 줄에
-그렇게 적는다. 복사본이 아예 없으면 멈춘다. SQL 은 남기지 않는다.
+매니페스트는 SQL 까지 ~/.claude/cache/searching-winus/manifest.db 에 받은 키의 확인값과 함께 저장한다. DBGateway 는
+사람마다 허용된 쿼리만 매니페스트에 포함하므로, 다른 키로 받은 것은 쓰지 않는다. 실행할 때마다 저장된 ETag 를 보내 최신인지
+묻고, 바뀌었으면 전체를 교체한다. 받지 못하면 저장된 것을 쓰되 경고한다. 저장된 것이 없으면 멈춘다. DBGateway 는 ETag 를
+최대 30분 보관하므로 방금 등록하거나 고친 쿼리는 --refresh 로 다시 받는다.
 
 표준 라이브러리만 쓴다. 사내 SDK 는 비공개 저장소에 있어 사용자 PC 에서 설치하지 못한다.
-
-사용: python scripts/fetch_manifest.py [--query id ...]
 """
 import argparse
 import contextlib
@@ -47,6 +44,8 @@ MANIFEST_PATH = "/winus/manifest"
 SQL_OK = "정상"
 # 한 요청사항에서 쿼리 하나를 부를 수 있는 횟수. 넘으면 잘못 고른 쿼리로 보고 후보에서 뺀다.
 MAX_REQUESTS = 50
+# 후보 묶음 하나에서 한 번에 내는 쿼리 수와, 후보 줄에 내는 설명의 글자 수.
+PAGE, DESCRIPTION = 20, 120
 DAY, MONTH = "yyyymmdd", "yyyymm"
 # 다른 OS 에서 그래픽 브라우저가 없으면 webbrowser 가 터미널 브라우저(lynx 등)를 앞에서 실행해 명령이 멈출 수 있다.
 OPEN_BROWSER = sys.platform == "win32"
@@ -120,7 +119,7 @@ def registry_key() -> str:
 
 
 def access_key() -> str:
-    """환경 변수의 접근 키. 없으면 DBGateway 에 묻지 않고, 목차 복사본도 내지 않고 멈춘다."""
+    """환경 변수의 접근 키. 없으면 DBGateway 에 묻지 않고, 저장된 매니페스트도 쓰지 않고 멈춘다."""
     key = os.environ.get(KEY_ENV, "").strip()
     if key:
         return key
@@ -130,7 +129,7 @@ def access_key() -> str:
 
 
 def key_tag(key: str) -> str:
-    """목차 복사본이 어느 키로 받은 것인지 가리키는 확인값. 키 원문은 남기지 않는다."""
+    """저장된 매니페스트가 어느 키로 받은 것인지 가리키는 확인값. 키 원문은 남기지 않는다."""
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
@@ -598,19 +597,56 @@ def render_argument(a: dict) -> str:
     """인자 하나. 형식과 설명은 DBGateway 가 인자 표에 적힌 인자에만, 보낼 수 없는 값은 펀드·사번 같은 인자에만 싣는다."""
     parts = [a["kind"], *([f"최대 {a['max_items']}개"] if a.get("max_items") else []),
              *([f"형식 {a['format']}"] if a.get("format") else [])]
-    blocked = "·".join(f"`{v}`" for v in a.get("blocked_values", []))
+    blocked = "·".join(f"`{v}`" for v in a.get("blocked_values") or [])
     tail = [*([a["note"]] if a.get("note") else []), *([f"{blocked}(전체) 보낼 수 없음"] if blocked else [])]
     return f"`{a['name']}`({', '.join(parts)})" + (f": {'. '.join(tail)}" if tail else "")
 
 
-def render_detail(q: dict) -> str:
+def said(v: Verdict) -> str:
+    """판정을 사용자에게 보일 말로."""
+    if v.kind == "blocked":
+        return f"호출 불가: {v.note}"
+    if v.kind == "no_arg":
+        return f"인자 없음: {v.note}"
+    head = {"calc": "계산 필요", "where": f"where 확인 {v.requests}회"}.get(v.kind, f"{v.requests}회")
+    return head + (f" ({v.note})" if v.note else "")
+
+
+def kind_of(q: dict) -> str:
+    return "테이블" if is_table(q) else "승인"
+
+
+def render_groups(groups: list[Group], start: int) -> str:
+    lines = []
+    for g in groups:
+        total, page = len(g.hits), g.hits[start - 1:start - 1 + PAGE]
+        if page:
+            last = start + len(page) - 1
+            more = f". 이어 보기: --from {last + 1}" if last < total else ""
+            lines += [f"## {g.title}: {total}건 중 {start}~{last}{more}", ""]
+        else:
+            lines += [f"## {g.title}: " + (f"{total}건, 더 없음" if total else "후보 없음" if start == 1 else "더 없음"), ""]
+        for q, v in page:
+            text = q["description"].replace("\n", " ")
+            arguments = ", ".join(render_argument({k: a[k] for k in ("name", "kind", "format", "max_items") if k in a}) for a in q["arguments"])
+            lines += [f"- **{q['query_id']} {q['query_name']}** · {kind_of(q)} · {said(v)}",
+                      *([f"  - 화면: {screens(q)}"] if screens(q) else []),
+                      f"  - 테이블: {', '.join(q['tables'])}", f"  - 인자: {arguments or '없음'}",
+                      f"  - 설명: {text[:DESCRIPTION]}{'…' if len(text) > DESCRIPTION else ''}"]
+        if g.excluded and start == 1:
+            lines += ["", f"제외 {len(g.excluded)}건", ""]
+            lines += [f"- {q['query_id']} {q['query_name']}: {said(v)}" for q, v in g.excluded]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def render_detail(q: dict, sizes: Sizes, with_sql: bool) -> str:
     lines = [f"## id {q['query_id']} · {q['query_name']}", "", f"- 설명: {q['description']}",
              f"- 사용 테이블: {', '.join(q['tables'])}"]
     if screens(q):
         lines.append(f"- 화면: {screens(q)}")
-    # 테이블 쿼리의 상세에만 종류가 있다.
-    if "type" in q:
-        lines.append(f"- 종류: 테이블 쿼리({q['type']})")
+    if is_table(q):
+        lines.append("- 종류: 테이블 쿼리" + (f"({q['type']})" if q.get("type") else ""))
     # 설명이 붙으면 인자마다 한 줄로 낸다. 설명이 쉼표를 품어 한 줄로 이으면 인자 경계가 흐려진다.
     if any(a.get("note") or a.get("blocked_values") for a in q["arguments"]):
         lines += ["- 인자:", *(f"  - {render_argument(a)}" for a in q["arguments"])]
@@ -618,15 +654,21 @@ def render_detail(q: dict) -> str:
         lines.append(f"- 인자: {', '.join(render_argument(a) for a in q['arguments']) or '없음'}")
     lines += [f"- 기간: `{p['start']}`~`{p['end']}`, 종료일 − 시작일 최대 {p['max_days_between']}일"
               for p in q.get("periods", [])]
-    if "type" in q:
-        columns = q.get("columns")
-        lines.append(f"- 출력 컬럼: {', '.join(columns)}" if columns else "- 출력 컬럼: 알 수 없음(SQL 이 `*`)")
-    if q["sql_analysis"] != SQL_OK:
+    if is_table(q):
+        lines.append(f"- 출력 컬럼: {', '.join(q['columns'])}" if q["columns"] else "- 출력 컬럼: 알 수 없음(SQL 이 `*`)")
+    verdict = judge(q, sizes)
+    over = f". {MAX_REQUESTS}회 초과: 보내지 않음" if verdict.kind == "over" else ""
+    lines.append(f"- 요청 횟수: {said(verdict)}{over}")
+    if q.get("sql_analysis", SQL_OK) != SQL_OK:
         lines.append(f"- SQL 해석: {q['sql_analysis']}")
-    problems = [*q["problems"], *q.get("table_query_problems", [])]
+    problems = [*q.get("problems", []), *q.get("table_query_problems", [])]
     if problems:
         lines.append(f"- 부를 수 없음: {' / '.join(problems)}")
-    return "\n".join(lines + ["- 등록된 SQL:", "", "```sql", q["sql"], "```", ""])
+    return "\n".join(lines + (["- 등록된 SQL:", "", "```sql", q["sql"], "```", ""] if with_sql else [""]))
+
+
+def render_names(rows: list[dict]) -> str:
+    return "\n".join(f"{q['query_id']} {q['query_name']}" for q in rows)
 
 
 @contextlib.contextmanager
@@ -655,7 +697,8 @@ def _isolated():
 
 def _selfcheck() -> None:
     _selfcheck_registry()
-    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge, _selfcheck_search):
+    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge, _selfcheck_search,
+                  _selfcheck_main):
         with _isolated():
             check()
 
@@ -972,38 +1015,127 @@ def _selfcheck_search() -> None:
 
 def _selfcheck_detail() -> None:
     fs = {"system": "WINUS", "screen_code": "FS852001", "screen_name": "펀드별수익률"}
-    plain = {"query_id": 7, "query_name": "기준일", "description": "d", "tables": ["T"], "sql": "SELECT 1 FROM T",
-             "sql_analysis": SQL_OK, "problems": [],
-             "arguments": [{"name": "오늘", "kind": "스칼라"}, {"name": "codes", "kind": "목록", "max_items": 30}]}
-    d = render_detail(plain)
-    assert "## id 7 · 기준일" in d and "- 인자: `오늘`(스칼라), `codes`(목록, 최대 30개)" in d, d
+
+    def shown(q, with_sql=True, sizes=Sizes()):
+        return render_detail(q, sizes, with_sql)
+
+    plain = _row(7, query_name="기준일", sql="SELECT 1 FROM T", arguments=[
+        {"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"}, {"name": "codes", "kind": "목록", "max_items": 30, "format": "code"}])
+    d = shown(plain)
+    assert "## id 7 · 기준일" in d and "- 인자: `오늘`(스칼라, 형식 yyyymmdd), `codes`(목록, 최대 30개, 형식 code)" in d, d
     assert "```sql\nSELECT 1 FROM T\n```" in d, d
-    assert not any(w in d for w in ("SQL 해석", "부를 수 없음", "종류", "출력 컬럼", "기간")), d
-    assert "- 인자: 없음" in render_detail({**plain, "arguments": []})
-    d = render_detail({**plain, "sql_analysis": "구문 분석 실패", "problems": ["개수 조건이 둘"]})
-    assert "- SQL 해석: 구문 분석 실패" in d and "- 부를 수 없음: 개수 조건이 둘" in d, d
+    assert not any(w in d for w in ("SQL 해석", "부를 수 없음", "테이블 쿼리", "출력 컬럼", "기간:", "화면")), d
+    assert "SELECT" not in shown(plain, with_sql=False)
+    assert "- 인자: 없음" in shown({**plain, "arguments": []})
+    d = shown({**plain, "sql_analysis": "구문 분석 실패", "problems": ["개수 조건이 둘"]})
+    assert "- SQL 해석: 구문 분석 실패" in d and "- 부를 수 없음: 개수 조건이 둘" in d and "- 요청 횟수: 호출 불가" in d, d
     table = {**plain, "type": "WINUS", "columns": ["펀드코드", "평가금액"], "table_query_problems": ["폭 조건 없음"],
              "periods": [{"start": "from_dt", "end": "to_dt", "max_days_between": 31}]}
-    d = render_detail(table)
+    d = shown(table)
     assert "- 종류: 테이블 쿼리(WINUS)" in d and "- 출력 컬럼: 펀드코드, 평가금액" in d, d
     assert "- 기간: `from_dt`~`to_dt`, 종료일 − 시작일 최대 31일" in d and "- 부를 수 없음: 폭 조건 없음" in d, d
-    assert "- 출력 컬럼: 알 수 없음" in render_detail({**table, "columns": None})
+    assert "- 출력 컬럼: 알 수 없음" in shown({**table, "columns": None})
+    bare = {k: v for k, v in table.items() if k not in ("type", "periods", "problems", "sql_analysis", "screens", "table_query_problems")}
+    assert "- 종류: 테이블 쿼리\n" in shown(bare), "빠진 항목은 줄을 생략한다"
     # 인자 표에 적힌 인자는 형식과 설명이 붙는다. 설명이 있으면 인자마다 한 줄로 낸다
     noted = {**plain, "screens": [fs], "arguments": [
         {"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"},
         {"name": "codes", "kind": "목록", "max_items": 30, "format": "code", "note": "내부코드, 3자리"}]}
-    d = render_detail(noted)
+    d = shown(noted)
     assert "- 화면: WINUS FS852001 펀드별수익률" in d, d
     assert "- 인자:\n  - `오늘`(스칼라, 형식 yyyymmdd)\n  - `codes`(목록, 최대 30개, 형식 code): 내부코드, 3자리" in d, d
-    d = render_detail({**plain, "arguments": [{"name": "오늘", "kind": "스칼라", "format": "yyyymmdd"}]})
-    assert "- 인자: `오늘`(스칼라, 형식 yyyymmdd)" in d and "- 화면" not in d, d
     # 전체를 뜻하는 값은 DBGateway 가 거절하므로 인자 줄에 알린다. 설명이 없어도 인자마다 한 줄로 낸다
     blocked = {**plain, "arguments": [
         {"name": "t_fund", "kind": "스칼라", "format": "fund_code", "blocked_values": ["0000"]},
-        {"name": "sabun", "kind": "스칼라", "note": "사번", "blocked_values": ["00000", "Y"]}]}
-    d = render_detail(blocked)
+        {"name": "sabun", "kind": "스칼라", "format": "emp_id", "note": "사번", "blocked_values": ["00000", "Y"]}]}
+    d = shown(blocked, sizes=Sizes({"fund_code": 60}))
     assert "- 인자:\n  - `t_fund`(스칼라, 형식 fund_code): `0000`(전체) 보낼 수 없음\n" in d, d
-    assert "  - `sabun`(스칼라): 사번. `00000`·`Y`(전체) 보낼 수 없음" in d, d
+    assert "  - `sabun`(스칼라, 형식 emp_id): 사번. `00000`·`Y`(전체) 보낼 수 없음" in d, d
+    assert "- 요청 횟수: 60회 (emp_id 개수 미지정). 50회 초과: 보내지 않음" in d, d
+
+
+def _selfcheck_main() -> None:
+    import io
+    global get_manifest
+    asked: list = []
+    funds = {"name": "fund_ids", "kind": "목록", "format": "fund_code", "max_items": 30}
+    day = {"name": "dt", "kind": "스칼라", "format": "yyyymmdd"}
+    long = "가" * 130
+    rows = [*(_row(i, query_name=f"이름{i}", description=long + "순자산", tables=["S.A"], sql="SELECT 비밀") for i in range(1, 26)),
+            _row(30, tables=["S.B"], arguments=[{"name": "x", "kind": "스칼라"}]), _row(188, tables=["S.C"], arguments=[day, funds]),
+            _row(199, tables=["S.C"], problems=["개수 조건이 둘"]),
+            _row(168, tables=["S.C"], columns=["FUND_ID"], table_query_problems=[], arguments=[])]
+    reply = {"rows": rows}
+
+    def fake(key, etag):
+        asked.append(etag)
+        return (304, None, None) if etag else (200, {"queries": reply["rows"]}, '"a"')
+
+    def run(*argv, code=0):
+        out, err, real = *(io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2)), (sys.argv, sys.stdout, sys.stderr)
+        sys.argv, sys.stdout, sys.stderr = ["fetch_manifest.py", *argv], out, err
+        ended = 0
+        try:
+            main()
+        except SystemExit as e:
+            ended = e.code
+        finally:
+            sys.argv, sys.stdout, sys.stderr = real
+        text = []
+        for stream in (out, err):
+            stream.flush()
+            text.append(stream.buffer.getvalue().decode("utf-8").replace("\r\n", "\n"))
+        assert ended == code or (code == "멈춤" and isinstance(ended, str)), (argv, ended, text)
+        return (ended if code == "멈춤" else text[0]), text[1]
+
+    get_manifest = fake
+    # 조건 없는 실행은 키와 최신 여부를 확인한다
+    key = os.environ.pop(KEY_ENV)
+    assert "접근 키 없음" in run(code="멈춤")[0] and asked == [], "키가 없으면 요청하지 않는다"
+    os.environ[KEY_ENV] = key
+    out, _ = run()
+    assert f"매니페스트 확인됨: 쿼리 {len(rows)}건" in out and "--table" in out and "이름1" not in out and asked == [None], (out, asked)
+    run()
+    run("--refresh")
+    assert asked == [None, '"a"', None], asked
+    # 후보
+    out, _ = run("--table", "S.A")
+    assert "25건 중 1~20" in out and "--from 21" in out and "이름20" in out and "이름21" not in out, out
+    assert long[:120] + "…" in out and long[:121] not in out and "비밀" not in out and "승인" in out and "S.A" in out, out
+    out, _ = run("--table", "S.A", "--from", "21")
+    assert "25건 중 21~25" in out and "이름25" in out and "이름20" not in out, out
+    assert "더 없음" in run("--table", "S.A", "--from", "26")[0]
+    out, _ = run("--table", "S.A", "S.C", "--from", "21")
+    assert out.count("더 없음") == 2 and "25건 중 21~25" in out and "제외" not in out, out
+    # 횟수와 제외 사유
+    sized = ("--count", "fund_code=100", "--days", "31")
+    out, _ = run("--table", "S.C", *sized)
+    assert "where 확인 1회" in out and "제외 2건" in out and "188" in out and "124회" in out and "199" in out and "개수 조건이 둘" in out, out
+    assert "인자 없음: fund_code" in run("--table", "S.A", *sized)[0] and "계산 필요" in run("--table", "S.B", *sized)[0]
+    assert "20회" in run("--table", "S.C", "--count", "fund_code=100", "--days", "5")[0]
+    assert "fund_code 개수 미지정" in run("--table", "S.C")[0]
+    assert "후보 없음" in run("--text", "없는말")[0]
+    assert "25건" in run("--text", "순자산")[0] and "2건 중" in run("--arg", "fund_ids", "--screen", "설명")[0]
+    # 상세와 이름
+    out, _ = run("--query", "188", *sized)
+    assert "124회. 50회 초과: 보내지 않음" in out and "```sql" in out and "테이블 쿼리" not in out, out
+    out, _ = run("--detail", "1")
+    assert long + "순자산" in out and "비밀" not in out, out
+    out, err = run("--query", "999", "1", code=1)
+    assert "999: 없거나 허용되지 않은 쿼리" in out and "## id 1 ·" in out, out
+    out, _ = run("--names")
+    assert out.splitlines()[0] == "1 이름1" and len(out.splitlines()) == len(rows), out
+    # 잘못된 실행
+    for argv in (("--query", "1", "--text", "x"), ("--names", "--detail", "1"), ("--days", "0", "--text", "x"), ("--from", "0", "--text", "x"),
+                 ("--days", "3")):
+        run(*argv, code=2)
+    assert "fund_code" in run("--text", "x", "--count", "fund=1", code="멈춤")[0]
+    # 경고는 표준 출력 첫 줄과 표준 오류에 낸다
+    broken = _row(40)
+    del broken["sql"]
+    reply["rows"] = [*rows, broken]
+    out, err = run("--names", "--refresh")
+    assert out.startswith("> **경고: 형식이 달라 읽지 못한 쿼리 1건: 40") and "경고: " in err, (out[:200], err)
 
 
 def _selfcheck_registry() -> None:
@@ -1145,25 +1277,71 @@ def _selfcheck_key_and_http() -> None:
         server.server_close()
 
 
+def at_least_one(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"1 이상의 정수가 아님: {text}")
+    return int(text)
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="DBGateway 매니페스트에서 쿼리 후보를 찾거나 고른 쿼리의 상세를 낸다.")
+    p.add_argument("--table", nargs="+", default=[], metavar="이름", help="이 테이블·뷰·함수를 쓰는 쿼리")
+    p.add_argument("--screen", default="", metavar="화면", help="화면번호나 화면명의 일부")
+    p.add_argument("--text", nargs="+", default=[], metavar="검색어", help="이름·설명·화면명·테이블·컬럼·인자에서 찾을 말")
+    p.add_argument("--arg", nargs="+", default=[], metavar="인자", help="이 인자 이름이나 형식을 받는 쿼리")
+    p.add_argument("--detail", nargs="+", type=int, default=[], metavar="id", help="SQL 을 뺀 상세")
+    p.add_argument("--query", nargs="+", type=int, default=[], metavar="id", help="SQL 을 포함한 상세")
+    p.add_argument("--names", action="store_true", help="모든 쿼리의 id 와 이름")
+    p.add_argument("--count", nargs="+", default=[], metavar="형식=개수", help="넣을 값의 개수. 예: fund_code=100")
+    p.add_argument("--days", type=at_least_one, metavar="N", help="이어진 기간의 일수")
+    p.add_argument("--dates", type=at_least_one, metavar="N", help="날짜의 개수")
+    p.add_argument("--months", type=at_least_one, metavar="N", help="월의 개수")
+    p.add_argument("--from", dest="start", type=at_least_one, default=1, metavar="N", help="N번째 후보부터")
+    p.add_argument("--refresh", action="store_true", help="매니페스트 전체를 다시 받는다")
+    p.add_argument("--selfcheck", action="store_true", help=argparse.SUPPRESS)
+    return p
+
+
 def main() -> None:
-    # Windows 에서 출력이 파이프로 나가면 파이썬은 CP949 로 쓰고, 목차의 '—'·'−' 에서 멈춘다.
+    # Windows 에서 출력이 파이프로 나가면 파이썬은 CP949 로 쓰고, 설명의 '−' 같은 문자에서 멈춘다.
     # --help 와 인자 오류도 이 설정을 거치도록 인자를 해석하기 전에 둔다.
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="DBGateway 의 쿼리 목차나 고른 쿼리의 상세를 낸다.")
-    parser.add_argument("--query", nargs="+", type=int, default=[], metavar="id",
-                        help="이 쿼리들의 이름·설명·사용 테이블·인자·등록된 SQL 을 낸다")
-    parser.add_argument("--selfcheck", action="store_true", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    options = parser()
+    args = options.parse_args()
     if args.selfcheck:
         _selfcheck()
         print("selfcheck ok")
         return
-    con, warnings = load(access_key())
+    searching = bool(args.table or args.screen or args.text or args.arg)
+    chosen = args.detail or args.query
+    if sum(map(bool, (searching, args.detail, args.query, args.names))) > 1:
+        options.error("검색 옵션, --detail, --query, --names 는 하나씩만 쓴다")
+    sized = bool(args.count or args.days or args.dates or args.months)
+    if sized and not (searching or chosen):
+        options.error("개수 옵션은 검색 옵션이나 --detail·--query 와 함께 쓴다")
+    con, warnings = load(access_key(), args.refresh)
     rows, more = items(con)
     for warning in [*warnings, *more]:
         print(f"경고: {warning}", file=sys.stderr)
-    print("\n".join(render_detail(q) for q in rows if q["query_id"] in args.query))
+        print(f"> **경고: {warning}**\n")
+    known = {f for (f,) in con.execute("SELECT DISTINCT format FROM query_argument WHERE format IS NOT NULL")}
+    sizes = Sizes(parse_counts(args.count, known), args.days, args.dates, args.months)
+    absent = []
+    if searching:
+        print(render_groups(search(con, sizes, args.table, args.screen, args.text, args.arg), args.start))
+    elif chosen:
+        found = {q["query_id"]: q for q in rows}
+        absent = [i for i in chosen if i not in found]
+        for i in chosen:
+            print(f"## id {i}: 없거나 허용되지 않은 쿼리\n" if i in absent else render_detail(found[i], sizes, bool(args.query)))
+    elif args.names:
+        print(render_names(rows))
+    else:
+        print(f"매니페스트 확인됨: 쿼리 {len(rows)}건\n\n{options.format_help()}")
+    con.close()
+    if absent:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
