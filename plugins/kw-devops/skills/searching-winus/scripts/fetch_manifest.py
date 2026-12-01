@@ -21,6 +21,7 @@
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import sys
@@ -41,6 +42,7 @@ KEY_STEPS = Path(__file__).resolve().parent.parent / "access-key.md"
 # 승인 쿼리와 테이블 쿼리의 목차는 따로 있다(Kiwoom-DBgateway ADR-0054). 상세는 테이블 쿼리여도 승인 쿼리 경로가 답한다.
 QUERIES_PATH = "/winus/manifest/queries"
 TABLES_PATH = "/winus/manifest/tables"
+MANIFEST_PATH = "/winus/manifest"
 SQL_OK = "정상"
 # 다른 OS 에서 그래픽 브라우저가 없으면 webbrowser 가 터미널 브라우저(lynx 등)를 앞에서 실행해 명령이 멈출 수 있다.
 OPEN_BROWSER = sys.platform == "win32"
@@ -138,6 +140,36 @@ def http_refusal(e: urllib.error.HTTPError, key: str) -> SystemExit | None:
         return SystemExit(f"다른 호스트로의 리다이렉트 거절: {e.headers.get('Location')}"
                           "\n- 접근 키를 그 주소로 보내지 않음\n- 조치: QUERY_GATEWAY_URL 확인")
     return None
+
+
+class Unreachable(Exception):
+    """매니페스트를 받지 못했다. 저장된 매니페스트로 넘어가도 되는 실패다."""
+
+
+def get_manifest(key: str, etag: str | None) -> tuple[int, object | None, str | None]:
+    """전체 매니페스트. 확인값 etag 가 최신이면 (304, None, None), 아니면 (200, 본문, 새 확인값). JSON 이 아닌 본문은 None.
+
+    400·401·다른 호스트로의 리다이렉트는 DBGateway 앞에서 판정이 끝난 응답이라 저장된 매니페스트로 넘어가지 않고 멈춘다.
+    """
+    headers = {"Authorization": f"Bearer {key}", **({"If-None-Match": etag} if etag else {})}
+    try:
+        with OPENER.open(urllib.request.Request(GATEWAY + MANIFEST_PATH, headers=headers), timeout=30) as r:
+            body, new = r.read(), r.headers.get("ETag")
+    except urllib.error.HTTPError as e:
+        if e.code == 304:  # http_refusal 은 3xx 를 다른 호스트로의 리다이렉트로 보므로 먼저 본다
+            return 304, None, None
+        refused = http_refusal(e, key)
+        if refused:
+            raise refused
+        if e.code == 400:
+            raise SystemExit(f"DBGateway 가 거절했다: {refusal_detail(e)}")
+        raise Unreachable(f"HTTP {e.code}")
+    except (OSError, http.client.HTTPException) as e:
+        raise Unreachable(f"{type(e).__name__}: {e}")
+    try:
+        return 200, json.loads(body), new
+    except ValueError:
+        return 200, None, new
 
 
 def get(path: str) -> dict:
@@ -400,21 +432,31 @@ def _selfcheck_key_and_http() -> None:
     registry = {"key": ""}  # 레지스트리 대신 쓴다. Windows 에서 실행해도 사용자의 실제 레지스트리를 읽지 않는다
     registry_key = lambda: registry["key"]  # noqa: E731
 
+    # 다음 요청에 낼 응답. seen 은 받은 If-None-Match 다
+    reply = {"status": 200, "body": b"", "to": "", "cut": False}
+    seen = []
+    ok_body = json.dumps({"queries": [{"query_id": 9}]}).encode()
+
     class Gateway(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             paths.append(self.path)
-            port = self.server.server_address[1]
-            redirect = {"/same": "/ok", "/other": f"http://localhost:{port}/stolen"}.get(self.path)
-            if redirect:
+            seen.append(self.headers.get("If-None-Match"))
+            if reply["to"] and self.path == MANIFEST_PATH:
                 self.send_response(302)
-                self.send_header("Location", redirect)
+                self.send_header("Location", reply["to"].replace("PORT", str(self.server.server_address[1])))
                 self.end_headers()
                 return
-            status, body = (401, {"kind": "신원 거절", "code": "unidentified", "detail": "폐기된 키"}) \
-                if self.path == "/unauth" else (200, {"queries": [{"query_id": 9}]})
-            self.send_response(status)
+            if reply["status"] == 200 and seen[-1] == '"a1"':
+                self.send_response(304)
+                self.end_headers()
+                return
+            body = reply["body"] if reply["status"] == 200 else \
+                json.dumps({"kind": "신원 거절", "code": "unidentified", "detail": "폐기된 키"}, ensure_ascii=False).encode()
+            self.send_response(reply["status"])
+            self.send_header("ETag", '"a1"')
+            self.send_header("Content-Length", str(len(body) + (100 if reply["cut"] else 0)))
             self.end_headers()
-            self.wfile.write(json.dumps(body, ensure_ascii=False).encode())
+            self.wfile.write(body)
 
         def log_message(self, *a):
             pass
@@ -431,11 +473,21 @@ def _selfcheck_key_and_http() -> None:
             return str(e)
         raise AssertionError(f"멈춰야 한다: {said}")
 
+    def raises(kind, call):
+        try:
+            call()
+        except kind:
+            return
+        raise AssertionError(f"{kind.__name__} 이 나야 한다")
+
+    ask = lambda etag=None: get_manifest("kwam_x", etag)  # noqa: E731
+
     try:
+        reply["body"] = ok_body
         # 키가 없으면 DBGateway 를 부르지 않고 화면을 알린다. 열었는지는 문구로 구분한다
         os.environ.pop(KEY_ENV, None)
         OPEN_BROWSER = True
-        stops(lambda: get("/ok"), f"접근 키 없음: 환경 변수 {KEY_ENV}", "브라우저로 열림", str(KEY_STEPS))
+        stops(access_key, f"접근 키 없음: 환경 변수 {KEY_ENV}", "브라우저로 열림", str(KEY_STEPS))
         assert KEY_STEPS.is_file(), f"안내가 가리키는 순서 문서가 스킬에 없음: {KEY_STEPS}"
         assert opened == [KEY_PAGE] and paths == [], (opened, paths)
         OPEN_BROWSER = False
@@ -444,30 +496,54 @@ def _selfcheck_key_and_http() -> None:
         # 레지스트리에는 있는데 이 창에 없으면 발급 화면을 열지 않고 창을 다시 열라고 한다
         OPEN_BROWSER = True
         registry["key"] = "kwam_new"
-        msg = stops(lambda: get("/ok"), "접근 키는 설정됨: 이 창에는 아직 반영되지 않음", "창을 모두 닫고", "키를 다시 발급하지 않음")
+        msg = stops(access_key, "접근 키는 설정됨: 이 창에는 아직 반영되지 않음", "창을 모두 닫고", "키를 다시 발급하지 않음")
         assert "kwam_new" not in msg and opened == [KEY_PAGE] and paths == [], (msg, opened, paths)
         OPEN_BROWSER = False
         registry["key"] = ""
         os.environ[KEY_ENV] = " kwam_x\n"
+        # 최신이면 본문 없이 304, 아니면 본문과 ETag
+        assert ask() == (200, {"queries": [{"query_id": 9}]}, '"a1"') and seen[-1] is None, seen
+        assert ask('"a1"') == (304, None, None) and seen[-1] == '"a1"', seen
+        reply["body"] = b"<html>"
+        assert ask() == (200, None, '"a1"'), "JSON 이 아니면 형식이 다른 것으로 본다"
+        reply["body"] = ok_body
         # 같은 호스트의 리다이렉트는 따라가고, 다른 호스트로는 접근 키를 보내지 않는다
-        assert get("/same") == {"queries": [{"query_id": 9}]} and paths == ["/same", "/ok"], paths
-        stops(lambda: get("/other"), "다른 호스트로의 리다이렉트 거절", "/stolen")
+        paths.clear()
+        reply["to"] = "/moved"
+        assert ask()[0] == 200 and paths == [MANIFEST_PATH, "/moved"], paths
+        reply["to"] = "http://localhost:PORT/stolen"
+        stops(ask, "다른 호스트로의 리다이렉트 거절", "/stolen")
         assert "/stolen" not in paths, paths
-        # 401 은 DBGateway 의 사유를 올리고, 오래된 복사본이 있어도 그것으로 건너뛰지 않는다
-        stops(lambda: get("/unauth"), "DBGateway 신원 거절(401): 폐기된 키")
+        reply["to"] = ""
+        reply["status"] = 400
+        stops(ask, "DBGateway 가 거절했다: 폐기된 키")
+        # 401 은 DBGateway 의 사유를 올린다
+        reply["status"] = 401
+        stops(ask, "DBGateway 신원 거절(401): 폐기된 키")
         # 401 인데 레지스트리에 다른(재발급한) 키가 있으면 이 창에 이전 키가 남은 것으로 보고 발급 화면을 열지 않는다
         OPEN_BROWSER = True
         registry["key"] = "kwam_new"
-        msg = stops(lambda: get("/unauth"), "새 접근 키가 설정됨", "창을 모두 닫고", f"{KEY_PAGE}에서 재발급")
+        msg = stops(ask, "새 접근 키가 설정됨", "창을 모두 닫고", f"{KEY_PAGE}에서 재발급")
         assert "키를 다시 발급하지 않음" not in msg and opened == [KEY_PAGE], (msg, opened)
         registry["key"] = "kwam_x"  # 같은 키가 거절되면 키 자체의 문제다
-        stops(lambda: get("/unauth"), "DBGateway 신원 거절(401): 폐기된 키", "브라우저로 열림")
+        stops(ask, "DBGateway 신원 거절(401): 폐기된 키", "브라우저로 열림")
         assert opened == [KEY_PAGE, KEY_PAGE], opened
         OPEN_BROWSER = False
         registry["key"] = ""
+        # 그 밖의 상태와 끊긴 연결은 저장된 매니페스트로 넘어갈 수 있다
+        for status in (403, 404, 429, 500, 503):
+            reply["status"] = status
+            raises(Unreachable, ask)
+        reply.update(status=200, cut=True)
+        raises(Unreachable, ask)
+        reply["cut"] = False
+        here, GATEWAY = GATEWAY, "http://127.0.0.1:9"
+        raises(Unreachable, ask)
+        GATEWAY = here
         CACHE.write_text(json.dumps({"key": key_tag("kwam_x"), "queries": [{"query_id": 1}]}), encoding="utf-8")
         os.utime(CACHE, (0, 0))
-        stops(lambda: manifest("kwam_x", lambda: get("/unauth")), "신원 거절(401)")
+        reply["status"] = 401
+        stops(lambda: manifest("kwam_x", ask), "신원 거절(401)")
         import io
         plain = urllib.error.HTTPError(GATEWAY, 500, "x", {}, io.BytesIO(b"{}"))
         assert http_refusal(plain, "kwam_x") is None, "401·3xx 밖의 상태는 호출한 쪽이 처리한다"
