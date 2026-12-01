@@ -33,6 +33,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 
 GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
@@ -43,6 +45,9 @@ KEY_STEPS = Path(__file__).resolve().parent.parent / "access-key.md"
 # 모든 쿼리의 상세를 한 번에 주는 전체 매니페스트다(Kiwoom-DBgateway ADR-0083).
 MANIFEST_PATH = "/winus/manifest"
 SQL_OK = "정상"
+# 한 요청사항에서 쿼리 하나를 부를 수 있는 횟수. 넘으면 잘못 고른 쿼리로 보고 후보에서 뺀다.
+MAX_REQUESTS = 50
+DAY, MONTH = "yyyymmdd", "yyyymm"
 # 다른 OS 에서 그래픽 브라우저가 없으면 webbrowser 가 터미널 브라우저(lynx 등)를 앞에서 실행해 명령이 멈출 수 있다.
 OPEN_BROWSER = sys.platform == "win32"
 
@@ -394,6 +399,99 @@ def items(con: sqlite3.Connection) -> tuple[list[dict], list[str]]:
     return rows, [f"형식이 다른 항목을 빼고 읽음: {found}"] if found else []
 
 
+@dataclass(frozen=True)
+class Sizes:
+    """사용자가 넣을 값의 개수. counts 는 형식별 개수, days 는 이어진 일수, dates 는 날짜 개수, months 는 월 개수다."""
+    counts: dict[str, int] = field(default_factory=dict)
+    days: int | None = None
+    dates: int | None = None
+    months: int | None = None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """kind: ok, calc(계산 필요), where(where 확인), no_arg(인자 없음), over(50회 초과), blocked(호출 불가)."""
+    kind: str
+    requests: int | None
+    note: str = ""
+
+
+def is_table(q: dict) -> bool:
+    """테이블 쿼리인가. 종류(type)는 승인 쿼리에도 있으므로 출력 컬럼 항목의 유무로 본다."""
+    return "columns" in q
+
+
+def batches(values: int, most: int) -> int:
+    return -(-values // most)
+
+
+def judge(q: dict, sizes: Sizes) -> Verdict:
+    """이 쿼리를 부를 수 있는지와, 부르면 몇 번 요청해야 하는지."""
+    problems = [*q.get("problems", []), *q.get("table_query_problems", [])]
+    if q.get("sql_analysis", SQL_OK) != SQL_OK:
+        problems.insert(0, f"SQL 해석: {q['sql_analysis']}")
+    if problems:
+        return Verdict("blocked", None, " / ".join(problems))
+    if any(not a.get("format") for a in q["arguments"]):
+        return Verdict("calc", None, "형식 없는 인자")
+    if "periods" not in q:
+        return Verdict("calc", None, "기간 정보 없음")
+    periods = q["periods"]
+    ends = {p[k] for p in periods for k in ("start", "end")}
+    rest = [a for a in q["arguments"] if a["name"] not in ends]
+    formats = Counter(a["format"] for a in rest)
+    days = sizes.dates or sizes.days
+    dated = bool(periods or formats[DAY] or formats[MONTH])
+    missing = [f for f in sizes.counts if not formats[f]]
+    if days and not dated:
+        missing.append("날짜")
+    if sizes.months and not dated:
+        missing.append("월")
+    if missing and not is_table(q):
+        return Verdict("no_arg", None, ", ".join(missing))
+    # 자동으로 정할 수 없는 조합
+    given = {*sizes.counts, *([DAY] if days else []), *([MONTH] if sizes.months else [])}
+    if any(formats[f] > 1 for f in given):
+        return Verdict("calc", None, "같은 형식의 인자가 여럿")
+    if days and (len(periods) > 1 or (periods and formats[DAY])):
+        return Verdict("calc", None, "기간과 날짜 인자가 여럿")
+    if (periods and days and not sizes.days) or ((periods or formats[DAY]) and sizes.months and not days):
+        return Verdict("calc", None, "기간의 일수 미지정")
+    if formats[MONTH] and days and not sizes.months:
+        return Verdict("calc", None, "월 개수 미지정")
+    requests, unset = 1, []
+    for period in periods:
+        requests *= batches(sizes.days or 1, period["max_days_between"] + 1)
+    if periods and not sizes.days:
+        unset.append("기간")
+    for a in rest:
+        values = {DAY: days, MONTH: sizes.months}.get(a["format"], sizes.counts.get(a["format"]))
+        if not values and a["format"] not in unset:
+            unset.append(a["format"])
+        if a["kind"] not in ("스칼라", "목록") or (a["kind"] == "목록" and not a.get("max_items")):
+            return Verdict("calc", None, f"{a['name']} 의 상한이나 종류를 알 수 없음")
+        requests *= batches(values or 1, a["max_items"]) if a["kind"] == "목록" else values or 1
+    note = ", ".join([*(f"{f} 조건은 where 확인" for f in missing), *(f"{f} 개수 미지정" for f in unset)])
+    if requests > MAX_REQUESTS:
+        return Verdict("over", requests, note)
+    return Verdict("where" if missing else "ok", requests, note)
+
+
+def parse_counts(texts: list[str], known: set[str]) -> dict[str, int]:
+    """--count 값. known 은 매니페스트에 쓰인 형식 이름이다. 없는 형식을 받으면 모든 쿼리가 인자 없음이 되므로 멈춘다."""
+    counts = {}
+    for text in texts:
+        name, _, number = text.partition("=")
+        if name in (DAY, MONTH):
+            raise SystemExit(f"--count {text}: 날짜는 --days·--dates, 월은 --months 로 지정")
+        if name not in known:
+            raise SystemExit(f"--count {text}: 없는 형식. 쓸 수 있는 형식: {', '.join(sorted(known - {DAY, MONTH}))}")
+        if not number.isdecimal() or int(number) < 1:
+            raise SystemExit(f"--count {text}: 개수는 1 이상의 정수. 예: {name}=100")
+        counts[name] = int(number)
+    return counts
+
+
 def screens(q: dict) -> str:
     """쿼리가 쓰이는 화면. DBGateway 가 화면 표를 싣기 전의 응답에는 칸이 없다."""
     return ", ".join(f"{sc['system']} {sc['screen_code']} {sc['screen_name']}" for sc in q.get("screens") or [])
@@ -460,7 +558,7 @@ def _isolated():
 
 def _selfcheck() -> None:
     _selfcheck_registry()
-    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store):
+    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge):
         with _isolated():
             check()
 
@@ -650,6 +748,72 @@ def _selfcheck_store() -> None:
         for thread in threads:
             thread.join()
         assert results == [(two, [])] * 2, results
+
+
+def _selfcheck_judge() -> None:
+    def arg(kind, fmt, most=None):
+        return {"name": f"a_{fmt}", "kind": kind, "format": fmt, **({"max_items": most} if most else {})}
+
+    def q(*arguments, period=None, **more):
+        periods = [] if period is None else [{"start": "from_dt", "end": "to_dt", "max_days_between": period}]
+        ends = [] if period is None else [{"name": n, "kind": "스칼라", "format": "yyyymmdd"} for n in ("from_dt", "to_dt")]
+        return _row(1, arguments=[*arguments, *ends], periods=periods, **more)
+
+    def says(query, kind, requests, note="", days=None, dates=None, months=None, **counts):
+        v = judge(query, Sizes(counts, days, dates, months))
+        assert (v.kind, v.requests) == (kind, requests) and note in v.note, (v, kind, requests, query)
+
+    one, many = "스칼라", "목록"
+    funds, fund, day, month = arg(many, "fund_code", 30), arg(one, "fund_code"), arg(one, "yyyymmdd"), arg(one, "yyyymm")
+    table = {"columns": ["A"], "table_query_problems": []}
+    says(q(funds), "ok", 4, fund_code=100)
+    says(q(funds), "ok", 50, fund_code=1500)
+    says(q(funds), "over", 51, fund_code=1501)
+    says(q(fund), "over", 100, fund_code=100)
+    says(q(day, funds), "ok", 20, fund_code=100, days=5)
+    says(q(day, funds), "over", 124, fund_code=100, days=31)
+    says(q(funds, period=31), "ok", 4, fund_code=100, days=31)
+    says(q(period=31), "ok", 1, days=32)
+    says(q(period=31), "ok", 2, days=33)
+    says(q(period=0), "ok", 31, days=31)
+    says(q(day), "ok", 3, dates=3, days=31)
+    says(q(arg(many, "yyyymmdd", 30)), "ok", 2, dates=60)
+    says(q(month), "ok", 3, months=3)
+    says(q(month), "calc", None, days=90)
+    says(q(day), "calc", None, months=3)
+    says(q(period=31), "calc", None, months=3)
+    says(q(period=31), "calc", None, dates=5)
+    says(q(period=31), "ok", 1, dates=5, days=20)
+    says(q(day, period=31), "calc", None, days=31)
+    says(q(day, {**day, "name": "d2"}), "calc", None, days=5)
+    says(q(fund, {**fund, "name": "f2"}), "calc", None, fund_code=10)
+    says(q(arg(one, "code"), {**arg(one, "code"), "name": "c2"}, fund), "ok", 10, fund_code=10)
+    says(q({"name": "x", "kind": one}), "calc", None, fund_code=10)
+    says(q({"name": "x", "kind": one}, fund), "calc", None, days=3)
+    says(q(arg(many, "fund_code")), "calc", None, fund_code=10)
+    says(q(arg("새 종류", "fund_code")), "calc", None, fund_code=10)
+    no_periods = q(fund)
+    del no_periods["periods"]
+    says(no_periods, "calc", None, fund_code=10)
+    says(q(day), "no_arg", None, "fund_code", fund_code=10)
+    says(q(fund), "no_arg", None, "날짜", days=5)
+    says(q(fund), "no_arg", None, "월", months=5)
+    says(q(**table), "where", 1, "fund_code", fund_code=10)
+    says(q(day, **table), "over", 60, fund_code=10, days=60)
+    says(q(funds), "ok", 1, "fund_code 개수 미지정")
+    says(q(fund, columns=None), "where", 5, "날짜", fund_code=5, days=3)
+    assert not is_table(q(type="FSP")) and is_table(q(columns=None)) and is_table(q(**table))
+    says(q(sql_analysis="구문 분석 실패"), "blocked", None, "구문 분석 실패", days=1)
+    says(q(problems=["개수 조건이 둘"]), "blocked", None, "개수 조건이 둘")
+    says(q(**{**table, "table_query_problems": ["폭 조건 없음"]}), "blocked", None, "폭 조건 없음")
+    no_analysis = q(fund)
+    del no_analysis["sql_analysis"]
+    says(no_analysis, "ok", 2, fund_code=2)
+    known = {"fund_code", "code", "yyyymmdd"}
+    assert parse_counts(["fund_code=100", "code=2"], known) == {"fund_code": 100, "code": 2}
+    for bad, said in (("fund=100", "fund_code"), ("fund_code=0", "fund_code=0"), ("fund_code=x", "fund_code=x"), ("fund_code", "fund_code"),
+                      ("yyyymmdd=3", "--days"), ("yyyymm=3", "--months")):
+        _stops(lambda: parse_counts([bad], known), said)
 
 
 def _selfcheck_detail() -> None:

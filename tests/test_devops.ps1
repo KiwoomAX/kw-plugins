@@ -193,6 +193,7 @@ Assert 'SKILL.md tells the reader to fetch the manifest before writing code' ($d
 # The cache must not land in the plugin folder (replaced on update) or in the user's repo.
 Assert 'fetch_manifest.py caches under the Claude config dir' ($fetText -match 'CLAUDE_CONFIG_DIR' -and $fetText -match '"cache"')
 Assert 'fetch_manifest.py revalidates with If-None-Match instead of a time limit' ($fetText -match 'If-None-Match' -and -not ($fetText -match 'TTL_SECONDS'))
+Assert 'fetch_manifest.py caps one query at 50 requests' ($fetText -match '(?m)^MAX_REQUESTS = 50\s*$')
 Assert 'fetch_manifest.py defines no Korean identifiers' (-not ($fetText -match '(?m)^\s*(def|class)\s+[^\x00-\x7F]'))
 # The stale-copy warning carries an em dash that cp949 lacks; without these two lines the fallback dies while printing it.
 Assert 'fetch_manifest.py pins its output to UTF-8' ($fetText -match 'sys\.stdout\.reconfigure\(encoding="utf-8"\)' -and $fetText -match 'sys\.stderr\.reconfigure\(encoding="utf-8"\)')
