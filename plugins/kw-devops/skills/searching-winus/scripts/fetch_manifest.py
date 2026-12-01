@@ -47,6 +47,8 @@ MAX_REQUESTS = 50
 # 후보 묶음 하나에서 한 번에 내는 쿼리 수와, 후보 줄에 내는 설명의 글자 수.
 PAGE, DESCRIPTION = 20, 120
 DAY, MONTH = "yyyymmdd", "yyyymm"
+# 쿼리마다 다른 이름으로 등록된 코드 형식. 같은 종목코드가 어떤 쿼리에는 short_code, 어떤 쿼리에는 code 다.
+CODES = {"code", "short_code", "isin", "account_code"}
 # 다른 OS 에서 그래픽 브라우저가 없으면 webbrowser 가 터미널 브라우저(lynx 등)를 앞에서 실행해 명령이 멈출 수 있다.
 OPEN_BROWSER = sys.platform == "win32"
 
@@ -453,7 +455,10 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
     formats = Counter(a["format"] for a in rest)
     days = sizes.dates or sizes.days
     dated = bool(periods or formats[DAY] or formats[MONTH])
-    missing = [f for f in sizes.counts if not formats[f]]
+    # 형식 이름만 다르고 같은 값일 수 있는 인자. 이름이 정확히 같은 인자가 있으면 그 인자에만 넣는다
+    similar = [a for a in rest if a["format"] in CODES and a["format"] not in sizes.counts]
+    other = [f for f in sizes.counts if not formats[f] and f in CODES][:len(similar)]
+    missing = [f for f in sizes.counts if not formats[f] and f not in other]
     if days and not dated:
         missing.append("날짜")
     if sizes.months and not dated:
@@ -461,8 +466,13 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
     if missing and not is_table(q):
         return Verdict("no_arg", None, ", ".join(missing))
     # 자동으로 정할 수 없는 조합
+    if other and len(similar) > 1:
+        return Verdict("calc", None, f"{'·'.join(other)} 값을 {'·'.join(a['name'] for a in similar)} 중 어느 인자에 넣을지 설명 확인")
+    # 비교 날짜처럼 역할이 다른 날짜 인자들. 한 번에 함께 채우는지, 기준일마다 다시 부르는지는 요청에 따라 다르다
+    dates = [a for a in rest if a["format"] == DAY]
+    together = bool(days) and not periods and len(dates) > 1 and all(a["kind"] == "스칼라" for a in dates)
     given = {*sizes.counts, *([DAY] if days else []), *([MONTH] if sizes.months else [])}
-    if any(formats[f] > 1 for f in given):
+    if any(formats[f] > 1 for f in given if not (together and f == DAY)):
         return Verdict("calc", None, "같은 형식의 인자가 여럿")
     if days and (len(periods) > 1 or (periods and formats[DAY])):
         return Verdict("calc", None, "기간과 날짜 인자가 여럿")
@@ -470,7 +480,7 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
         return Verdict("calc", None, "기간의 일수 미지정")
     if formats[MONTH] and days and not sizes.months:
         return Verdict("calc", None, "월 개수 미지정")
-    requests, unset = 1, []
+    requests, unset, extra = 1, [], 1
     for period in periods:
         ranges = batches(sizes.days or 1, period["max_days_between"] + 1)
         # 떨어진 날짜면 날짜마다 하나씩 받는 것이 더 적을 수 있다
@@ -478,15 +488,30 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
     if periods and not sizes.days:
         unset.append("기간")
     for a in rest:
-        values = {DAY: days, MONTH: sizes.months}.get(a["format"], sizes.counts.get(a["format"]))
+        values = {DAY: 1 if together else days, MONTH: sizes.months}.get(a["format"], sizes.counts.get(a["format"]))
+        borrowed = bool(other) and a is similar[0]
+        if borrowed:
+            values = sizes.counts[other[0]]
         if not values and a["format"] not in unset:
             unset.append(a["format"])
         if a["kind"] not in ("스칼라", "목록") or (a["kind"] == "목록" and not a.get("max_items")):
             return Verdict("calc", None, f"{a['name']} 의 상한이나 종류를 알 수 없음")
-        requests *= batches(values or 1, a["max_items"]) if a["kind"] == "목록" else values or 1
-    note = ", ".join([*(f"{f} 조건은 where 확인" for f in missing), *(f"{f} 개수 미지정" for f in unset)])
+        times = batches(values or 1, a["max_items"]) if a["kind"] == "목록" else values or 1
+        if borrowed:
+            extra = times
+        else:
+            requests *= times
+    notes = [*(f"{f} 조건은 where 확인" for f in missing), *(f"{f} 개수 미지정" for f in unset)]
     if requests > MAX_REQUESTS:
-        return Verdict("over", requests, note)
+        return Verdict("over", requests, ", ".join(notes))
+    requests *= extra
+    if other:
+        notes.append(f"{other[0]} 값을 `{similar[0]['name']}`(형식 {similar[0]['format']})에 넣으면 {requests}회, 같은 값인지 설명 확인")
+    if together:
+        notes.append(f"날짜 인자 {'·'.join(a['name'] for a in dates)}을 한 번에 채우면 {requests}회, 기준일마다 부르면 {requests * days}회")
+    note = ", ".join(notes)
+    if requests * (days if together else 1) > MAX_REQUESTS:
+        return Verdict("calc", None, note)
     return Verdict("where" if missing else "ok", requests, note)
 
 
@@ -554,7 +579,8 @@ def search(con: sqlite3.Connection, sizes: Sizes, tables: list[str] = (), screen
     verdicts = {}
     for i in list(ranks):
         q, verdict = rows[i], judge(rows[i], sizes)
-        names = {x.upper() for a in q["arguments"] for x in (a["name"], a.get("format") or "")}
+        names = {x for a in q["arguments"] for x in (a["name"], a.get("format") or "")}
+        names = {x.upper() for x in names | (CODES if any(a.get("format") in CODES for a in q["arguments"]) else set())}
         lacking = [a for a in args if a.upper() not in names]
         if lacking and not is_table(q):
             del ranks[i]
@@ -963,7 +989,30 @@ def _selfcheck_judge() -> None:
     says(q(period=6), "ok", 12, dates=12, days=365)
     says(q(period=100), "ok", 4, dates=12, days=365)
     says(q(day, period=31), "calc", None, days=31)
-    says(q(day, {**day, "name": "d2"}), "calc", None, days=5)
+    # 역할이 다른 날짜 인자가 여럿이면 한 번에 채우는 횟수를 내고, 날짜마다 부르는 횟수를 함께 알린다
+    d1, d2 = {**day, "name": "d1"}, {**day, "name": "d2"}
+    says(q(d1, d2), "ok", 1, "d1·d2", dates=1)
+    says(q(d1, d2), "ok", 1, "기준일마다 부르면 2회", dates=2)
+    says(q(d1, d2), "ok", 1, "기준일마다 부르면 5회", days=5)
+    says(q(d1, d2), "calc", None, "기준일마다 부르면 60회", days=60)
+    says(q(d1, d2, fund), "calc", None, "한 번에 채우면 20회, 기준일마다 부르면 100회", days=5, fund_code=20)
+    says(q(d1, d2, fund), "over", 60, fund_code=60, days=2)
+    says(q(d1, arg(many, DAY, 30)), "calc", None, dates=5)
+    says(q(d1, d2, period=31), "calc", None, days=5)
+    # 종목 같은 코드는 쿼리마다 형식 이름이 달라, 같은 값일 수 있으면 빼지 않는다
+    short, code, isin = arg(many, "short_code", 30), arg(many, "code", 100), arg(many, "isin", 30)
+    says(q(short), "ok", 2, "code 값을 `a_short_code`(형식 short_code)에", code=45)
+    says(q(code), "ok", 1, "short_code 값을 `a_code`(형식 code)에", short_code=45)
+    says(q(short, isin), "ok", 2, short_code=45)
+    says(q(short, code), "ok", 2, short_code=45, code=3)
+    says(q(short, isin), "calc", None, "a_short_code·a_isin", code=45)
+    says(q(arg(one, "code")), "calc", None, "100회", isin=100)
+    says(q(short), "no_arg", None, "code", short_code=2, code=2)
+    says(q(code), "no_arg", None, "fund_code", fund_code=2)
+    says(q(funds), "no_arg", None, "code", code=2)
+    says(q(code, **table), "ok", 1, "short_code 값을", short_code=2)
+    says(q(code, problems=["문제"]), "blocked", None, short_code=2)
+    says(q(code, fund), "over", 60, fund_code=60, short_code=2)
     says(q(fund, {**fund, "name": "f2"}), "calc", None, fund_code=10)
     says(q(arg(one, "code"), {**arg(one, "code"), "name": "c2"}, fund), "ok", 10, fund_code=10)
     says(q({"name": "x", "kind": one}), "calc", None, fund_code=10)
@@ -1041,6 +1090,8 @@ def _selfcheck_search() -> None:
     use(_row(1, arguments=[funds]), _row(2, arguments=[fund]), _row(3), _row(4, columns=["A"], arguments=[]))
     assert found(args=["FUND_CODE"]) == {"후보": [1, 2, 4]} and found(args=["t_fund"]) == {"후보": [2, 4]}
     assert {q["query_id"]: v.kind for q, v in search(con, Sizes(), args=["fund_code"])[0].hits}[4] == "where"
+    use(_row(1, arguments=[{**funds, "format": "short_code"}]), _row(2, arguments=[{**funds, "format": "code"}]), _row(3, arguments=[funds]))
+    assert found(args=["short_code"]) == {"후보": [1, 2]} and found(args=["code"]) == {"후보": [1, 2]}, "같은 값일 수 있는 형식도 찾는다"
     # 여러 조건은 모두 만족해야 한다
     use(_row(1, screens=[fas], description="순자산"), _row(2, screens=[fas]), _row(3, description="순자산"))
     assert found(screen="8270", texts=["순자산"]) == {"후보": [1]}
