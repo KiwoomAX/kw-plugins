@@ -198,6 +198,16 @@ Assert 'fetch_manifest.py defines no Korean identifiers' (-not ($fetText -match 
 # The stale-copy warning carries an em dash that cp949 lacks; without these two lines the fallback dies while printing it.
 Assert 'fetch_manifest.py pins its output to UTF-8' ($fetText -match 'sys\.stdout\.reconfigure\(encoding="utf-8"\)' -and $fetText -match 'sys\.stderr\.reconfigure\(encoding="utf-8"\)')
 
+# One query may be sent 50 times per request; the code checks the whole list before the first one goes out.
+Assert 'the skill code refuses more than 50 requests before sending' ($dbText -match '(?m)^MAX_REQUESTS = 50\s*$' -and $dbText -match 'sent \+ len\(bodies\) > MAX_REQUESTS')
+Assert 'the skill offers a limit raise or a registration' ($dbText -match '한도 확장' -and $dbText -match '쿼리 등록')
+# Candidates are narrowed without SQL; only the last step reads it.
+$pick  = ([regex]::Match($dbText, '(?s)## 쿼리 고르기\s.*?(?=\n## )')).Value
+$steps = [regex]::Match($pick, '(?s)\*\*검색\.\*\*(.*?)\*\*비교\.\*\*(.*?)\*\*확정\.\*\*(.*)')
+Assert 'the skill reads SQL only at the last step' ($steps.Success -and -not ($steps.Groups[1].Value -match '--query') -and $steps.Groups[2].Value -match '--detail' -and -not ($steps.Groups[2].Value -match '--query') -and $steps.Groups[3].Value -match '--query')
+Assert 'the skill points at no printed index' (-not ($dbDocs -match '목차'))
+Assert 'searching-winus docs use no em dash' (-not ($dbDocs -match '—'))
+
 Write-Host '--- managing-sandbox ---'
 # Reads and writes the user's own tables in kw_sandbox through DBGateway /sandbox/*. Unlike
 # searching-winus it writes, keeps a record under the Claude config dir, and ships two scripts,
