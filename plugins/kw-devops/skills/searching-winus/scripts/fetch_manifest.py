@@ -416,6 +416,9 @@ class Verdict:
     note: str = ""
 
 
+FITS = ("ok", "where", "calc")
+
+
 def is_table(q: dict) -> bool:
     """테이블 쿼리인가. 종류(type)는 승인 쿼리에도 있으므로 출력 컬럼 항목의 유무로 본다."""
     return "columns" in q
@@ -475,6 +478,100 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
     if requests > MAX_REQUESTS:
         return Verdict("over", requests, note)
     return Verdict("where" if missing else "ok", requests, note)
+
+
+@dataclass
+class Group:
+    """검색 결과 묶음. hits 는 후보, excluded 는 사유가 있어 뺀 쿼리다."""
+    title: str
+    hits: list[tuple[dict, Verdict]]
+    excluded: list[tuple[dict, Verdict]]
+
+
+# 자연어 검색 대상. 앞에 있을수록 뜻이 가까운 것으로 본다. SQL 본문은 대상이 아니다.
+TEXT_SOURCES = (
+    "SELECT query_id FROM query WHERE instr(upper(query_name), :w)",
+    "SELECT query_id FROM query_screen WHERE instr(upper(screen_name), :w)",
+    "SELECT query_id FROM query WHERE instr(upper(description), :w)",
+    """SELECT query_id FROM query_table WHERE instr(upper(table_name), :w)
+       UNION SELECT query_id FROM query_column WHERE instr(upper(column_name), :w)
+       UNION SELECT query_id FROM query_argument WHERE instr(upper(arg_name), :w) OR instr(upper(note), :w)""",
+)
+
+
+def ids(con: sqlite3.Connection, sql: str, word: str) -> set[int]:
+    # instr 은 글자 그대로 찾는다. LIKE 는 % 와 _ 를 특별하게 다룬다
+    return {i for (i,) in con.execute(sql, {"w": word.upper()})}
+
+
+def text_ranks(con: sqlite3.Connection, texts: list[str]) -> dict[int, tuple]:
+    """검색어가 하나라도 맞은 쿼리의 순위. 맞은 검색어가 많은 순, 그다음 TEXT_SOURCES 순."""
+    best: dict[int, list[int]] = {}
+    for word in dict.fromkeys(texts):
+        hits: dict[int, int] = {}
+        for level, sql in enumerate(TEXT_SOURCES):
+            for i in ids(con, sql, word):
+                hits.setdefault(i, level)
+        for i, level in hits.items():
+            best.setdefault(i, []).append(level)
+    return {i: (-len(levels), min(levels)) for i, levels in best.items()}
+
+
+def screen_ranks(con: sqlite3.Connection, screen: str) -> dict[int, tuple]:
+    """화면이 등록된 쿼리가 먼저, 화면이 없는 쿼리 중 설명에 그 말이 있는 쿼리가 다음."""
+    described = ids(con, "SELECT query_id FROM query WHERE instr(upper(description), :w)"
+                         " AND query_id NOT IN (SELECT query_id FROM query_screen)", screen)
+    listed = ids(con, "SELECT query_id FROM query_screen WHERE instr(upper(system || ' ' || screen_code || ' ' || screen_name), :w)", screen)
+    return {**{i: (1,) for i in described}, **{i: (0,) for i in listed}}
+
+
+def same_table(asked: str, name: str) -> bool:
+    """asked 와 name 은 대문자. 스키마를 빼고 물으면 스키마와 DB 링크를 빼고 비교한다."""
+    if "." in asked:
+        return asked == name
+    return asked.split("@")[0] == name.split("@")[0].rpartition(".")[2]
+
+
+def search(con: sqlite3.Connection, sizes: Sizes, tables: list[str] = (), screen: str = "", texts: list[str] = (),
+           args: list[str] = ()) -> list[Group]:
+    """조건을 모두 만족하는 쿼리. 테이블을 주면 모두 쓰는 쿼리와, 일부를 쓰는 쿼리를 테이블마다 나눈다."""
+    rows = {q["query_id"]: q for q in items(con)[0]}
+    ranks = {i: () for i in rows}
+    for found in ([screen_ranks(con, screen)] if screen else []) + ([text_ranks(con, texts)] if texts else []):
+        ranks = {i: rank + found[i] for i, rank in ranks.items() if i in found}
+    verdicts = {}
+    for i in list(ranks):
+        q, verdict = rows[i], judge(rows[i], sizes)
+        names = {x.upper() for a in q["arguments"] for x in (a["name"], a.get("format") or "")}
+        lacking = [a for a in args if a.upper() not in names]
+        if lacking and not is_table(q):
+            del ranks[i]
+            continue
+        if lacking and verdict.kind == "ok":
+            notes = [f"{a} 조건은 where 확인" for a in lacking] + ([verdict.note] if verdict.note else [])
+            verdict = Verdict("where", verdict.requests, ", ".join(notes))
+        verdicts[i] = verdict
+
+    def group(title: str, chosen: dict[int, tuple]) -> Group:
+        def order(i: int) -> tuple:
+            v = verdicts[i]
+            return chosen[i], v.requests is None, v.requests or 0, i
+        pairs = [(rows[i], verdicts[i]) for i in sorted(chosen, key=order)]
+        return Group(title, [p for p in pairs if p[1].kind in FITS], [p for p in pairs if p[1].kind not in FITS])
+
+    asked = list(dict.fromkeys(name.upper() for name in tables))
+    if not asked:
+        return [group("후보", ranks)]
+    used = {i: [name.upper() for name in rows[i]["tables"]] for i in ranks}
+    covers = {i: {a for a in asked if any(same_table(a, n) for n in used[i])} for i in ranks}
+
+    def ranked(chosen: list[int]) -> dict[int, tuple]:
+        return {i: (len(asked) - len(covers[i]), sum(not any(same_table(a, n) for a in asked) for n in used[i]), *ranks[i]) for i in chosen}
+
+    groups = [group("전체 포함", ranked([i for i in ranks if len(covers[i]) == len(asked)]))]
+    if len(asked) > 1:
+        groups += [group(a, ranked([i for i in ranks if a in covers[i] and len(covers[i]) < len(asked)])) for a in asked]
+    return groups
 
 
 def parse_counts(texts: list[str], known: set[str]) -> dict[str, int]:
@@ -558,7 +655,7 @@ def _isolated():
 
 def _selfcheck() -> None:
     _selfcheck_registry()
-    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge):
+    for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge, _selfcheck_search):
         with _isolated():
             check()
 
@@ -814,6 +911,63 @@ def _selfcheck_judge() -> None:
     for bad, said in (("fund=100", "fund_code"), ("fund_code=0", "fund_code=0"), ("fund_code=x", "fund_code=x"), ("fund_code", "fund_code"),
                       ("yyyymmdd=3", "--days"), ("yyyymm=3", "--months")):
         _stops(lambda: parse_counts([bad], known), said)
+
+
+def _selfcheck_search() -> None:
+    con = sqlite3.connect(":memory:", isolation_level=None)
+
+    def use(*rows):
+        store(con, list(rows), [], None, "t")
+
+    def found(sizes=Sizes(), **how):
+        return {g.title: [q["query_id"] for q, _ in g.hits] for g in search(con, sizes, **how)}
+
+    def out(sizes=Sizes(), **how):
+        return {q["query_id"]: v.kind for g in search(con, sizes, **how) for q, v in g.excluded}
+
+    funds = {"name": "funds", "kind": "목록", "format": "fund_code", "max_items": 30}
+    fund = {"name": "t_fund", "kind": "스칼라", "format": "fund_code"}
+    fas = {"system": "FAS", "screen_code": "8270", "screen_name": "자금현황"}
+    winus = {"system": "WINUS", "screen_code": "FS852001", "screen_name": "통합가계산명세부"}
+    # 테이블
+    use(_row(1, tables=["S.A", "S.B", "S.X", "S.Y"]), _row(2, tables=["S.A", "S.B"]), _row(3, tables=["S.A", "S.Z"]),
+        _row(4, tables=["S.A"]), _row(5, tables=["S.B@LINK"]), _row(6, tables=["S.AB"]), _row(7, tables=["T.A@LINK"]))
+    assert found(tables=["s.a", "S.B"]) == {"전체 포함": [2, 1], "S.A": [4, 3], "S.B": []}, found(tables=["s.a", "S.B"])
+    assert found(tables=["A"]) == {"전체 포함": [4, 7, 2, 3, 1]}, found(tables=["A"])
+    assert found(tables=["S.B@link"]) == {"전체 포함": [5]}
+    assert found(tables=["S.A", "S.A"]) == {"전체 포함": [4, 2, 3, 1]}, "같은 테이블은 하나로 본다"
+    use(_row(1, tables=["S.A", "S.B", "S.C"]), _row(2, tables=["S.A", "S.B", "S.X"]), _row(3, tables=["S.A"]), _row(4, tables=["S.C", "S.A"]),
+        _row(5, tables=["S.C"]))
+    assert found(tables=["S.A", "S.B", "S.C"]) == {"전체 포함": [1], "S.A": [4, 2, 3], "S.B": [2], "S.C": [4, 5]}, found(tables=["S.A", "S.B", "S.C"])
+    # 같은 순위면 횟수가 적은 순, 계산 필요는 뒤, 같으면 id 순
+    use(_row(9, arguments=[funds]), _row(2, arguments=[fund]), _row(3, arguments=[fund]), _row(1, arguments=[{"name": "x", "kind": "스칼라"}]))
+    assert found(Sizes({"fund_code": 10}), tables=["S.T"]) == {"전체 포함": [9, 2, 3, 1]}
+    # 화면
+    use(_row(1, description="자금현황 화면"), _row(2, screens=[fas]), _row(3, screens=[winus], description="자금현황 8270"),
+        _row(4, description="8270 화면"), _row(5, screens=[winus, fas]))
+    assert found(screen="8270") == {"후보": [2, 5, 4]} and found(screen="자금현황") == {"후보": [2, 5, 1]}
+    assert found(screen="fs852001") == {"후보": [3, 5]} and found(screen="통합가계산") == {"후보": [3, 5]}
+    assert found(screen="FAS 8270") == {"후보": [2, 5]}, "시스템과 화면번호를 함께 적어도 찾는다"
+    # 자연어
+    use(_row(1, query_name="ETF 순자산"), _row(2, description="순자산 합계"), _row(3, query_name="순자산"), _row(4, screens=[{**fas, "screen_name": "순자산현황"}]),
+        _row(5, tables=["S.순자산"]), _row(6, columns=["순자산"]), _row(7, arguments=[{**fund, "note": "순자산 기준"}]),
+        _row(8, sql="SELECT 순자산 FROM T"), _row(9, description="ETF 100% a_b"), _row(10, description="100 aXb"))
+    assert found(texts=["순자산", "ETF"]) == {"후보": [1, 3, 4, 2, 9, 5, 6, 7]}, found(texts=["순자산", "ETF"])
+    assert found(texts=["etf"]) == {"후보": [1, 9]} and found(texts=["100%"]) == {"후보": [9]} and found(texts=["a_b"]) == {"후보": [9]}
+    assert found(texts=["없는말"]) == {"후보": []}
+    # 인자
+    use(_row(1, arguments=[funds]), _row(2, arguments=[fund]), _row(3), _row(4, columns=["A"], arguments=[]))
+    assert found(args=["FUND_CODE"]) == {"후보": [1, 2, 4]} and found(args=["t_fund"]) == {"후보": [2, 4]}
+    assert {q["query_id"]: v.kind for q, v in search(con, Sizes(), args=["fund_code"])[0].hits}[4] == "where"
+    # 여러 조건은 모두 만족해야 한다
+    use(_row(1, screens=[fas], description="순자산"), _row(2, screens=[fas]), _row(3, description="순자산"))
+    assert found(screen="8270", texts=["순자산"]) == {"후보": [1]}
+    assert found(tables=["S.T"], texts=["순자산"]) == {"전체 포함": [1, 3]}
+    # 제외
+    use(_row(1, arguments=[fund]), _row(2), _row(3, arguments=[funds], problems=["문제"]), _row(4, arguments=[funds]))
+    size = Sizes({"fund_code": 100})
+    assert found(size, tables=["S.T"]) == {"전체 포함": [4]} and out(size, tables=["S.T"]) == {1: "over", 2: "no_arg", 3: "blocked"}
+    con.close()
 
 
 def _selfcheck_detail() -> None:
