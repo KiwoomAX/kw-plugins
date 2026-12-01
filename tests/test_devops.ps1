@@ -195,11 +195,11 @@ Assert 'fetch_manifest.py caches under the Claude config dir' ($fetText -match '
 Assert 'fetch_manifest.py revalidates with If-None-Match instead of a time limit' ($fetText -match 'If-None-Match' -and -not ($fetText -match 'TTL_SECONDS'))
 Assert 'fetch_manifest.py caps one query at 50 requests' ($fetText -match '(?m)^MAX_REQUESTS = 50\s*$')
 Assert 'fetch_manifest.py defines no Korean identifiers' (-not ($fetText -match '(?m)^\s*(def|class)\s+[^\x00-\x7F]'))
-# The stale-copy warning carries an em dash that cp949 lacks; without these two lines the fallback dies while printing it.
+# Query descriptions carry characters cp949 lacks; without these two lines the script dies while printing them.
 Assert 'fetch_manifest.py pins its output to UTF-8' ($fetText -match 'sys\.stdout\.reconfigure\(encoding="utf-8"\)' -and $fetText -match 'sys\.stderr\.reconfigure\(encoding="utf-8"\)')
 
 # One query may be sent 50 times per request; the code checks the whole list before the first one goes out.
-Assert 'the skill code refuses more than 50 requests before sending' ($dbText -match '(?m)^MAX_REQUESTS = 50\s*$' -and $dbText -match 'sent \+ len\(bodies\) > MAX_REQUESTS')
+Assert 'the skill code refuses more than 50 requests before sending' ($dbText -match '(?m)^MAX_REQUESTS = 50\s*$' -and $dbText -match 'sent \+ len\(bodies\) > MAX_REQUESTS' -and $dbText -match 'e\.sent = received, sent \+ len\(received\) \+ 1')
 Assert 'the skill offers a limit raise or a registration' ($dbText -match '한도 확장' -and $dbText -match '쿼리 등록')
 # Candidates are narrowed without SQL; only the last step reads it.
 $pick  = ([regex]::Match($dbText, '(?s)## 쿼리 고르기\s.*?(?=\n## )')).Value

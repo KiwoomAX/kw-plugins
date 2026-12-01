@@ -300,10 +300,15 @@ def connect() -> sqlite3.Connection:
 
 
 def reopen_if_damaged(con: sqlite3.Connection, e: sqlite3.Error) -> sqlite3.Connection | None:
-    """손상된 파일이면 지우고 새로 연다. 손상이 아니거나 지우지 못하면 None. con 은 닫는다(열려 있으면 Windows 가 삭제를 거부한다)."""
+    """손상된 파일이면 지우고 새로 연다. 손상이 아니거나 지우지 못하면 None. con 은 닫는다."""
+    if getattr(e, "sqlite_errorname", "").startswith(("SQLITE_NOTADB", "SQLITE_CORRUPT")):
+        return replace_damaged(con)
     con.close()
-    if not getattr(e, "sqlite_errorname", "").startswith(("SQLITE_NOTADB", "SQLITE_CORRUPT")):
-        return None
+    return None
+
+
+def replace_damaged(con: sqlite3.Connection) -> sqlite3.Connection | None:
+    con.close()  # 열려 있으면 Windows 가 삭제를 거부한다
     try:
         DB.unlink()
         return connect()
@@ -321,6 +326,9 @@ def open_saved(tag: str) -> tuple[sqlite3.Connection | None, dict[str, str]]:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
             return con, {}
         meta = dict(con.execute("SELECT name, value FROM meta").fetchall())
+        # meta 만 정상이고 다른 페이지가 손상되면 304 를 받은 뒤 읽다가 멈추고, 다음 실행도 같다. 그래서 먼저 검사한다
+        if con.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+            return replace_damaged(con), {}
     except sqlite3.Error as e:
         return reopen_if_damaged(con, e), {}
     return con, meta if (meta.get("key_tag"), meta.get("layout")) == (tag, LAYOUT) else {}
@@ -373,6 +381,7 @@ def refreshed(con, meta, key, tag, held, fetch) -> tuple[sqlite3.Connection, lis
         with contextlib.suppress(sqlite3.Error):
             con.execute("PRAGMA busy_timeout = 0")  # 시각만 적으므로 다른 세션이 쓰는 중이면 기다리지 않는다
             con.execute("UPDATE meta SET value = ? WHERE name = 'checked_at'", (now(),))
+        con.execute(f"PRAGMA busy_timeout = {int(LOCK_SECONDS * 1000)}")  # 이어지는 읽기는 다시 기다린다
         return kept()
     rows, bad = split_rows(body)
     if not rows:
@@ -463,7 +472,9 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
         return Verdict("calc", None, "월 개수 미지정")
     requests, unset = 1, []
     for period in periods:
-        requests *= batches(sizes.days or 1, period["max_days_between"] + 1)
+        ranges = batches(sizes.days or 1, period["max_days_between"] + 1)
+        # 떨어진 날짜면 날짜마다 하나씩 받는 것이 더 적을 수 있다
+        requests *= min(ranges, sizes.dates) if sizes.dates else ranges
     if periods and not sizes.days:
         unset.append("기간")
     for a in rest:
@@ -525,10 +536,12 @@ def screen_ranks(con: sqlite3.Connection, screen: str) -> dict[int, tuple]:
 
 
 def same_table(asked: str, name: str) -> bool:
-    """asked 와 name 은 대문자. 스키마를 빼고 물으면 스키마와 DB 링크를 빼고 비교한다."""
-    if "." in asked:
-        return asked == name
-    return asked.split("@")[0] == name.split("@")[0].rpartition(".")[2]
+    """asked 와 name 은 대문자. 스키마나 DB 링크를 빼고 물으면 그것을 빼고 비교한다."""
+    if "@" not in asked:
+        name = name.split("@")[0]
+    if "." not in asked.split("@")[0]:
+        name = name.rpartition(".")[2] if "@" not in name else name.split("@")[0].rpartition(".")[2] + "@" + name.split("@")[1]
+    return asked == name
 
 
 def search(con: sqlite3.Connection, sizes: Sizes, tables: list[str] = (), screen: str = "", texts: list[str] = (),
@@ -873,6 +886,28 @@ def _selfcheck_store() -> None:
         lock.execute("BEGIN EXCLUSIVE")
         assert got("k", fetch(other)) == (other, []) and asked[-1] is None, asked
         lock.execute("ROLLBACK")
+    # 304 를 받은 뒤 다른 세션이 잠깐 잠가도 기다렸다 읽는다
+    LOCK_SECONDS = 10
+    fresh()
+    got("k", fetch(two))
+    con, _ = load("k", fetch=fetch(two))
+    lock = sqlite3.connect(DB, isolation_level=None, check_same_thread=False)
+    lock.execute("BEGIN EXCLUSIVE")
+    release = threading.Timer(0.3, lambda: lock.execute("ROLLBACK"))
+    release.start()
+    assert items(con) == (two, [])
+    release.join()
+    lock.close()
+    con.close()
+    # 일부 페이지만 손상돼도 다시 받아 복구한다
+    fresh()
+    many = [_row(i, description="가" * 500) for i in range(1, 300)]
+    got("k", fetch(many))
+    data = bytearray(DB.read_bytes())
+    data[len(data) // 2:len(data) // 2 + 4096] = b"\xff" * 4096
+    DB.write_bytes(bytes(data))
+    assert got("k", fetch(many)) == (many, []) and asked[-1] is None, asked
+    assert got("k", fetch(many)) == (many, []) and asked[-1] == '"a1"', asked
     # 폴더를 만들 수 없으면 이번 실행은 받은 것을 쓴다
     here, DB = DB, DB.parent / "manifest.db" / "x" / "manifest.db"
     assert got("k", fetch(other)) == (other, [])
@@ -924,6 +959,9 @@ def _selfcheck_judge() -> None:
     says(q(period=31), "calc", None, months=3)
     says(q(period=31), "calc", None, dates=5)
     says(q(period=31), "ok", 1, dates=5, days=20)
+    says(q(period=0), "ok", 12, dates=12, days=365)
+    says(q(period=6), "ok", 12, dates=12, days=365)
+    says(q(period=100), "ok", 4, dates=12, days=365)
     says(q(day, period=31), "calc", None, days=31)
     says(q(day, {**day, "name": "d2"}), "calc", None, days=5)
     says(q(fund, {**fund, "name": "f2"}), "calc", None, fund_code=10)
@@ -975,9 +1013,10 @@ def _selfcheck_search() -> None:
     # 테이블
     use(_row(1, tables=["S.A", "S.B", "S.X", "S.Y"]), _row(2, tables=["S.A", "S.B"]), _row(3, tables=["S.A", "S.Z"]),
         _row(4, tables=["S.A"]), _row(5, tables=["S.B@LINK"]), _row(6, tables=["S.AB"]), _row(7, tables=["T.A@LINK"]))
-    assert found(tables=["s.a", "S.B"]) == {"전체 포함": [2, 1], "S.A": [4, 3], "S.B": []}, found(tables=["s.a", "S.B"])
+    assert found(tables=["s.a", "S.B"]) == {"전체 포함": [2, 1], "S.A": [4, 3], "S.B": [5]}, found(tables=["s.a", "S.B"])
     assert found(tables=["A"]) == {"전체 포함": [4, 7, 2, 3, 1]}, found(tables=["A"])
     assert found(tables=["S.B@link"]) == {"전체 포함": [5]}
+    assert found(tables=["T.A"]) == {"전체 포함": [7]}, "스키마를 적고 DB 링크를 빼도 찾는다"
     assert found(tables=["S.A", "S.A"]) == {"전체 포함": [4, 2, 3, 1]}, "같은 테이블은 하나로 본다"
     use(_row(1, tables=["S.A", "S.B", "S.C"]), _row(2, tables=["S.A", "S.B", "S.X"]), _row(3, tables=["S.A"]), _row(4, tables=["S.C", "S.A"]),
         _row(5, tables=["S.C"]))
@@ -1125,6 +1164,9 @@ def _selfcheck_main() -> None:
     assert "999: 없거나 허용되지 않은 쿼리" in out and "## id 1 ·" in out, out
     out, _ = run("--names")
     assert out.splitlines()[0] == "1 이름1" and len(out.splitlines()) == len(rows), out
+    # 같은 옵션을 반복해도 앞의 값을 잃지 않는다
+    assert "## id 1 ·" in run("--detail", "1", "--detail", "2")[0] and "S.A" in run("--table", "S.A", "--table", "S.C")[0].split("## ")[2]
+    assert "fund_code=x" in run("--table", "S.C", "--count", "fund_code=x", "--count", "fund_code=1", code="멈춤")[0], "반복한 --count 를 모두 본다"
     # 잘못된 실행
     for argv in (("--query", "1", "--text", "x"), ("--names", "--detail", "1"), ("--days", "0", "--text", "x"), ("--from", "0", "--text", "x"),
                  ("--days", "3")):
@@ -1285,14 +1327,14 @@ def at_least_one(text: str) -> int:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="DBGateway 매니페스트에서 쿼리 후보를 찾거나 고른 쿼리의 상세를 낸다.")
-    p.add_argument("--table", nargs="+", default=[], metavar="이름", help="이 테이블·뷰·함수를 쓰는 쿼리")
+    p.add_argument("--table", nargs="+", action="extend", default=[], metavar="이름", help="이 테이블·뷰·함수를 쓰는 쿼리")
     p.add_argument("--screen", default="", metavar="화면", help="화면번호나 화면명의 일부")
-    p.add_argument("--text", nargs="+", default=[], metavar="검색어", help="이름·설명·화면명·테이블·컬럼·인자에서 찾을 말")
-    p.add_argument("--arg", nargs="+", default=[], metavar="인자", help="이 인자 이름이나 형식을 받는 쿼리")
-    p.add_argument("--detail", nargs="+", type=int, default=[], metavar="id", help="SQL 을 뺀 상세")
-    p.add_argument("--query", nargs="+", type=int, default=[], metavar="id", help="SQL 을 포함한 상세")
+    p.add_argument("--text", nargs="+", action="extend", default=[], metavar="검색어", help="이름·설명·화면명·테이블·컬럼·인자에서 찾을 말")
+    p.add_argument("--arg", nargs="+", action="extend", default=[], metavar="인자", help="이 인자 이름이나 형식을 받는 쿼리")
+    p.add_argument("--detail", nargs="+", action="extend", type=int, default=[], metavar="id", help="SQL 을 뺀 상세")
+    p.add_argument("--query", nargs="+", action="extend", type=int, default=[], metavar="id", help="SQL 을 포함한 상세")
     p.add_argument("--names", action="store_true", help="모든 쿼리의 id 와 이름")
-    p.add_argument("--count", nargs="+", default=[], metavar="형식=개수", help="넣을 값의 개수. 예: fund_code=100")
+    p.add_argument("--count", nargs="+", action="extend", default=[], metavar="형식=개수", help="넣을 값의 개수. 예: fund_code=100")
     p.add_argument("--days", type=at_least_one, metavar="N", help="이어진 기간의 일수")
     p.add_argument("--dates", type=at_least_one, metavar="N", help="날짜의 개수")
     p.add_argument("--months", type=at_least_one, metavar="N", help="월의 개수")
