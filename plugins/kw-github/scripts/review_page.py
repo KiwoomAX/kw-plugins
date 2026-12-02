@@ -1,6 +1,6 @@
 """올리기 전 검토 화면을 만드는 review-page 명령이다.
 
-Claude 가 commit 마다 쓴 쉬운 문장과 이전·이후 화면, 점검 결과·실행 결과를 JSON 으로 받는다. 올릴 commit 목록과
+Claude 가 commit 마다 쓴 쉬운 문장, 올릴 내용 전체의 이전·이후 한 쌍(compare), 점검 결과·실행 결과를 JSON 으로 받는다. 올릴 commit 목록과
 화면의 「프로그램이 확인」 값(올라갈 파일, 비밀값 검사, 내용을 읽지 못한 파일, 노트북 실행 결과, 올라가는 곳)은 스크립트가 직접 읽는다.
 문장이 빠진 commit 이 있으면 화면을 만들지 않는다. 화면은 코드 저장소 밖(%LOCALAPPDATA%\\kw-github\\reviews)에 둔다.
 검토한 내용은 <git dir>/kw-review.json 에 올릴 branch 이름마다 기록하고, 그 확인값을 결과의 reviewed 로 돌려준다.
@@ -271,17 +271,18 @@ def _load_input(path):
         "unchecked": _texts(data.get("unchecked")),
         "runs": [item for item in data.get("runs") or [] if isinstance(item, dict)],
         "notice": str(data["notice"]) if data.get("notice") else "",
+        "compare": data["compare"] if isinstance(data.get("compare"), dict) else None,
     }
 
 
 def _sentence(value, folded):
     """commit 의 문장이다. 합친 commit 은 folded 와 길이가 같은 목록이어야 한다. 맞지 않으면 None 이다.
 
-    객체 형식({"text", "before", "after", "note"})이면 text 를 같은 규칙으로 보고 객체를 그대로 돌려준다.
+    첫 안의 객체 형식({"text", ...})이면 text 만 같은 규칙으로 본다. 이전·이후 비교는 입력의 compare 한 쌍으로만 받는다
+    (사용자 결정, 2026-12-02).
     """
     if isinstance(value, dict):
-        text = _sentence(value.get("text"), folded)
-        return None if text is None else {**value, "text": text}
+        return _sentence(value.get("text"), folded)
     if folded:
         if isinstance(value, list) and len(value) == len(folded) and all(
                 isinstance(item, str) and item.strip() for item in value):
@@ -472,6 +473,10 @@ BADGE_PROGRAM = '<span class="badge badge--program">프로그램이 확인</span
 BADGE_CLAUDE = '<span class="badge badge--claude">Claude 설명</span>'
 BADGE_WARN = '<span class="badge badge--warn">확인 필요</span>'
 PROGRAM_NOTE = "Claude 가 아니라 저장 프로그램이 파일을 직접 읽어 확인한 내용입니다."
+# 적대 검토 지적 2: 프로그램 검사가 업무 데이터까지 본다고 읽히지 않도록 검사 결과 옆에 늘 붙인다.
+PROGRAM_SCOPE = "고객 이름·금액 같은 업무 데이터는 프로그램이 검사하지 않습니다."
+PROGRAM_SCOPE_CONCLUSION = PROGRAM_SCOPE + " Claude 가 확인한 내용은 「확인한 점」에 있습니다."
+PROGRAM_SCOPE_CHECKS = PROGRAM_SCOPE + " Claude 가 확인한 내용은 아래 「Claude 설명」에 있습니다."
 
 
 def _program(body):
@@ -546,7 +551,8 @@ def _conclusion_html(data, facts, first_push):
             f'<div class="fact"><dt>올리면 안 되는 파일</dt><dd>{blocked}</dd></div>'
             f'<div class="fact"><dt>올리는 횟수</dt><dd>{_e(first)}</dd></div></dl>')
     head = f'<div class="facts-head">{BADGE_PROGRAM}<span class="note">{PROGRAM_NOTE}</span></div>'
-    return _card("conclusion", "결론", verdict + _program(head + alert + grid + _file_groups(facts["files"])))
+    scope = f'<p class="scope-note">{_e(PROGRAM_SCOPE_CONCLUSION)}</p>'
+    return _card("conclusion", "결론", verdict + _program(head + alert + grid + scope + _file_groups(facts["files"])))
 
 
 def _destination_html(place):
@@ -618,29 +624,39 @@ def _side_html(side, after):
             f'<span>{empty}</span>{why}</div></div>'), False
 
 
-def _visual_html(entry):
-    if not isinstance(entry, dict):
+COMPARE_LEAD = "지금 회사 GitHub 에 있는 상태(이전)와 이번에 올릴 상태(이후)를 나란히 보여 드립니다."
+FIRST_NO_BEFORE = "회사 GitHub 에 처음 올리는 작업이라 이전 상태가 없습니다."
+
+
+def _compare_html(compare, first_push):
+    """올릴 범위 전체의 이전·이후 한 쌍이다(사용자 결정, 2026-12-02). compare 가 없으면 빈 글자다.
+
+    compare 는 {"before", "after"} 나 {"note"} 다. 처음 올리면 이전이 없으므로 이유를 적지 않았어도 그 이유를 보인다.
+    """
+    if not isinstance(compare, dict):
         return ""
     parts = []
-    if isinstance(entry.get("before"), dict) or isinstance(entry.get("after"), dict):
-        before, _ = _side_html(entry.get("before"), False)
-        after, marked = _side_html(entry.get("after"), True)
-        parts.append(f'<div class="pair">{before}{after}</div>')
+    if isinstance(compare.get("before"), dict) or isinstance(compare.get("after"), dict):
+        before = compare.get("before") if isinstance(compare.get("before"), dict) else {}
+        if first_push and not before.get("none") and not before.get("image") and not before.get("table"):
+            before = {"none": FIRST_NO_BEFORE}
+        before_html, _ = _side_html(before, False)
+        after_html, marked = _side_html(compare.get("after"), True)
+        parts.append(f'<p class="no-visual">{_e(COMPARE_LEAD)}</p><div class="pair">{before_html}{after_html}</div>')
         if marked:
             parts.append('<p class="legend">「바뀜」 표시가 붙은 칸이 바뀐 값입니다.</p>')
-    if entry.get("note"):
-        parts.append(f'<p class="no-visual">{_e(entry["note"])}</p>')
-    return "".join(parts)
+    if compare.get("note"):
+        parts.append(f'<p class="no-visual">{_e(compare["note"])}</p>')
+    return f'<div class="compare">{"".join(parts)}</div>' if parts else ""
 
 
-def _changes_html(commits, sentences):
+def _changes_html(commits, sentences, compare=None, first_push=False):
     times = [item["time"] for item in commits] + [fold["time"] for item in commits for fold in item["folded"]]
     days = {moment.date() for moment in map(_when, times) if moment is not None}
     with_date = len(days) > 1
     rows = []
     for item in commits:
-        entry = sentences[item["sha"]]
-        sentence = entry["text"] if isinstance(entry, dict) else entry
+        sentence = sentences[item["sha"]]
         subs = ""
         if item["folded"]:
             # 합친 묶음은 마지막으로 저장한 시간을 한 줄에 쓰고, 합치기 전 문장을 시간 순서로 아래에 적는다.
@@ -652,9 +668,9 @@ def _changes_html(commits, sentences):
         else:
             when, text = item["time"], sentence
         head = f'<div class="row"><time>{_e(_clock(when, with_date))}</time><span>{_e(text)}</span></div>'
-        indent = subs + _visual_html(entry) + _file_groups(item["status"])
+        indent = subs + _file_groups(item["status"])
         rows.append(f'<li>{head}<div class="indent">{indent}</div></li>')
-    return f'<ol class="changes">{"".join(rows)}</ol>'
+    return _compare_html(compare, first_push) + f'<ol class="changes">{"".join(rows)}</ol>'
 
 
 def _checks_html(data, facts):
@@ -689,6 +705,7 @@ def _checks_html(data, facts):
         unread = "없습니다."
     program = (f'<div class="check-group"><div class="group-head">{BADGE_PROGRAM}</div>'
                + _program(f'<dl class="kv"><dt>비밀번호 · 접근 키</dt><dd>{secret}</dd>'
+                          f'<dt>고객 이름 · 금액</dt><dd>{_e(PROGRAM_SCOPE_CHECKS)}</dd>'
                           f'<dt>노트북 실행 결과</dt><dd>{notebook}</dd>'
                           f'<dt>확인하지 못한 파일</dt><dd>{unread}</dd>'
                           f'<dt>올리면 안 되는 파일</dt><dd>{blocked}</dd></dl>') + "</div>")
@@ -822,6 +839,8 @@ html { scrollbar-color: var(--border-medium) var(--bg-app); scrollbar-width: thi
 .content .capture-box .why { font-size: var(--fs-label); }
 .content .run .capture-box { height: 220px; }
 .content .no-visual { margin-top: var(--sp-sm); font-size: var(--fs-sub); color: var(--text-secondary); }
+.content .scope-note { margin-top: var(--sp-sm); font-size: var(--fs-sub); color: var(--text-secondary); }
+.content .compare { margin-bottom: var(--sp-md); padding-bottom: var(--sp-md); border-bottom: 1px solid var(--border-light); }
 .content .legend { margin-top: var(--sp-sm); font-size: var(--fs-label); color: var(--text-secondary); }
 .content details { margin-top: var(--sp-sm); font-size: var(--fs-sub); }
 .content summary { display: inline-block; cursor: pointer; color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
@@ -869,7 +888,7 @@ def render(label, data, commits, sentences, first_push, facts, place):
 {notice}
 {_conclusion_html(data, facts, first_push)}
 {_destination_html(place)}
-{_card("changes", "바뀐 점", _changes_html(commits, sentences), BADGE_CLAUDE)}
+{_card("changes", "바뀐 점", _changes_html(commits, sentences, data["compare"], first_push), BADGE_CLAUDE)}
 {_card("checks", "확인한 점", _checks_html(data, facts))}
 {_card("run", "실행해 본 결과", _runs_html(data["runs"]), BADGE_CLAUDE)}
 {_card("next", "다음 단계", NEXT_STEPS)}

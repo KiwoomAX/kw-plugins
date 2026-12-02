@@ -435,9 +435,10 @@ $repo6   = Join-Path $work6 ("kwgh-한글 폴더-" + [guid]::NewGuid().ToString(
 $views6  = Join-Path $work6 'views'
 $input6  = Join-Path $work6 'input.json'
 New-Item -ItemType Directory -Path $repo6, $views6 | Out-Null
-function Write-ReviewInput($path, $changes, $runs = @()) {
+function Write-ReviewInput($path, $changes, $runs = @(), $compare = $null) {
     $data = @{ summary = @('화면과 표를 만들었습니다.', '올려도 되는 상태입니다.'); changes = $changes; checks = @();
                unchecked = @(); runs = $runs; notice = $null }
+    if ($compare) { $data.compare = $compare }
     [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
 }
 function Invoke-ReviewPage([string]$Dir, [string[]]$Extra) {
@@ -469,7 +470,7 @@ try {
     (Get-Item -LiteralPath $old).LastWriteTime = (Get-Date).AddDays(-31)
     (Get-Item -LiteralPath $recent).LastWriteTime = (Get-Date).AddDays(-1)
     $runs = @(@{ text = '화면을 열어 보았습니다.'; image = (Join-Path $work6 'none.png'); table = @{ columns = @('이름', '값'); rows = @(, @('가', '1')) }; omitted = $null })
-    Write-ReviewInput $input6 ([ordered]@{ $sha2 = '표를 추가했습니다.'; ($sha1.Substring(0, 9)) = '화면을 새로 만들었습니다.' }) $runs
+    Write-ReviewInput $input6 ([ordered]@{ $sha2 = '표를 추가했습니다.'; ($sha1.Substring(0, 9)) = '화면을 새로 만들었습니다.' }) $runs @{ after = @{ none = '화면이 없는 기능입니다.' } }
     $raw = Invoke-ReviewPage $repo6 @('--reviews-dir', $views6)
     $made = $raw | ConvertFrom-Json
     Assert 'review-page prints ASCII JSON' ($raw.Trim() -and ($raw -cmatch '^[\x00-\x7F]*$'))
@@ -480,6 +481,9 @@ try {
     Assert 'the page has no git words' (-not ($page -imatch 'commit|branch|merge'))
     Assert 'a missing image does not stop the page' ($page.Contains('이미지를 찾지 못했습니다'))
     Assert 'a first upload is noted on the page' ($made.first_push -eq $true -and $page.Contains('회사 GitHub 에 처음 올리는 작업입니다.'))
+    # 사용자 결정 2026-12-02: 처음 올리면 이전이 없으므로 Claude 가 이유를 적지 않아도 그 이유를 보인다.
+    Assert 'a first upload shows why there is no before side' (
+        $page.Contains('아직 이전 화면이 없습니다.') -and $page.Contains('회사 GitHub 에 처음 올리는 작업이라 이전 상태가 없습니다.'))
     $rec = Read-JsonOrNull $record6
     Assert 'the record keeps both commits of the current branch' ((@($rec.main.commits) -join ',') -eq "$sha1,$sha2")
     Assert 'reviewed is a 12 character value that matches the record' ($made.reviewed.Length -eq 12 -and $rec.main.token -eq $made.reviewed)
@@ -585,12 +589,16 @@ try {
     $claudeLine = '표의 전일 대비를 고쳤습니다.'
     $dataV = [ordered]@{
         conclusion = @('기준가 표를 고쳤습니다.', '올려도 되는 상태입니다.')
+        # 저장 내용마다 문장 하나다. 첫 안의 객체 형식({text})도 받는다.
         changes = [ordered]@{
-            $shaT = [ordered]@{ text = $claudeLine
-                before = @{ table = @{ columns = @('펀드', '전일 대비'); rows = @(, @('예시 1호', '-')) } }
-                after  = @{ table = @{ columns = @('펀드', '전일 대비'); rows = @(, @('예시 1호', '2.10')); changed = @(, @(0, 1)) } } }
-            $shaI = [ordered]@{ text = '그래프를 그렸습니다.'; before = @{ image = $beforePng }; after = @{ image = $afterPng } }
-            $shaN = [ordered]@{ text = '새 화면을 만들었습니다.'; before = @{ none = '이번에 새로 만든 화면입니다.' }; after = @{ image = $afterPng } }
+            $shaT = [ordered]@{ text = $claudeLine }
+            $shaI = '그래프를 그렸습니다.'
+            $shaN = '새 화면을 만들었습니다.'
+        }
+        # 사용자 결정 2026-12-02: 이전·이후는 올릴 범위 전체에 한 쌍이다.
+        compare = [ordered]@{
+            before = @{ table = @{ columns = @('펀드', '전일 대비'); rows = @(, @('예시 1호', '-')) } }
+            after  = @{ table = @{ columns = @('펀드', '전일 대비'); rows = @(, @('예시 1호', '2.10')); changed = @(, @(0, 1)) } }
         }
         checks = @(); unchecked = @('big_notes.txt'); runs = @()
     }
@@ -623,9 +631,12 @@ try {
     Assert 'a later upload is not called the first one' ($madeV.first_push -eq $false -and -not $pageV.Contains('처음 올리는 작업'))
     Assert 'before and after tables sit side by side with the changed cell marked' (
         $pageV -match '(?s)class="pair".*?이전 결과.*?예시 1호.*?이후 결과.*?바뀜.*?2\.10')
-    Assert 'before and after images are inlined side by side' (
-        ([regex]::Matches($pageV, '(?s)class="pair">(?:(?!class="pair").)*?data:image/png;base64,(?:(?!class="pair").)*?data:image/png;base64,')).Count -ge 1)
-    Assert 'a missing before screen shows the reason' ($pageV.Contains('아직 이전 화면이 없습니다.') -and $pageV.Contains('이번에 새로 만든 화면입니다.'))
+    Assert 'the page has one before and after pair for the whole upload' (([regex]::Matches($pageV, 'class="pair"')).Count -eq 1)
+    # 적대 검토 지적 2: 프로그램 검사 결과 옆에 업무 데이터는 프로그램이 검사하지 않는다고 적는다.
+    $scopeLine = '고객 이름·금액 같은 업무 데이터는 프로그램이 검사하지 않습니다.'
+    Assert 'the program facts say business data is not checked by the program, in the conclusion and in the checks' (
+        ($conclusionV -split '<!--program-->', 2)[1].Contains($scopeLine) -and
+        ($(if ($pageV -match '(?s)<section class="kw-card" id="checks">(.*?)</section>') { $Matches[1] } else { '' }) -match '(?s)<!--program-->.*' + [regex]::Escape($scopeLine)))
     Assert 'Claude sentences carry no program mark' (
         $programV.Length -gt 0 -and -not $programV.Contains($claudeLine) -and -not $programV.Contains('기준가 표를 고쳤습니다.'))
     $visibleV = [regex]::Replace([regex]::Replace($pageV, '(?s)<style>.*?</style>|<[^>]+>', ' '), '&[a-z]+;', ' ')
@@ -639,6 +650,7 @@ try {
     $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'secret')
     $shaS = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
     $dataV.changes[$shaS] = '설정을 추가했습니다.'
+    $dataV.compare = [ordered]@{ before = @{ none = '이번에 새로 만든 화면입니다.' }; after = @{ image = $afterPng } }
     [IO.File]::WriteAllText($inputV, ($dataV | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
     $madeS = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'review-page', '--repo', $repoV, '--input', $inputV, '--no-open', '--reviews-dir', $views6) | ConvertFrom-Json
     $pageS = if ($madeS.path) { Read-TextOrEmpty $madeS.path } else { '' }
@@ -647,6 +659,8 @@ try {
     Assert 'a secret in the upload is found and warned in the conclusion' (
         $madeS.status -eq 'created' -and $conclusionS -match '(?s)<!--program-->.*class="alert".*>찾음<' -and $programS.Contains('config') -and $programS.Contains('settings.conf2'))
     Assert 'a notebook with run results is reported by the program' ($programS.Contains('실행 결과가 남아 있습니다') -and $programS.Contains('nb.ipynb'))
+    Assert 'a missing before screen shows the reason next to the inlined after image' (
+        $pageS -match '(?s)class="pair">.*?아직 이전 화면이 없습니다\..*?이번에 새로 만든 화면입니다\..*?data:image/png;base64,')
 } finally {
     Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work6 -Recurse -Force -ErrorAction SilentlyContinue
