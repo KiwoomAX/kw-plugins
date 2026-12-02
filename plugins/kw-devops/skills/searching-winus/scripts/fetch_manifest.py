@@ -681,7 +681,9 @@ def render_groups(groups: list[Group], start: int) -> str:
                       f"  - 설명: {text[:DESCRIPTION]}{'…' if len(text) > DESCRIPTION else ''}"]
         if g.excluded and start == 1:
             lines += ["", f"제외 {len(g.excluded)}건", ""]
-            lines += [f"- {q['query_id']} {q['query_name']}: {said(v)}" for q, v in g.excluded]
+            lines += [f"- {q['query_id']} {q['query_name']}: {said(v)}" for q, v in g.excluded[:PAGE]]
+            if len(g.excluded) > PAGE:  # 넓은 검색이면 수백 줄이 되어 대화 맥락을 차지한다
+                lines.append(f"- 외 {len(g.excluded) - PAGE}건: 사유는 --detail 로 확인")
         lines.append("")
     return "\n".join(lines)
 
@@ -1111,6 +1113,9 @@ def _selfcheck_search() -> None:
     use(_row(1, arguments=[fund]), _row(2), _row(3, arguments=[funds], problems=["문제"]), _row(4, arguments=[funds]))
     size = Sizes({"fund_code": 100})
     assert found(size, tables=["S.T"]) == {"전체 포함": [4]} and out(size, tables=["S.T"]) == {1: "over", 2: "no_arg", 3: "blocked"}
+    many = Group("후보", [], [({"query_id": i, "query_name": "q"}, Verdict("no_arg", None, "x")) for i in range(1, PAGE + 3)])
+    shown = render_groups([many], 1)
+    assert f"제외 {PAGE + 2}건" in shown and f"- {PAGE} q:" in shown and f"- {PAGE + 1} q:" not in shown and "외 2건" in shown, shown
     con.close()
 
 

@@ -1,6 +1,6 @@
 ---
 name: searching-winus
-description: 사내 운용 데이터(WINUS·위너스와 우리펀드서비스 FAS·OMS)를 조회하거나 그 데이터를 읽어 오는 코드를 쓸 때 언제나 먼저 연다. 펀드·순자산·수탁고·설정원본·기준가·가용자금·매매내역·총계정원장·벤치마크 대비 성과처럼 운용 데이터를 바로 물을 때, 화면 이름이나 화면 번호로 데이터를 찾을 때, 사용자가 가진 SQL을 DBGateway 등록 쿼리로 바꿀 때, 쿼리 id를 지정해 조회할 때, "게이트웨이로 조회"·"쿼리 id로 요청"·"DBGateway 호출 코드"·"winus/query"·"이 SQL을 게이트웨이로 바꿔" 같은 말이 나올 때, 요청 횟수가 많아 AX팀에 한도 확장이나 쿼리 등록을 요청할지 판단할 때, DBGateway 접근 키(KIWOOM_ACCESS_KEY)가 없거나 거절될 때 연다. 데이터를 바꾸는 작업, 쿼리를 새로 등록하거나 등록된 쿼리를 고치는 작업, 화면이 쓰는 SQL과 테이블을 확인하는 작업에는 쓰지 않는다.
+description: 사내 운용 데이터(WINUS·위너스와 우리펀드서비스 FAS·OMS·IIS)를 조회하거나 그 데이터를 읽어 오는 코드를 쓸 때 언제나 먼저 연다. 펀드·순자산·수탁고·설정원본·기준가·가용자금·매매내역·총계정원장·벤치마크 대비 성과처럼 운용 데이터를 바로 물을 때, 화면 이름이나 화면 번호로 데이터를 찾을 때, 사용자가 가진 SQL을 DBGateway 등록 쿼리로 바꿀 때, 쿼리 id를 지정해 조회할 때, "게이트웨이로 조회"·"쿼리 id로 요청"·"DBGateway 호출 코드"·"winus/query"·"이 SQL을 게이트웨이로 바꿔" 같은 말이 나올 때, 요청 횟수가 많아 AX팀에 한도 확장이나 쿼리 등록을 요청할지 판단할 때, DBGateway 접근 키(KIWOOM_ACCESS_KEY)가 없거나 거절될 때 연다. 데이터를 바꾸는 작업, 쿼리를 새로 등록하거나 등록된 쿼리를 고치는 작업, 화면이 쓰는 SQL과 테이블을 확인하는 작업에는 쓰지 않는다.
 ---
 
 # searching-winus
@@ -159,7 +159,7 @@ POST /winus/query/10   {"args": {"cls": "GT002", "codes": ["001", "002"]}}
 - **결과가 30행을 넘으면 답에 전체 행 수와 앞 10행(값을 여럿 물었으면 값마다 앞 몇 행), 조회한 조건만 적는다.** 사용자가 상위 몇 건이나 합계를 물었으면 그 결과만 적는다. 마지막에 전체를 파일로 받을 수 있다고 한 줄 알린다.
 - **CSV 파일은 사용자가 파일을 요청했을 때만 만든다.** 사용자가 말한 폴더, 말하지 않았으면 다운로드 폴더에 `utf-8-sig`로 저장하고 전체 경로를 알린다. 미리 만들어 두지 않는다. 답한 뒤에 파일을 요청하면 같은 스크립트를 다시 실행한다. 같은 인자는 DBGateway가 10분 동안 저장해 둔 결과로 답하므로 원본에 부담이 거의 없다.
 - **아래 「코드」의 `fetch_retrying`(반복 조회면 `fetch_batches`)을 쓴 스크립트 파일을 임시 폴더에 만들어 `uv run --with httpx <스크립트 파일>`로 실행하고, 답한 뒤 그 스크립트 파일을 삭제한다.** 사용자의 작업 폴더에는 만들지 않는다. `uv`가 없으면 `python`에 `httpx`가 있을 때 `python <스크립트 파일>`로 실행하고, 둘 다 없으면 그 사실을 알린다.
-- **나눠 보내는 도중 원본 사용 시간 초과(429, `source_time_exceeded`)로 거절되면** `fetch_retrying`은 기다릴 시간이 10초를 넘을 때 다시 보내지 않고 거절을 올린다. 거절의 `Retry-After`가 60초 이내면 그만큼 기다렸다가 남은 묶음(`bodies[len(e.received):]`)을 `fetch_batches(..., sent=e.sent)`로 이어 보낸다. 더 길면 받은 범위만 답하고, 받지 못한 범위와 다시 요청할 수 있는 시각을 알린다.
+- **나눠 보내는 도중 원본 사용 시간 초과(429, `source_time_exceeded`)로 거절되면** `fetch_retrying`은 기다릴 시간이 10초를 넘을 때 다시 보내지 않고 거절을 올린다. 거절의 `Retry-After`가 60초 이내면 그만큼 기다렸다가 `bodies = bodies[len(e.received):]`로 남은 묶음을 다시 잡고 `fetch_batches(query_id, bodies, sent=e.sent)`로 이어 보낸다. 또 거절되면 줄어든 목록에서 같은 방법으로 잡는다. 더 길면 받은 범위만 답하고, 받지 못한 범위와 다시 요청할 수 있는 시각을 알린다.
 - **스크립트 파일에 `# /// script` 의존성 블록을 넣지 않는다.** 그 블록이 있으면 uv가 서명 없는 자체 런처를 쓰고, 사내 PC의 V3가 그 런처를 차단한다.
 - **스크립트 첫머리에서 `sys.stdout.reconfigure(encoding="utf-8")`를 호출한다.** 윈도우에서 출력이 파이프로 나가면 CP949로 쓰여 `−` 같은 문자에서 멈춘다.
 - **PowerShell의 `Invoke-RestMethod`·`Invoke-WebRequest`와 `curl` 별칭을 쓰지 않는다.** 응답 헤더에 문자 인코딩이 없어 PowerShell 5가 한글을 깨뜨린다.
@@ -255,8 +255,8 @@ MAX_REQUESTS = 50
 def fetch_batches(query_id: int, bodies: list[dict], sent: int = 0) -> list[dict]:
     """묶음마다 한 번씩 순차로 호출한다. 이미 보낸 sent 회를 합쳐 50회를 넘으면 한 번도 보내지 않는다.
 
-    bodies 의 항목은 {"args": {...}} 이고, 테이블 쿼리면 "where" 같은 항목을 함께 둔다. 거절이 나면 그때까지 받은
-    결과를 예외의 received 에, 거절된 요청까지 보낸 횟수를 sent 에 남긴다. 나눠서 이어 보낼 때 그 sent 를 그대로 전달한다.
+    bodies 의 항목은 {"args": {...}} 이고, 테이블 쿼리면 "where" 같은 항목을 함께 둔다. 거절이나 연결 실패로 멈추면 그때까지
+    받은 결과를 예외의 received 에, 원본에서 실행된 횟수를 sent 에 남긴다. 나눠서 이어 보낼 때 그 sent 를 그대로 전달한다.
     """
     if sent + len(bodies) > MAX_REQUESTS:
         raise ValueError(f"쿼리 {query_id}: {sent + len(bodies)}회 요청은 {MAX_REQUESTS}회 초과. 다른 쿼리를 찾거나 한도 확장·쿼리 등록 요청")
@@ -264,8 +264,9 @@ def fetch_batches(query_id: int, bodies: list[dict], sent: int = 0) -> list[dict
     try:
         for body in bodies:
             received.append(fetch_retrying(query_id, **body))
-    except Refused as e:
-        e.received, e.sent = received, sent + len(received) + 1
+    except Exception as e:
+        # 429·503·연결 실패는 원본에서 실행되지 않아 세지 않고, 400(too_many_rows·query_timeout)은 실행됐으므로 센다
+        e.received, e.sent = received, sent + len(received) + (getattr(e, "status", None) == 400)
         raise
     return received
 ```
