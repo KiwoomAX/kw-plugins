@@ -232,7 +232,15 @@ try {
     [IO.File]::WriteAllText((Join-Path $repoDir 'c.py'), "z = 3`n")
     $ctx = Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test' } | ConvertTo-Json -Compress)
     $context = ($ctx | ConvertFrom-Json).hookSpecificOutput.additionalContext
-    Assert 'the session start hook commits leftovers and asks before uploading' ($context -match [regex]::Escape('「push 질문」 절'))
+    $notice = "회사 GitHub 에 아직 올리지 않은 작업이 있습니다. 올리고 싶으시면 '올려줘'라고 말씀해 주세요. 올리기 전에 바뀐 내용을 화면으로 보여 드립니다."
+    Assert 'the session start hook commits leftovers and gives the one-line notice without a push question' (
+        $context.Contains($notice) -and -not $context.Contains('「push 질문」'))
+    $startSource = Get-Content -LiteralPath (Join-Path $Hooks 'session_start.py') -Raw -Encoding UTF8
+    Assert 'no notice constant in session_start.py mentions the push question section' (-not $startSource.Contains('「push 질문」'))
+    $reviewFile = (Invoke-Git $repoDir @('rev-parse', '--absolute-git-dir')).Trim() + '/kw-review.json'
+    [IO.File]::WriteAllText($reviewFile, '{}')
+    $null = Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test2' } | ConvertTo-Json -Compress)
+    Assert 'the session start hook deletes the review record' (-not (Test-Path -LiteralPath $reviewFile))
     Assert 'the session start hook never pushes' ((Invoke-Git $remote @('rev-parse', 'main')).Trim() -eq $before)
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
