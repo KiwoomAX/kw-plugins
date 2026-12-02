@@ -8,13 +8,15 @@
 python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" pr-start --repo "<작업 폴더>" --number <번호>
 ```
 
-`started` 면 PC 전용 branch `pr-review/<번호>` 로 옮겨졌다. 리뷰 코멘트는 `gh pr view <번호> --comments` 와 `gh api repos/<레포>/pulls/<번호>/comments` 로 읽는다. 고친 뒤 `--feature` 없이 `commit` 한다. 이 branch 에서는 기능 폴더 경계를 보지 않는다. 결과에 `pr_number` 가 있으면 "검토 요청 #N 에 올릴까요?" 라고 묻고, 동의하면 아래를 실행한다.
+`started` 면 PC 전용 branch `pr-review/<번호>` 로 옮겨졌다. 리뷰 코멘트는 `gh pr view <번호> --comments` 와 `gh api repos/<레포>/pulls/<번호>/comments` 로 읽는다. 고친 뒤 `--feature` 없이 `commit` 한다. 이 branch 에서는 기능 폴더 경계를 보지 않는다. 결과에 `pr_number` 가 있으면 본문의 「업로드 전 검토」를 한다. `review-page` 는 `--feature` 없이 같은 `--repo` 로 실행한다. 리뷰 branch 에서는 검토 요청에 아직 올리지 않은 commit 이 화면에 나온다. 확인 질문에서 "확인했어요, 올려 주세요" 를 고르면 아래를 실행한다. `<확인값>` 은 `review-page` 결과의 `reviewed` 다.
 
 ```
-python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" pr-push --repo "<작업 폴더>"
+python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" pr-push --repo "<작업 폴더>" --reviewed <확인값>
 ```
 
-개발자가 이미 열린 검토 요청의 반영을 요청하면 `pr-start` 로 리뷰 branch 에 옮기고, 공유 레포이면 아래 「올리기 흐름」 3~6단계를 한다. 리뷰 branch 에서는 `switch-feature`·`check-boundary` 를 쓰지 않으므로 3단계는 `sync-main` 만, 4단계는 `check-imports` 만 실행한다. 고친 파일은 `--feature`·`--paths` 없이 `commit` 하고, 필요 없는 수정은 `revert-paths` 로 되돌린다. 셀프 리뷰어에 넘기는 기능 이름은 검토 요청이 고친 기능 폴더 이름이고, 리뷰 branch 라는 것도 함께 넘긴다. 고친 것이 있으면 `pr-push` 를 먼저 실행하고 그다음 위 「검토 요청 반영」대로 `pr-merge` 를 실행한다. 기능 레포에서는 3단계만 하고 셀프 리뷰는 생략한다.
+`pr-push` 가 `needs-review` 나 `review-stale` 이면 아무것도 올리지 않았다. 본문의 「업로드 전 검토」 승인 규칙대로 화면을 다시 만들어 다시 묻는다.
+
+개발자가 이미 열린 검토 요청의 반영을 요청하면 `pr-start` 로 리뷰 branch 에 옮기고, 공유 레포이면 아래 「올리기 흐름」 3~6단계를 한다. 리뷰 branch 에서는 `switch-feature`·`check-boundary` 를 쓰지 않으므로 3단계는 `sync-main` 만, 4단계는 `check-imports` 만 실행한다. 고친 파일은 `--feature`·`--paths` 없이 `commit` 하고, 필요 없는 수정은 `revert-paths` 로 되돌린다. 셀프 리뷰어에 넘기는 기능 이름은 검토 요청이 고친 기능 폴더 이름이고, 리뷰 branch 라는 것도 함께 넘긴다. 고친 것이 있으면 위와 같이 「업로드 전 검토」를 하고 `pr-push --reviewed <확인값>` 을 먼저 실행하고 그다음 위 「검토 요청 반영」대로 `pr-merge` 를 실행한다. 기능 레포에서는 3단계만 하고 셀프 리뷰는 생략한다.
 
 `pr-start` 가 실패하면 리뷰 branch 로 옮겨지지 않았다. `message` 를 전하고 끝낸다. `remote-moved` 이고 `unpushed` 가 0 보다 크면 아래 질문을 한다.
 

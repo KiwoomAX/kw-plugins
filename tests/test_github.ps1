@@ -168,8 +168,20 @@ foreach ($skill in @('starting-feature-repo', 'saving-work')) {
     foreach ($f in $called) { Assert "$skill calls a script that ships: $f" (Test-Path (Join-Path $Scripts $f)) }
 }
 $saving = Read-TextOrEmpty (Join-Path $PluginDir 'skills/saving-work/SKILL.md')
-# The push question is the sentence the user fixed; everything else in the skill may be reworded.
-Assert 'saving-work asks before every push with the fixed question' ($saving -match [regex]::Escape('지금까지 작업을 GitHub에 올릴까요? 올리면 회사 GitHub(KiwoomAX)에 저장됩니다.'))
+# The confirmation question, its choices and the business-data choices are sentences the user fixed (spec 2026-12-01).
+foreach ($fixed in @('화면에서 바뀐 내용을 확인하셨나요?', '확인했어요, 올려 주세요', '확인했어요, 나중에 올릴게요', '고칠 곳이 있어요', '지워 주세요(권장)', '가짜 값이라 괜찮아요')) {
+    Assert "saving-work keeps the fixed text: $fixed" ($saving.Contains($fixed))
+}
+Assert 'saving-work no longer asks the old per-commit upload question' (-not $saving.Contains('지금까지 작업을 GitHub에 올릴까요?'))
+# The session-start hook points to this section by name.
+Assert 'saving-work has the section the hook names' ($saving -match '(?m)^## 업로드 전 검토\s*$')
+foreach ($cmd in @('review-page', 'fold-unpushed')) {
+    Assert "saving-work runs $cmd" ($saving -match ('save_work\.py" ' + $cmd + ' '))
+}
+Assert 'saving-work passes --reviewed to the upload' ($saving -match 'upload --repo "[^"]+"[^\r\n]*--reviewed')
+$oldSection = @(Get-ChildItem -LiteralPath (Join-Path $PluginDir 'skills'), (Join-Path $PluginDir 'agents'), (Join-Path $Repo 'plugins/kw-dashboard/skills') -Recurse -Filter *.md |
+    Where-Object { (Read-TextOrEmpty $_.FullName).Contains('push 질문') })
+Assert "no skill, reference or agent refers to the removed push question section: $($oldSection.Name -join ', ')" ($oldSection.Count -eq 0)
 $starting = Read-TextOrEmpty (Join-Path $PluginDir 'skills/starting-feature-repo/SKILL.md')
 Assert 'starting-feature-repo creates nothing on GitHub' (-not ($starting -match 'gh repo create|gh issue create'))
 

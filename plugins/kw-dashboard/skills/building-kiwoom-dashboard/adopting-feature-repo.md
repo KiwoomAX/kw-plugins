@@ -44,7 +44,7 @@ kw-github 명령(저장 명령, 기능 전환 명령, 경계 검사, 업로드 �
 
 값을 모았으면 아래를 실행하라. 대화가 끊긴 뒤 다시 실행했는지 판정한다.
 
-중앙 레포에서 세션을 열 때 지금 branch 가 이전 branch 이면, kw-github 세션 시작 알림은 업로드 질문 대신 「다시 실행 판정부터 이어 가라」고 알린다. 그 알림대로 이 판정을 먼저 하라. 알림이 commit 하지 않은 변경을 기능마다 commit 하라고 하더라도, 지금 branch 가 이 기능의 이전 branch(`kwFeature` 가 이 기능 이름)이면 따르지 말고 이 판정을 먼저 하라. 그렇게 commit 하면 `Intake-From` 줄이 없는 commit 이 생겨 12단계가 이전 commit 을 찾지 못한다.
+중앙 레포에서 세션을 열 때 지금 branch 가 이전 branch 이면, kw-github 세션 시작 알림은 올리지 않은 작업 안내 대신 「다시 실행 판정부터 이어 가라」고 알린다. 그 알림대로 이 판정을 먼저 하라. 알림이 commit 하지 않은 변경을 기능마다 commit 하라고 하더라도, 지금 branch 가 이 기능의 이전 branch(`kwFeature` 가 이 기능 이름)이면 따르지 말고 이 판정을 먼저 하라. 그렇게 commit 하면 `Intake-From` 줄이 없는 commit 이 생겨 12단계가 이전 commit 을 찾지 못한다.
 
 ```powershell
 python "${CLAUDE_SKILL_DIR}/scripts/resume_state.py" --central "<중앙 레포 폴더>" --feature-repo-name <기능 레포 이름> --feature <기능 이름>

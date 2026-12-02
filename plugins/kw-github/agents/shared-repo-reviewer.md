@@ -42,6 +42,7 @@ tools: Read, Grep, Glob, Bash, Edit, Skill
 
 ## 고치는 범위
 
+- 업무 데이터와 개인정보(`data_security_checklist.md` 의 해당 항목)는 기능 이전이어도 직접 고치지 말고 `security` 지적으로 `findings` 에 내라. 지울지는 본 대화가 개발자에게 묻는다. 파일과 줄 번호, 어떤 종류의 값인지만 적고 값 자체는 적지 마라.
 - 기능 이전이 아니면 diff 전체에서 고칠 수 있는 `breaking`·`broken`·`security`·`structure` 를 직접 고쳐라. 다른 기능 폴더는 그 기능의 동작을 바꾸지 않는 수정(바뀐 이름·경로 따라가기)만 하라. 다른 기능의 동작을 바꾸는 수정은 그 기능 작성자가 정한다.
 - 고친 뒤 고친 파일만 아래 명령으로 같은 작업 branch 에 commit 하라. 개발자가 다른 기능 폴더에서 아직 끝내지 않은 작업을 commit 에 넣지 않기 위해서다.
 
