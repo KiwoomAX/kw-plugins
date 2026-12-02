@@ -3,7 +3,7 @@
 - 대상: `docs/superpowers/plans/2026-12-02-upload-review-page.md` (짝 문서: `docs/superpowers/specs/2026-12-01-upload-review-page-design.md`)
 - 실행한 렌즈: `lens-grounding`(spec), `lens-adversarial`(design). 렌즈를 한 번씩만 실행했다.
 - 커버리지 공백: 없음. 옛 렌즈 비교와 선행연구는 실행하지 않았다(이미 승인된 spec 의 구현 계획).
-- 지적 수: 대조 11건, 설계 결함 17건. 중복을 합쳐 19건. 기각 0건.
+- 지적 수: 대조 11건, 설계 결함 17건. 중복을 합쳐 21건. 기각 0건.
 
 | 지적 | source | 위치 | 처분 | 기각 근거 |
 |---|---|---|---|---|
