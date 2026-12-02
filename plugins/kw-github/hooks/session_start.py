@@ -341,12 +341,16 @@ def _unpushed_quietly(top):
         return False  # 다음 commit 결과가 다시 알린다
 
 
-def _forget_review(top):
+def _forget_review(top, session_id=None):
     """지난 세션의 업로드 전 검토 기록(<git 폴더>/kw-review.json)을 지운다. 없거나 지울 수 없어도 훅은 계속한다.
 
     새로 시작한 세션(startup)에서만 부른다. 이어서 연 세션(resume)은 같은 대화라 그 대화에서 받은 검토가 유효하다.
+    같은 폴더에서 다른 세션이 작업 중이면 지우지 않는다. 그 세션이 방금 받은 승인이 needs-review 로 멈추기 때문이다.
+    이 세션 표시(session_mark.touch)보다 먼저 불러야 한다.
     """
     try:
+        if session_id and session_mark.others_active(top, session_id):
+            return
         (save_work.git_dir(top) / "kw-review.json").unlink(missing_ok=True)
     except Exception:  # noqa: BLE001 — 기록 삭제는 부가 단계다. 세션 시작 안내를 잃지 않는다
         pass
@@ -354,7 +358,7 @@ def _forget_review(top):
 
 def shared_context(top, session_id=None, source="startup"):
     if source == "startup":
-        _forget_review(top)
+        _forget_review(top, session_id)
     # 다른 세션 확인(sync_shared)을 이 세션 표시보다 먼저 한다.
     notes = sync_shared(top, session_id)
     if session_id:
@@ -425,7 +429,7 @@ def _context_for(cwd, session_id=None, source="startup"):
     if top is None:
         return _guidance_for(cwd)
     if source == "startup":
-        _forget_review(top)
+        _forget_review(top, session_id)
     if session_id:
         # 다른 세션이 작업 중이면 그 세션의 미완성 코드를 commit 하지 않도록 저장을 건너뛴다.
         busy = session_mark.others_active(top, session_id)
