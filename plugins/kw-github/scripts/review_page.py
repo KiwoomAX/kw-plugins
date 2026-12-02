@@ -307,7 +307,20 @@ def _notebook_outputs(text):
     return any(isinstance(cell, dict) and cell.get("outputs") for cell in cells)
 
 
-def program_facts(top, ref, bases, commits, deadline):
+def doc_exemption(top, feature, data, deadline):
+    """upload 가 검사하지 않고 올리는 기능 설명 문서(docs/<기능>.pdf·docx, 크기 상한 안)를 고르는 함수다.
+
+    upload 와 같은 규칙을 쓴다. 리뷰 branch 는 검토 요청 검사(save_work._is_doc_exception)처럼 어느 기능의 문서든,
+    공유 대시보드의 기능 branch 는 올리기 직전 검사(save_work._branch_hits)처럼 그 기능의 문서만 뺀다.
+    """
+    if pr_review.review_number(save_work.current_branch(top, deadline)) is not None:
+        return lambda path, size: save_work._is_doc_exception(top, path, size, data)
+    if feature and shared_repo.repo_kind(top) == "shared":
+        return lambda path, size: shared_repo.is_feature_doc(path, feature) and size <= save_work.rules_max_bytes(data)
+    return lambda path, size: False
+
+
+def program_facts(top, ref, bases, commits, deadline, feature=None):
     """올라갈 파일의 분류, 비밀값 검사, 내용을 읽지 못한 파일, 노트북 실행 결과다.
 
     기준(올라가 있는 쪽 끝)과 올릴 끝을 비교한다. 기준이 없는 첫 업로드는 올릴 끝의 파일이 모두 새 파일이다.
@@ -329,8 +342,12 @@ def program_facts(top, ref, bases, commits, deadline):
     uploaded = files["new"] + files["modified"]
     data = rules.load(save_work.RULES_PATH)
     sizes = gitcmd.blob_sizes(top, [head[path] for path in uploaded], deadline)
+    exempt = doc_exemption(top, feature, data, deadline)
+    # 기능 설명 문서는 upload 가 판정 없이 올린다. 화면도 판정하지 않고, 내용은 읽지 못한 파일로 보인다.
+    docs = [path for path in uploaded if head[path] in sizes and exempt(path, sizes[head[path]])]
     # 이름과 크기로 먼저 판정한다(rules.judge 와 같은 순서). 데이터 파일은 upload 가 올리지 않는 파일이다.
-    named = {path: rules.classify(data, path, sizes[head[path]], None) for path in uploaded if head[path] in sizes}
+    named = {path: rules.classify(data, path, sizes[head[path]], None) for path in uploaded
+             if head[path] in sizes and path not in docs}
     blocked = sorted(path for path, verdict in named.items() if verdict and verdict[0] == "data")
     secrets = [path for path, verdict in named.items() if verdict and verdict[0].startswith("secret")]
     reading = [path for path in uploaded if path in named and named[path] is None]
@@ -338,7 +355,7 @@ def program_facts(top, ref, bases, commits, deadline):
     # upload 의 검사는 rules.TEXT_SUFFIXES 의 파일만 내용을 읽는다. 화면은 확장자가 없거나 낯선 파일도 글자로 읽히면 읽는다.
     # 읽지 못한 파일은 검사한 파일로 세지 않고 「내용을 읽지 못한 파일」로 보인다.
     checked = list(secrets)
-    unread = [path for path in uploaded if path not in named]  # 하위 모듈처럼 크기를 읽지 못한 항목
+    unread = [path for path in uploaded if path not in named]  # 기능 설명 문서와, 하위 모듈처럼 크기를 읽지 못한 항목
     texts = {}
     for path in reading:
         text = _text(contents.get(head[path], b""))
@@ -887,7 +904,7 @@ def _build(repo, input_path, feature, open_browser, reviews_dir, deadline):
     shas = [item["sha"] for item in commits]
     token = _token(tree, shas)
     try:
-        facts = program_facts(top, ref, bases, commits, deadline)
+        facts = program_facts(top, ref, bases, commits, deadline, feature)
     except rules.RulesError as exc:
         return _failed(rules.failure_detail(exc), save_work.MSG_RULES)
     page = render(_label(top, feature), data, commits, sentences, first_push, facts, destination(top))

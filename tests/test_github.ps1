@@ -529,6 +529,23 @@ try {
     Assert 'a page for another feature keeps the first record' (
         $chart.status -eq 'created' -and @($rec7.PSObject.Properties.Name) -contains $fundBranch -and @($rec7.PSObject.Properties.Name).Count -eq 2)
 
+    # 재검토 지적: 그 기능의 설명 문서(docs/<기능>.pdf·docx)는 크기 상한 안이면 upload 가 올리므로 「올리면 안 되는 파일」이 아니다.
+    $null = Invoke-Git $repo7 @('switch', '-q', $fundBranch)
+    New-Item -ItemType Directory -Path (Join-Path $repo7 'docs') -Force | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $repo7 'docs/fund.pdf'), [byte[]](37, 80, 68, 70, 0, 1))
+    [IO.File]::WriteAllBytes((Join-Path $repo7 'docs/chart.pdf'), [byte[]](37, 80, 68, 70, 0, 2))
+    $bigDoc = [IO.File]::Create((Join-Path $repo7 'docs/fund.docx')); $bigDoc.SetLength(10MB + 1); $bigDoc.Close()
+    $null = Invoke-Git $repo7 @('add', '-A'); $null = Invoke-Git $repo7 @('commit', '-q', '-m', 'docs')
+    $docSha = (Invoke-Git $repo7 @('rev-parse', 'HEAD')).Trim()
+    Write-ReviewInput $input6 @{ $fundSha = '펀드 메뉴를 고쳤습니다.'; $docSha = '설명 문서를 넣었습니다.' }
+    $docs = Invoke-ReviewPage $repo7 @('--feature', 'fund', '--reviews-dir', $views6) | ConvertFrom-Json
+    $docsPage = if ($docs.path) { Read-TextOrEmpty $docs.path } else { '' }
+    $blockedRow = if ($docsPage -match '(?s)id="checks".*?<dt>올리면 안 되는 파일</dt><dd>(.*?)</dd>') { $Matches[1] } else { '' }
+    Assert 'the feature description document under the size cap is not shown as a file not to upload' (
+        $docs.status -eq 'created' -and -not $blockedRow.Contains('docs/fund.pdf') -and (@($docs.blocked) -notcontains 'docs/fund.pdf'))
+    Assert 'another feature document and an oversized document are shown as files not to upload' (
+        $blockedRow.Contains('docs/chart.pdf') -and $blockedRow.Contains('docs/fund.docx'))
+
     # 두 번째 안(plan 2026-12-02 Task 8): 「프로그램이 확인」 값은 저장 스크립트가 직접 계산하고, Claude 문장에는 붙이지 않는다.
     $repoV   = Join-Path $work6 'v2'
     $remoteV = Join-Path $work6 'v2.git'
