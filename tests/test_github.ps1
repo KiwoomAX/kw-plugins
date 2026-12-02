@@ -367,6 +367,117 @@ $help = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'upload', '--help')
 Assert 'upload --help lists --intake' ($help -match '--intake')
 Assert 'the shared repo self reviewer ships' (Test-Path (Join-Path $PluginDir 'agents/shared-repo-reviewer.md'))
 
+Write-Host '--- review page ---'
+# review-page 는 올릴 commit 마다 쉬운 문장을 받아 검토 화면을 코드 저장소 밖에 만든다(spec 2026-12-01).
+$work6   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-rp-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$repo6   = Join-Path $work6 ("kwgh-한글 폴더-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$views6  = Join-Path $work6 'views'
+$input6  = Join-Path $work6 'input.json'
+New-Item -ItemType Directory -Path $repo6, $views6 | Out-Null
+function Write-ReviewInput($path, $changes, $runs = @()) {
+    $data = @{ summary = @('화면과 표를 만들었습니다.', '올려도 되는 상태입니다.'); changes = $changes; checks = @();
+               unchecked = @(); runs = $runs; notice = $null }
+    [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+}
+function Invoke-ReviewPage([string]$Dir, [string[]]$Extra) {
+    return Invoke-Py (@((Join-Path $Scripts 'save_work.py'), 'review-page', '--repo', $Dir, '--input', $input6, '--no-open') + $Extra)
+}
+try {
+    $null = Invoke-Git $repo6 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo6 (@('config') + $kv) }
+    [IO.File]::WriteAllText((Join-Path $repo6 '.kiwoom-feature'), "name=kwgh-rp`ntitle=시험`n")
+    [IO.File]::WriteAllText((Join-Path $repo6 'a.py'), "x = 1`n")
+    $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2026-12-01T10:05:00+09:00'
+    $null = Invoke-Git $repo6 @('add', '-A'); $null = Invoke-Git $repo6 @('commit', '-q', '-m', '화면 추가')
+    [IO.File]::WriteAllText((Join-Path $repo6 'b.py'), "y = 1`n")
+    $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2026-12-01T10:06:00+09:00'
+    $null = Invoke-Git $repo6 @('add', '-A'); $null = Invoke-Git $repo6 @('commit', '-q', '-m', '표 추가')
+    Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE
+    $sha1 = (Invoke-Git $repo6 @('rev-parse', 'HEAD~1')).Trim()
+    $sha2 = (Invoke-Git $repo6 @('rev-parse', 'HEAD')).Trim()
+    $record6 = Join-Path $repo6 '.git/kw-review.json'
+
+    Write-ReviewInput $input6 @{ ($sha1.Substring(0, 7)) = '화면을 새로 만들었습니다.' }
+    $miss = Invoke-ReviewPage $repo6 @('--reviews-dir', $views6) | ConvertFrom-Json
+    Assert 'review-page names the commit that has no sentence' ($miss.status -eq 'missing-changes' -and (@($miss.missing) -join ',') -eq $sha2.Substring(0, 7))
+    Assert 'review-page makes no page and no record when a sentence is missing' (
+        -not (Get-ChildItem -LiteralPath $views6 -Filter *.html) -and -not (Test-Path -LiteralPath $record6))
+
+    $old = Join-Path $views6 'old.html'; $recent = Join-Path $views6 'recent.html'
+    foreach ($f in @($old, $recent)) { [IO.File]::WriteAllText($f, 'x') }
+    (Get-Item -LiteralPath $old).LastWriteTime = (Get-Date).AddDays(-31)
+    (Get-Item -LiteralPath $recent).LastWriteTime = (Get-Date).AddDays(-1)
+    $runs = @(@{ text = '화면을 열어 보았습니다.'; image = (Join-Path $work6 'none.png'); table = @{ columns = @('이름', '값'); rows = @(, @('가', '1')) }; omitted = $null })
+    Write-ReviewInput $input6 ([ordered]@{ $sha2 = '표를 추가했습니다.'; ($sha1.Substring(0, 9)) = '화면을 새로 만들었습니다.' }) $runs
+    $raw = Invoke-ReviewPage $repo6 @('--reviews-dir', $views6)
+    $made = $raw | ConvertFrom-Json
+    Assert 'review-page prints ASCII JSON' ($raw.Trim() -and ($raw -cmatch '^[\x00-\x7F]*$'))
+    Assert 'review-page creates the page' ($made.status -eq 'created' -and (Test-Path -LiteralPath $made.path))
+    $page = if ($made.path) { Read-TextOrEmpty $made.path } else { "" }
+    $i1 = $page.IndexOf('화면을 새로 만들었습니다.'); $i2 = $page.IndexOf('표를 추가했습니다.')
+    Assert 'the page lists the sentences in save order' ($i1 -ge 0 -and $i2 -gt $i1)
+    Assert 'the page has no git words' (-not ($page -imatch 'commit|branch|merge'))
+    Assert 'a missing image does not stop the page' ($page.Contains('이미지를 찾지 못했습니다'))
+    Assert 'a first upload is noted on the page' ($made.first_push -eq $true -and $page.Contains('회사 GitHub 에 처음 올리는 작업입니다.'))
+    $rec = Read-JsonOrNull $record6
+    Assert 'the record keeps both commits of the current branch' ((@($rec.main.commits) -join ',') -eq "$sha1,$sha2")
+    Assert 'reviewed is a 12 character value that matches the record' ($made.reviewed.Length -eq 12 -and $rec.main.token -eq $made.reviewed)
+    Assert 'pages older than 30 days are deleted and newer ones stay' (-not (Test-Path -LiteralPath $old) -and (Test-Path -LiteralPath $recent))
+
+    $local = Join-Path $work6 'local'
+    $savedLocal = $env:LOCALAPPDATA
+    try {
+        $env:LOCALAPPDATA = $local
+        $def = Invoke-ReviewPage $repo6 @() | ConvertFrom-Json
+    } finally { $env:LOCALAPPDATA = $savedLocal }
+    $expected = (Join-Path $local 'kw-github\reviews') + '\'
+    Assert 'the page is saved under LOCALAPPDATA\kw-github\reviews outside the repo' (
+        $def.status -eq 'created' -and $def.path.StartsWith($expected) -and -not $def.path.StartsWith($repo6) -and (Test-Path -LiteralPath $def.path))
+
+    # 공유 저장소에서는 --feature 로 고른 기능의 작업만 화면에 나오고, 기록은 기능마다 따로 남는다.
+    $repo7   = Join-Path $work6 'dash'
+    $remote7 = Join-Path $work6 'dash.git'
+    New-Item -ItemType Directory -Path $repo7 | Out-Null
+    $null = Invoke-Git $work6 @('init', '-q', '--bare', '-b', 'main', $remote7)
+    $null = Invoke-Git $repo7 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo7 (@('config') + $kv) }
+    $url7 = 'https://github.com/KiwoomAX/sample-dashboard.git'
+    $null = Invoke-Git $repo7 @('remote', 'add', 'origin', $url7)
+    $null = Invoke-Git $repo7 @('config', "url.$($remote7.Replace('\', '/')).insteadOf", $url7)
+    foreach ($rel in @('src/frontend/src/features/fund/menu.ts', 'src/backend/features/fund/router.py', 'src/frontend/src/routes.tsx')) {
+        $path = Join-Path $repo7 $rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        [IO.File]::WriteAllText($path, "// $rel`n")
+    }
+    $null = Invoke-Git $repo7 @('add', '-A'); $null = Invoke-Git $repo7 @('commit', '-q', '-m', 'dashboard start')
+    $null = Invoke-Git $repo7 @('push', '-q', '-u', 'origin', 'main')
+    $null = Invoke-SaveWork $remote7 @('switch-feature', '--repo', $repo7, '--feature', 'fund', '--summary', 'list')
+    [IO.File]::AppendAllText((Join-Path $repo7 'src/frontend/src/features/fund/menu.ts'), "// fund change`n")
+    $null = Invoke-Git $repo7 @('add', '-A'); $null = Invoke-Git $repo7 @('commit', '-q', '-m', 'fund work')
+    $fundSha = (Invoke-Git $repo7 @('rev-parse', 'HEAD')).Trim()
+    $null = Invoke-SaveWork $remote7 @('switch-feature', '--repo', $repo7, '--feature', 'chart', '--summary', 'line')
+    $chartFile = Join-Path $repo7 'src/frontend/src/features/chart/menu.ts'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $chartFile) -Force | Out-Null
+    [IO.File]::WriteAllText($chartFile, "// chart`n")
+    $null = Invoke-Git $repo7 @('add', '-A'); $null = Invoke-Git $repo7 @('commit', '-q', '-m', 'chart work')
+    $chartSha = (Invoke-Git $repo7 @('rev-parse', 'HEAD')).Trim()
+    $fundBranch = 'feat/fund-tester-list'
+    Write-ReviewInput $input6 @{ $fundSha = '펀드 메뉴를 고쳤습니다.'; $chartSha = '차트 메뉴를 만들었습니다.' }
+    $fund = Invoke-ReviewPage $repo7 @('--feature', 'fund', '--reviews-dir', $views6) | ConvertFrom-Json
+    $fundPage = if ($fund.path) { Read-TextOrEmpty $fund.path } else { "" }
+    Assert 'review-page --feature shows only that feature in a shared repo' (
+        $fund.status -eq 'created' -and $fundPage.Contains('펀드 메뉴를 고쳤습니다.') -and -not $fundPage.Contains('차트 메뉴를 만들었습니다.'))
+    $rec7 = Read-JsonOrNull (Join-Path $repo7 '.git/kw-review.json')
+    Assert 'the record entry is named after the feature work branch' ((@($rec7.PSObject.Properties.Name) -join ',') -eq $fundBranch)
+    $chart = Invoke-ReviewPage $repo7 @('--feature', 'chart', '--reviews-dir', $views6) | ConvertFrom-Json
+    $rec7 = Read-JsonOrNull (Join-Path $repo7 '.git/kw-review.json')
+    Assert 'a page for another feature keeps the first record' (
+        $chart.status -eq 'created' -and @($rec7.PSObject.Properties.Name) -contains $fundBranch -and @($rec7.PSObject.Properties.Name).Count -eq 2)
+} finally {
+    Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work6 -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host '--- issue ownership ---'
 # review-upload may delete issues it marks "ours", so only issues written by the current gh user count (PR #63 review).
 # gh is replaced inside Python so no real GitHub call is made.

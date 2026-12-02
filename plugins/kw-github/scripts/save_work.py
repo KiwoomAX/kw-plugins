@@ -2625,6 +2625,12 @@ def main(argv=None):
     sync_mode = sync_cmd.add_mutually_exclusive_group()
     sync_mode.add_argument("--continue", dest="sync_mode", action="store_const", const="continue")
     sync_mode.add_argument("--abort", dest="sync_mode", action="store_const", const="abort")
+    page_cmd = sub.add_parser("review-page", help="올리기 전 검토 화면을 만들어 브라우저로 연다")
+    page_cmd.add_argument("--repo", required=True)
+    page_cmd.add_argument("--feature", help="공유 대시보드 레포에서 올릴 기능 이름")
+    page_cmd.add_argument("--input", required=True, help="Claude 가 쓴 화면 내용 JSON 파일")
+    page_cmd.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)
+    page_cmd.add_argument("--reviews-dir", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     ensure_history_guard(args.repo)
     import pr_review  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
@@ -2640,6 +2646,11 @@ def main(argv=None):
         return _print(pr_review.pr_merge(args.repo, args.number, task=args.task, close=tuple(args.close)))
     if args.command == "pr-leave":
         return _print(pr_review.pr_leave(args.repo, discard=args.discard, number=args.number))
+    if args.command == "review-page":
+        import review_page
+
+        return _print(review_page.build(args.repo, args.input, feature=args.feature, open_browser=not args.no_open,
+                                        reviews_dir=args.reviews_dir))
     if args.command == "sync-main":
         return _print(sync_main(args.repo, mode=args.sync_mode))
     if args.command == "normalize-main":
