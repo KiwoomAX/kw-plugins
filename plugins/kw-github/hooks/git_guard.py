@@ -3,10 +3,11 @@
 명령 문자열을 먼저 보고, 살펴볼 명령이 없으면 git 을 부르지 않고 통과시킨다. 이 훅은 보안 경계가
 아니다. Claude 가 실수로 저장 스크립트의 검사를 건너뛰지 않게 하는 장치다. 로컬 브랜치 작업과 merge 는
 거부하지 않는다. 직접 commit·push 는 기능 레포와, 기능별 폴더 구조를 갖춘 공유 대시보드 레포에서만 거부한다.
-main 의 이전 commit 기록을 지우는 push 와 branch·태그 삭제는 origin 이 회사 GitHub(KiwoomAX)인 모든 레포에서
-거부한다. main 이 아닌 branch 는 --force-with-lease 와 branch 이름을 적은 push 로 덮어쓸 수 있다(사용자 결정
-2026-12-02). 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 사람의 터미널은 pre-push
-훅이 맡고, 그 훅은 기능 레포와 공유 대시보드 레포에만 설치된다.
+main·master 의 이전 commit 기록을 지우는 push 와 branch·태그 삭제는 origin 이 회사 GitHub(KiwoomAX)인 모든
+레포에서 거부한다. 그 밖의 branch 는 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다
+(사용자 결정 2026-12-02). 이 형태가 아닌 강제 push 는 모두 거부한다. 기능 레포와 공유 대시보드 레포에서는
+이 형태도 saving-work 로 한다. 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다.
+사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와 공유 대시보드 레포에만 설치된다.
 """
 import json
 import os
@@ -22,9 +23,14 @@ SAVE_REASON = "commit과 push는 saving-work 로 한다."
 # scripts/history_guard.py 와 같은 문장이다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
 HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
-FORCE_REASON = ("main 이 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 적어야 덮어쓸 수 있다. "
-                "예: git push --force-with-lease origin <branch>. main 의 기록은 덮어쓰지 않는다.")
-PROTECTED_BRANCH = "main"
+FORCE_REASON = ("main·master 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
+                "덮어쓸 수 있다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않는다. "
+                "main·master 의 기록은 덮어쓰지 않는다.")
+# 기본 branch 가 master 인 KiwoomAX 레포도 있다(리뷰 반영 2026-12-03). pre-push 훅은 main 만 지킨다. 그 훅이
+# 설치되는 기능 레포는 저장 스크립트가 master 를 main 으로 옮긴 뒤 master 를 지우기 때문이다.
+PROTECTED_BRANCHES = {"main", "master"}
+# 덮어써도 되는 branch 이름이다. 셸이 바꾸는 $·백틱·따옴표와 * 패턴, @{-1} 같은 형태는 대상을 알 수 없어 거부한다.
+SHORT_BRANCH = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 
 SEPARATOR_CHARS = ";&|"
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -37,6 +43,8 @@ GH_API_VALUE_OPTS = {
 GH_API_BODY_OPTS = {"-f", "--raw-field", "-F", "--field", "--input"}
 WRITE_METHODS = {"PUT", "POST", "PATCH", "DELETE"}
 PUSH_HISTORY_OPTS = ("--mirror", "--no-verify", "--delete", "--prune")
+# 강제 push 와 함께 쓰면 태그까지 덮어쓰는 옵션이다.
+PUSH_TAG_OPTS = ("--tags", "--follow-tags")
 # git push 에서 값을 다음 낱말로 받는 옵션이다. 값을 원격이나 refspec 으로 읽지 않게 건너뛴다.
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 API_HOST = re.compile(r"^https?://api\.github\.com/", re.IGNORECASE)
@@ -122,37 +130,44 @@ def _push_target(spec):
 def _push_reason(args):
     """git push 의 인자를 본다. 막을 이유가 없으면 None 이다.
 
-    기록을 지우는 옵션과 main·태그 덮어쓰기는 HISTORY_REASON 이다. main 이 아닌 branch 덮어쓰기는
-    --force-with-lease 와 branch 이름이 모두 있어야 통과하고, 하나라도 빠지면 FORCE_REASON 이다.
+    기록을 지우는 옵션, 삭제, main·master·태그 덮어쓰기는 HISTORY_REASON 이다. 그 밖의 강제 push 는
+    `--force-with-lease origin <branch 이름>` 형태만 통과하고, 나머지는 FORCE_REASON 이다.
     """
-    force = lease = False
+    lease = hard = force = tags = False
     positional, index = [], 0
     while index < len(args):
         word = args[index]
         if word in PUSH_VALUE_OPTS:
             index += 2
             continue
-        if word.startswith(PUSH_HISTORY_OPTS) or word.startswith(":"):
+        if word.startswith(PUSH_HISTORY_OPTS) or word.lstrip("+").startswith(":"):
             return HISTORY_REASON
         if word.startswith("--force-with-lease"):
-            force = lease = True
-        elif word.startswith("--force"):
-            force = True
+            lease = True
+        elif word.startswith(("--force-if-includes", "--no-force-if-includes")):
+            force = True  # lease 를 돕는 옵션이라 혼자서는 덮어쓰지 않지만, 덮어쓰려는 뜻으로 본다
+        elif word.startswith(("--force", "--no-force-with-lease")):
+            hard = True  # lease 검사 없이 덮어쓴다
+        elif word.startswith(PUSH_TAG_OPTS):
+            tags = True
         elif word.startswith("-") and not word.startswith("--") and len(word) > 1:
             if "d" in word[1:]:
                 return HISTORY_REASON
-            force = force or "f" in word[1:]
+            hard = hard or "f" in word[1:]
         elif not word.startswith("-"):
             positional.append(word)
         index += 1
     refspecs = positional[1:]
-    force = force or any(spec.startswith("+") for spec in refspecs)
-    if not force:
+    hard = hard or any(spec.startswith("+") for spec in refspecs)  # refspec 앞의 + 도 lease 검사를 끈다
+    if not (lease or hard or force):
         return None
     targets = [_push_target(spec) for spec in refspecs]
-    if any(target == PROTECTED_BRANCH or target.startswith("refs/") for target in targets):
+    if tags or any(target in PROTECTED_BRANCHES or target.startswith(("refs/", "heads/", "tags/"))
+                   for target in targets):
         return HISTORY_REASON
-    return None if lease and targets and all(targets) else FORCE_REASON
+    if lease and not hard and targets and all(SHORT_BRANCH.match(target) for target in targets):
+        return None
+    return FORCE_REASON
 
 
 def _history_git_reason(words):
@@ -383,9 +398,12 @@ def main():
                 continue  # 레포가 아닌 폴더에서는 git push 가 실행되지 않는다
             # 지원 구조가 아닌 대시보드의 일반 push 는 막지 않는다(사용자 결정 2026-10-21). 기록 삭제만 막는다.
             # 기록 삭제는 KiwoomAX 의 모든 레포에서 막는다(사용자 결정 2026-11-10). 검토 요청 merge 도 같다(2026-11-12).
+            saving_only = save_work.is_feature_repo(top) or (
+                shared_repo.repo_kind(top) == "shared" and shared_repo.supported(top))
+            if saving_only and reason == FORCE_REASON:
+                reason = SAVE_REASON  # 이 레포에서는 lease 형태도 saving-work 로만 올린다
             if (reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top)) or \
-                    save_work.is_feature_repo(top) or (
-                    shared_repo.repo_kind(top) == "shared" and shared_repo.supported(top)):
+                    saving_only:
                 _deny(reason)
                 return 0
     except Exception as exc:  # noqa: BLE001 — 판단하지 못하면 통과시키지 않는다

@@ -44,7 +44,7 @@ description: 사내 개발자용 기능 레포(최상위 폴더에 .kiwoom-featu
 
 개발자에게 물을 수 있는 것은 동작이 다른 충돌과 어느 작업을 먼저 올릴지뿐이다. 나머지는 묻지도 설명하지도 않는다. branch 를 `git merge` 로 합치거나 지우지 않는다.
 
-commit 기록은 GitHub 에 올렸는지로 나눠 다룬다. `git fetch -q origin` 뒤 `git log --oneline HEAD --not --remotes=origin` 에 나오는 commit 은 아직 GitHub 에 올리지 않은 commit 이다. 이 commit 이 이번 작업에서 잘못 만든 commit(넣으면 안 되는 파일, 빠뜨린 파일, 틀린 한 줄 설명)이라고 판단하면 개발자에게 묻지 않고 `git reset --soft <고칠 commit>~1` 로 풀어 고친 뒤 위 commit 명령으로 다시 commit 한다. 목록에 없는 commit, 곧 GitHub 에 이미 올린 commit 은 고쳐 쓰지 않고 바로잡는 commit 을 새로 만든다. `git reset --hard` 처럼 commit 하지 않은 수정까지 버리는 명령은 쓰지 않는다.
+commit 기록은 GitHub 에 올렸는지로 나눠 다룬다. `git fetch -q origin` 뒤 `git log --oneline HEAD --not --remotes=origin` 에 나오는 commit 은 아직 GitHub 에 올리지 않은 commit 이다. 이 commit 이 이번 작업에서 잘못 만든 commit(넣으면 안 되는 파일, 빠뜨린 파일, 틀린 한 줄 설명)이라고 판단하면 개발자에게 묻지 않고 `git reset --soft <고칠 commit>~1` 로 풀어 고친 뒤 위 commit 명령으로 다시 commit 한다. 고칠 commit 뒤의 commit 도 함께 풀리므로 함께 다시 commit 한다. 고칠 commit 이 레포의 유일한 commit 이라 `~1` 이 없으면 `git commit --amend` 로 고친다. 목록에 없는 commit, 곧 GitHub 에 이미 올린 commit 은 고쳐 쓰지 않고 바로잡는 commit 을 새로 만든다. `git reset --hard` 처럼 commit 하지 않은 수정까지 버리는 명령은 쓰지 않는다.
 
 아래 두 오류는 `detail` 이 처리 방법을 다 적지 않으므로 여기 적은 방법으로 처리한다.
 - **규칙 파일 오류다.** 규칙 파일을 직접 고치지 않는다. `${CLAUDE_PLUGIN_ROOT}/skills/saving-work/references/rules-error.md` 를 Read 해 그대로 한다.
