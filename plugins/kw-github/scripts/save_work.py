@@ -2563,37 +2563,47 @@ def _rev_list(top, *args, deadline):
     return gitcmd.git(top, "rev-list", *args, deadline=deadline).split()
 
 
+def _redact(text, redact):
+    for word in redact:
+        if word:
+            text = text.replace(word, FOLD_REDACTED)
+    return text
+
+
 def _fold_message(top, spec, redact, deadline):
-    """합친 commit 의 설명이다. 앞서 합친 commit 은 그 안의 목록을 그대로 이어 쓴다."""
+    """(합친 commit 의 설명, 줄 수, 가린 글자가 있었는지) 다. 앞서 합친 commit 은 그 안의 목록을 그대로 이어 쓴다.
+
+    가리기는 원래 첫 줄에만 적용한다. 고정 첫 줄과 시간까지 바꾸면 review_page 가 합친 commit 으로 알아보지 못한다.
+    """
     out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%cI%x1f%B%x1e", spec, "--", deadline=deadline)
-    lines = []
+    entries = []
     for record in out.split("\x1e"):
         if not record.strip():
             continue
         when, body = record.strip("\n").split("\x1f", 1)
         earlier = fold_lines(body)
-        first = body.splitlines()[0].strip() if body.strip() else ""
-        lines += earlier if earlier is not None else [f"{when} {first}"]
-    message = "\n".join([FOLD_SUBJECT, "", *lines]) + "\n"
-    for text in redact:
-        if text:
-            message = message.replace(text, FOLD_REDACTED)
-    return message
+        if earlier is None:
+            entries.append((when, body.splitlines()[0].strip() if body.strip() else ""))
+        else:
+            entries += [tuple(line.split(" ", 1)) if " " in line else (line, "") for line in earlier]
+    lines = [f"{when} {_redact(subject, redact)}" for when, subject in entries]
+    changed = any(_redact(subject, redact) != subject for _, subject in entries)
+    return "\n".join([FOLD_SUBJECT, "", *lines]) + "\n", len(lines), changed
 
 
-def _fold_moves(top, branch, review, deadline):
-    """(옮길 ref, 옮길 곳) 목록이다. 옮길 곳 None 은 합친 commit 이다. main 에만 있는 commit 이 있으면 그 목록도 준다."""
-    moves = [(f"refs/heads/{branch}", None)]
+def _fold_moves(top, branch, tip, review, deadline):
+    """(옮길 ref, 옮기기 전 위치, 옮길 곳) 목록과 main 에만 있는 commit 목록이다. 옮길 곳 None 은 합친 commit 이다."""
+    moves = [(f"refs/heads/{branch}", tip, None)]
     main_ref = f"refs/heads/{BRANCH}"
     if review or shared_repo.repo_kind(top) == "shared" or branch == BRANCH or not _ref_exists(top, main_ref, deadline):
         return moves, []  # 공유 저장소와 리뷰 branch 에서는 로컬 main 을 건드리지 않는다
+    main_tip = gitcmd.git(top, "rev-parse", main_ref, deadline=deadline).strip()
     remote = _ref_exists(top, REMOTE_REF, deadline)
-    only_main = _rev_list(top, main_ref, f"^refs/heads/{branch}", *([f"^{REMOTE_REF}"] if remote else []),
-                          deadline=deadline)
+    only_main = _rev_list(top, main_tip, f"^{tip}", *([f"^{REMOTE_REF}"] if remote else []), deadline=deadline)
     if only_main:
         return moves, only_main
     target = gitcmd.git(top, "rev-parse", REMOTE_REF, deadline=deadline).strip() if remote else None
-    return moves + [(main_ref, target)], []
+    return moves + [(main_ref, main_tip, target)], []
 
 
 def _fold(top, feature, redact, deadline):
@@ -2616,12 +2626,12 @@ def _fold(top, feature, redact, deadline):
     on_github = [sha for sha in commits if sha not in unpushed_commits]
     if on_github:
         return _fold_refused("on-github", on_github)
-    moves, only_main = _fold_moves(top, branch, pr_review.review_number(branch) is not None, deadline)
+    moves, only_main = _fold_moves(top, branch, tip, pr_review.review_number(branch) is not None, deadline)
     if only_main:
         return _fold_refused("main-only", only_main)
-    message = _fold_message(top, spec, redact, deadline)
-    old_message = gitcmd.git(top, "log", "-1", "--format=%B", tip, deadline=deadline) if commits else ""
-    if len(commits) < 2 and not any(text and text in old_message for text in redact):
+    message, count, changed = _fold_message(top, spec, redact, deadline)
+    # 합치기(merge) commit 은 세지 않는다. 한 개뿐이면 가릴 글자가 있을 때만 다시 만든다.
+    if count == 0 or (count == 1 and not changed):
         return _fold_result("nothing", MSG_FOLD_NOTHING)
     ensure_author(top, deadline)
     author = gitcmd.git(top, "log", "-1", "--no-merges", "--format=%an%x1f%ae%x1f%aI", tip, deadline=deadline)
@@ -2634,18 +2644,16 @@ def _fold(top, feature, redact, deadline):
     # 작업 폴더와 index 는 건드리지 않는다. 합친 commit 의 tree 가 옮기기 전과 같다.
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     lines, backups = [], []
-    for name_ref, target in moves:
-        old = gitcmd.git(top, "rev-parse", name_ref, deadline=deadline).strip()
+    for name_ref, old, target in moves:
         new = target or folded
         if new == old:
             continue
         backup = f"{FOLD_BACKUP}/{stamp}/{name_ref[len('refs/heads/'):]}"
         lines += [f"create {backup} {old}", f"update {name_ref} {new} {old}"]
         backups.append(backup)
-    # 한 번에 옮긴다. 하나라도 그 사이에 바뀌었으면 아무 ref 도 옮기지 않는다.
+    # 한 번에 옮긴다. 확인한 뒤 어느 ref 든 바뀌었으면 아무 ref 도 옮기지 않는다.
     gitcmd.git(top, "update-ref", "--stdin", deadline=deadline, stdin=("\n".join(lines) + "\n").encode("utf-8"))
-    return _fold_result("folded", MSG_FOLDED.format(count=len(commits)), commit=folded, branch=branch,
-                        backups=backups)
+    return _fold_result("folded", MSG_FOLDED.format(count=count), commit=folded, branch=branch, backups=backups)
 
 
 def fold_unpushed(repo, feature=None, redact=()):

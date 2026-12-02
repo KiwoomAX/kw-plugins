@@ -576,11 +576,18 @@ try {
     [IO.File]::WriteAllText((Join-Path $repo9 '.kiwoom-feature'), "name=kwgh-solo`ntitle=시험`n")
     Save-Commit $repo9 'a.py' "x = 1`n" '작업 폴더 준비' '2026-12-01T09:00:00+09:00'
     $null = Invoke-Git $repo9 @('switch', '-q', '-c', 'feat/x')
-    Save-Commit $repo9 'b.py' "y = 1`n" '화면 추가' '2026-12-01T10:00:00+09:00'
-    $solo = Invoke-Fold $repo9
+    Save-Commit $repo9 'b.py' "y = 1`n" '화면 합침 추가' '2026-12-01T10:00:00+09:00'
+    # 가릴 글자가 고정 첫 줄에도 있어도 합친 commit 으로 알아볼 수 있어야 한다.
+    $solo = Invoke-Fold $repo9 @('--redact', '합침')
     $refs9 = @((Get-Refs $repo9).Split(',') | Select-Object -Unique)
     Assert 'without a remote main and the work branch both move to the folded commit' (
         $solo.status -eq 'folded' -and $refs9.Count -eq 1 -and (Invoke-Git $repo9 @('rev-list', '--count', 'HEAD')).Trim() -eq '1')
+    $probe9 = "import json, sys; sys.path.insert(0, sys.argv[1]); import gitcmd, review_page; " +
+              "c = review_page.reviewable_commits(sys.argv[2], 'HEAD', None, gitcmd.Deadline(60)); " +
+              "print(json.dumps([f['subject'] for f in c[0]['folded']]))"
+    $subjects9 = @(Invoke-Py @('-c', $probe9, $Scripts, $repo9) | ConvertFrom-Json)
+    Assert 'redacting a word of the fixed first line still leaves a folded commit, with only the subjects redacted' (
+        $solo.message -match '2' -and ($subjects9 -join '|') -eq '작업 폴더 준비|화면 (삭제됨) 추가')
 } finally {
     [Console]::OutputEncoding = $savedEncoding
     Remove-Item -LiteralPath $work8 -Recurse -Force -ErrorAction SilentlyContinue
