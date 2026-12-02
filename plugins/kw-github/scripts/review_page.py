@@ -66,17 +66,27 @@ def upload_range(top, feature, deadline):
 def reviewable_commits(top, ref, base, deadline):
     """base..ref 의 합치기가 아닌 commit 을 오래된 순서로 돌려준다."""
     spec = f"{base}..{ref}" if base else ref
-    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%H%x1f%cI%x1f%s", spec, "--",
+    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%H%x1f%cI%x1f%s%x1f%B%x1e", spec, "--",
                      deadline=deadline)
     commits = []
-    for line in out.splitlines():
-        if not line.strip():
+    for record in out.split("\x1e"):
+        if not record.strip():
             continue
-        sha, when, subject = line.split("\x1f", 2)
+        sha, when, subject, body = record.strip("\n").split("\x1f", 3)
         files = gitcmd.git_z(top, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha,
                              deadline=deadline)
-        commits.append({"sha": sha, "time": when, "subject": subject, "files": files, "folded": []})
+        commits.append({"sha": sha, "time": when, "subject": subject, "files": files, "folded": _folded(body)})
     return commits
+
+
+def _folded(body):
+    """fold-unpushed 가 만든 commit 이면 합치기 전 commit 의 [{"time", "subject"}] 를, 아니면 [] 를 돌려준다."""
+    folded = []
+    for line in save_work.fold_lines(body) or []:
+        when, _, subject = line.partition(" ")
+        if _when(when) is not None:
+            folded.append({"time": when, "subject": subject})
+    return folded
 
 
 def read_record(top, ref_name):

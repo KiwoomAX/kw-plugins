@@ -2521,6 +2521,151 @@ def ensure_history_guard(repo):
         print(history_guard.INSTALL_FAILED_NOTE, file=sys.stderr)
 
 
+# 합친 commit 설명의 첫 줄이다. review_page 가 이 줄로 합친 commit 을 알아본다.
+FOLD_SUBJECT = "올리기 전에 저장 기록을 하나로 합침"
+FOLD_REDACTED = "(삭제됨)"
+FOLD_BACKUP = "refs/kw-fold-backup"
+MSG_FOLDED = "아직 올리지 않은 commit {count}개를 하나로 합쳤습니다. 중간에 지운 값은 이전 저장 기록에도 남지 않습니다."
+MSG_FOLD_NOTHING = "하나로 합칠 저장 기록이 없습니다."
+MSG_FOLD_FAILED = "저장 기록을 합치지 못했습니다. 원인을 확인해 이어서 처리합니다."
+MSG_FOLD_REFUSED = {
+    "merge-in-progress": "앞서 하던 반영이 끝나지 않아 저장 기록을 합치지 않았습니다.",
+    "detached": "지금 작업 중인 branch 가 없어 저장 기록을 합치지 않았습니다.",
+    "on-github": "이미 GitHub 에 올라간 commit 이 있어 저장 기록을 합치지 않았습니다.",
+    "main-only": "main 에 지금 작업 branch 에 없는 commit 이 있어 저장 기록을 합치지 않았습니다.",
+}
+FOLD_REFUSED_DETAIL = {
+    "merge-in-progress": "MERGE_HEAD 가 있다. 진행 중인 merge 를 끝내거나 취소한 뒤 다시 실행하라.",
+    "detached": "HEAD 가 분리되어 있다(detached). 작업 branch 로 옮긴 뒤 다시 실행하라.",
+    "on-github": "합칠 범위의 commit 중 원격 branch 에 이미 있는 commit 이 있다: {shas}. 이미 올린 commit 은 다시 만들지 않는다.",
+    "main-only": "로컬 main 에만 있는 commit 이 있다: {shas}. 합치면 main 을 옮기며 이 commit 을 잃으므로 합치지 않았다.",
+}
+
+
+def fold_lines(message):
+    """합친 commit 의 설명이면 둘째 줄부터의 '<시간> <원래 첫 줄>' 목록을, 아니면 None 을 돌려준다."""
+    lines = message.splitlines()
+    if not lines or lines[0].strip() != FOLD_SUBJECT:
+        return None
+    return [line.strip() for line in lines[1:] if line.strip()]
+
+
+def _fold_result(status, message, detail="", reason="", **extra):
+    return {"status": status, "reason": reason, "message": message, "detail": detail, **extra}
+
+
+def _fold_refused(reason, shas=()):
+    detail = FOLD_REFUSED_DETAIL[reason].format(shas=", ".join(sha[:7] for sha in shas))
+    return _fold_result("refused", MSG_FOLD_REFUSED[reason], detail, reason)
+
+
+def _rev_list(top, *args, deadline):
+    return gitcmd.git(top, "rev-list", *args, deadline=deadline).split()
+
+
+def _fold_message(top, spec, redact, deadline):
+    """합친 commit 의 설명이다. 앞서 합친 commit 은 그 안의 목록을 그대로 이어 쓴다."""
+    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%cI%x1f%B%x1e", spec, "--", deadline=deadline)
+    lines = []
+    for record in out.split("\x1e"):
+        if not record.strip():
+            continue
+        when, body = record.strip("\n").split("\x1f", 1)
+        earlier = fold_lines(body)
+        first = body.splitlines()[0].strip() if body.strip() else ""
+        lines += earlier if earlier is not None else [f"{when} {first}"]
+    message = "\n".join([FOLD_SUBJECT, "", *lines]) + "\n"
+    for text in redact:
+        if text:
+            message = message.replace(text, FOLD_REDACTED)
+    return message
+
+
+def _fold_moves(top, branch, review, deadline):
+    """(옮길 ref, 옮길 곳) 목록이다. 옮길 곳 None 은 합친 commit 이다. main 에만 있는 commit 이 있으면 그 목록도 준다."""
+    moves = [(f"refs/heads/{branch}", None)]
+    main_ref = f"refs/heads/{BRANCH}"
+    if review or shared_repo.repo_kind(top) == "shared" or branch == BRANCH or not _ref_exists(top, main_ref, deadline):
+        return moves, []  # 공유 저장소와 리뷰 branch 에서는 로컬 main 을 건드리지 않는다
+    remote = _ref_exists(top, REMOTE_REF, deadline)
+    only_main = _rev_list(top, main_ref, f"^refs/heads/{branch}", *([f"^{REMOTE_REF}"] if remote else []),
+                          deadline=deadline)
+    if only_main:
+        return moves, only_main
+    target = gitcmd.git(top, "rev-parse", REMOTE_REF, deadline=deadline).strip() if remote else None
+    return moves + [(main_ref, target)], []
+
+
+def _fold(top, feature, redact, deadline):
+    import pr_review  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+    import review_page
+
+    if (git_dir(top, deadline) / "MERGE_HEAD").exists():
+        return _fold_refused("merge-in-progress")
+    current = current_branch(top, deadline)
+    if current is None:
+        return _fold_refused("detached")
+    ref, range_base = review_page.upload_range(top, feature, deadline)
+    branch = current if ref == "HEAD" else ref
+    tip = gitcmd.git(top, "rev-parse", f"refs/heads/{branch}", deadline=deadline).strip()
+    # GitHub main 이 앞으로 나가 있어도 그 변경을 되돌리지 않도록 갈라진 지점을 기준으로 쓴다.
+    base = gitcmd.git(top, "merge-base", tip, range_base, deadline=deadline).strip() if range_base else None
+    spec = f"{base}..{tip}" if base else tip
+    commits = _rev_list(top, spec, deadline=deadline)
+    unpushed_commits = set(_rev_list(top, spec, "--not", "--remotes", deadline=deadline))
+    on_github = [sha for sha in commits if sha not in unpushed_commits]
+    if on_github:
+        return _fold_refused("on-github", on_github)
+    moves, only_main = _fold_moves(top, branch, pr_review.review_number(branch) is not None, deadline)
+    if only_main:
+        return _fold_refused("main-only", only_main)
+    message = _fold_message(top, spec, redact, deadline)
+    old_message = gitcmd.git(top, "log", "-1", "--format=%B", tip, deadline=deadline) if commits else ""
+    if len(commits) < 2 and not any(text and text in old_message for text in redact):
+        return _fold_result("nothing", MSG_FOLD_NOTHING)
+    ensure_author(top, deadline)
+    author = gitcmd.git(top, "log", "-1", "--no-merges", "--format=%an%x1f%ae%x1f%aI", tip, deadline=deadline)
+    name, email, when = author.strip().split("\x1f") if author.strip() else ("", "", "")
+    env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": when} if name else None
+    tree = gitcmd.git(top, "rev-parse", f"{tip}^{{tree}}", deadline=deadline).strip()
+    parents = ["-p", base] if base else []
+    folded = gitcmd.git(top, "commit-tree", tree, *parents, "-F", "-", deadline=deadline,
+                        stdin=message.encode("utf-8"), env=env).strip()
+    # 작업 폴더와 index 는 건드리지 않는다. 합친 commit 의 tree 가 옮기기 전과 같다.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    lines, backups = [], []
+    for name_ref, target in moves:
+        old = gitcmd.git(top, "rev-parse", name_ref, deadline=deadline).strip()
+        new = target or folded
+        if new == old:
+            continue
+        backup = f"{FOLD_BACKUP}/{stamp}/{name_ref[len('refs/heads/'):]}"
+        lines += [f"create {backup} {old}", f"update {name_ref} {new} {old}"]
+        backups.append(backup)
+    # 한 번에 옮긴다. 하나라도 그 사이에 바뀌었으면 아무 ref 도 옮기지 않는다.
+    gitcmd.git(top, "update-ref", "--stdin", deadline=deadline, stdin=("\n".join(lines) + "\n").encode("utf-8"))
+    return _fold_result("folded", MSG_FOLDED.format(count=len(commits)), commit=folded, branch=branch,
+                        backups=backups)
+
+
+def fold_unpushed(repo, feature=None, redact=()):
+    """아직 올리지 않은 commit 을 하나로 합친다. 이미 원격에 있는 commit 은 다시 만들지 않는다."""
+    deadline = gitcmd.Deadline(SAVE_SECONDS)
+    try:
+        top = locate(Path(repo))
+        if top is None or not (is_feature_repo(top) or shared_repo.repo_kind(top) == "shared"):
+            return _fold_result("failed", MSG_NOT_FEATURE, "기능 레포나 공유 레포가 아니다.")
+        return _fold(top, feature, list(redact or ()), deadline)
+    except AuthorMissing:
+        return _fold_result("failed", MSG_NEEDS_AUTHOR, AUTHOR_DETAIL)
+    except BranchChoiceError as exc:
+        return _fold_result("failed", MSG_FOLD_FAILED, str(exc))
+    except gitcmd.CommandTimeout as exc:
+        return _fold_result("failed", MSG_FOLD_FAILED, f"제한 시간을 넘겨 멈췄다. 한 번만 다시 실행하라. {exc}")
+    except Exception as exc:  # noqa: BLE001 — 스킬은 어떤 경우에도 JSON 을 받아야 한다
+        return _fold_result("failed", MSG_FOLD_FAILED, COMMAND_DETAIL.format(exc=exc))
+
+
 def _print(payload):
     # ASCII 로만 내보낸다. cp949 로 설정된 PowerShell 이 출력을 담아도 한글이 깨지지 않는다.
     print(json.dumps(payload))
@@ -2631,6 +2776,10 @@ def main(argv=None):
     page_cmd.add_argument("--input", required=True, help="Claude 가 쓴 화면 내용 JSON 파일")
     page_cmd.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)
     page_cmd.add_argument("--reviews-dir", help=argparse.SUPPRESS)
+    fold_cmd = sub.add_parser("fold-unpushed", help="아직 올리지 않은 commit 을 하나로 합친다")
+    fold_cmd.add_argument("--repo", required=True)
+    fold_cmd.add_argument("--feature", help="공유 대시보드 레포에서 합칠 기능 이름")
+    fold_cmd.add_argument("--redact", nargs="+", default=[], help="합친 commit 설명에서 (삭제됨) 으로 바꿀 글자")
     args = parser.parse_args(argv)
     ensure_history_guard(args.repo)
     import pr_review  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
@@ -2651,6 +2800,8 @@ def main(argv=None):
 
         return _print(review_page.build(args.repo, args.input, feature=args.feature, open_browser=not args.no_open,
                                         reviews_dir=args.reviews_dir))
+    if args.command == "fold-unpushed":
+        return _print(fold_unpushed(args.repo, feature=args.feature, redact=args.redact))
     if args.command == "sync-main":
         return _print(sync_main(args.repo, mode=args.sync_mode))
     if args.command == "normalize-main":

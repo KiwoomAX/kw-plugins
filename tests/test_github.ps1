@@ -478,6 +478,114 @@ try {
     Remove-Item -LiteralPath $work6 -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Write-Host '--- fold unpushed ---'
+# fold-unpushed 는 올리지 않은 commit 을 하나로 합쳐, 나중에 지운 값이 이전 기록에 남지 않게 한다(plan 2026-12-02 Task 3).
+$work8   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-fold-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$repo8   = Join-Path $work8 'repo'
+$remote8 = Join-Path $work8 'remote.git'
+$ax8     = Join-Path $work8 'ax'
+$views8  = Join-Path $work8 'views'
+$input8  = Join-Path $work8 'input.json'
+New-Item -ItemType Directory -Path $repo8, $views8 | Out-Null
+function Invoke-Fold([string]$Dir, [string[]]$Extra = @()) {
+    return Invoke-Py (@((Join-Path $Scripts 'save_work.py'), 'fold-unpushed', '--repo', $Dir) + $Extra) | ConvertFrom-Json
+}
+function Save-Commit([string]$Dir, [string]$File, [string]$Text, [string]$Message, [string]$When) {
+    [IO.File]::WriteAllText((Join-Path $Dir $File), $Text)
+    $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = $When
+    try { $null = Invoke-Git $Dir @('add', '-A'); $null = Invoke-Git $Dir @('commit', '-q', '-m', $Message) }
+    finally { Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue }
+}
+function Get-Refs([string]$Dir) {
+    return (@('main', 'feat/x', 'HEAD') | ForEach-Object { (Invoke-Git $Dir @('rev-parse', $_)).Trim() }) -join ','
+}
+$savedEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)  # git 출력의 한글을 그대로 읽는다
+    $null = Invoke-Git $work8 @('init', '-q', '--bare', '-b', 'main', $remote8)
+    $null = Invoke-Git $repo8 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo8 (@('config') + $kv) }
+    $url8 = 'https://github.com/KiwoomAX/kwgh-fold.git'
+    $null = Invoke-Git $repo8 @('remote', 'add', 'origin', $url8)
+    $null = Invoke-Git $repo8 @('config', "url.$($remote8.Replace('\', '/')).insteadOf", $url8)
+    [IO.File]::WriteAllText((Join-Path $repo8 '.kiwoom-feature'), "name=kwgh-fold`ntitle=시험`nissue=1`n")
+    Save-Commit $repo8 'a.py' "x = 1`n" '작업 폴더 준비' '2026-12-01T09:00:00+09:00'
+    $null = Invoke-Git $repo8 @('push', '-q', '-u', 'origin', 'main')
+    $null = Invoke-Git $repo8 @('switch', '-q', '-c', 'feat/x')
+    Save-Commit $repo8 'b.py' "y = 1`n" '화면 추가' '2026-12-01T10:05:00+09:00'
+    Save-Commit $repo8 'names.py' "owner = '홍길동'`n" '홍길동 담당자 이름 추가' '2026-12-01T10:06:00+09:00'
+    Save-Commit $repo8 'names.py' "owner = ''`n" '담당자 이름 지움' '2026-12-01T10:07:00+09:00'
+    $oldTip = (Invoke-Git $repo8 @('rev-parse', 'HEAD')).Trim()
+    [IO.File]::WriteAllText((Join-Path $repo8 'a.py'), "x = 2  # 저장하지 않은 수정`n")
+
+    $fold = Invoke-Fold $repo8 @('--redact', '홍길동')
+    Assert 'fold-unpushed folds the unpushed commits' ($fold.status -eq 'folded')
+    $folded = (Invoke-Git $repo8 @('rev-parse', 'HEAD')).Trim()
+    Assert 'one commit is left above GitHub main' ((Invoke-Git $repo8 @('rev-list', '--count', 'origin/main..HEAD')).Trim() -eq '1')
+    Assert 'the removed value is in the old commits' ((Invoke-Git $repo8 @('log', '-p', "origin/main..$oldTip")).Contains('홍길동'))
+    Assert 'the removed value is in neither the files nor the messages of the folded history' (
+        -not (Invoke-Git $repo8 @('log', '-p', 'origin/main..HEAD')).Contains('홍길동'))
+    Assert 'the folded commit has the tree of the old tip' (
+        (Invoke-Git $repo8 @('rev-parse', 'HEAD^{tree}')).Trim() -eq (Invoke-Git $repo8 @('rev-parse', "$oldTip^{tree}")).Trim())
+    Assert 'fold-unpushed keeps a change that was not committed' (
+        [IO.File]::ReadAllText((Join-Path $repo8 'a.py')).Contains('저장하지 않은 수정') -and (Invoke-Git $repo8 @('status', '--porcelain')).Trim() -eq 'M a.py')
+    $backups = Invoke-Git $repo8 @('for-each-ref', '--format=%(refname) %(objectname)', 'refs/kw-fold-backup/')
+    Assert 'the old position is kept under refs/kw-fold-backup/' ($backups -match "(?m)^refs/kw-fold-backup/[^/ ]+/feat/x $oldTip$")
+
+    $sentences = @('화면을 새로 만들었습니다.', '담당자 이름을 넣었습니다.', '담당자 이름을 뺐습니다.')
+    $data = @{ summary = @('화면을 만들었습니다.'); changes = @{ $folded = $sentences }; checks = @(); unchecked = @(); runs = @(); notice = $null }
+    [IO.File]::WriteAllText($input8, ($data | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    $made = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'review-page', '--repo', $repo8, '--input', $input8, '--no-open', '--reviews-dir', $views8) | ConvertFrom-Json
+    $page = if ($made.path) { Read-TextOrEmpty $made.path } else { '' }
+    $at = $sentences | ForEach-Object { $page.IndexOf($_) }
+    Assert 'review-page shows the three sentences of the folded commit in time order' (
+        $made.status -eq 'created' -and $page.Contains('아래 3번의 수정을 함께 저장했습니다.') -and $at[0] -ge 0 -and $at[1] -gt $at[0] -and $at[2] -gt $at[1])
+
+    # GitHub main 이 앞으로 나간 상태에서 합쳐도 GitHub main 의 변경을 되돌리지 않는다.
+    $null = Invoke-Git $work8 @('clone', '-q', '-c', 'core.autocrlf=false', $remote8, $ax8)
+    foreach ($kv in @(@('user.email', 'ax@example.com'), @('user.name', 'ax'))) { $null = Invoke-Git $ax8 (@('config') + $kv) }
+    Save-Commit $ax8 'other.py' "o = 1`n" 'AX팀 변경' '2026-12-01T11:00:00+09:00'
+    $null = Invoke-Git $ax8 @('push', '-q', 'origin', 'main')
+    $null = Invoke-Git $repo8 @('fetch', '-q', 'origin')
+    Save-Commit $repo8 'c.py' "z = 1`n" '표 추가' '2026-12-01T12:00:00+09:00'
+    $base = (Invoke-Git $repo8 @('merge-base', 'HEAD', 'origin/main')).Trim()
+    $fold2 = Invoke-Fold $repo8
+    $parent = (Invoke-Git $repo8 @('rev-parse', 'HEAD^')).Trim()
+    Assert 'the folded commit sits on the merge-base when GitHub main moved on' ($fold2.status -eq 'folded' -and $parent -eq $base)
+    Assert 'the folded commit does not undo the GitHub main change' (-not ((Invoke-Git $repo8 @('diff', '--name-only', $parent, 'HEAD')) -match 'other\.py'))
+    Assert 'local main moves to GitHub main' ((Invoke-Git $repo8 @('rev-parse', 'main')).Trim() -eq (Invoke-Git $repo8 @('rev-parse', 'origin/main')).Trim())
+
+    $before = Get-Refs $repo8
+    [IO.File]::WriteAllText((Join-Path (Invoke-Git $repo8 @('rev-parse', '--absolute-git-dir')).Trim() 'MERGE_HEAD'), "$base`n")
+    $merging = Invoke-Fold $repo8
+    Assert 'fold-unpushed refuses during a merge and moves nothing' ($merging.status -eq 'refused' -and $merging.reason -eq 'merge-in-progress' -and (Get-Refs $repo8) -eq $before)
+    Remove-Item -LiteralPath (Join-Path (Invoke-Git $repo8 @('rev-parse', '--absolute-git-dir')).Trim() 'MERGE_HEAD')
+
+    $null = Invoke-Git $repo8 @('push', '-q', 'origin', 'feat/x')
+    Save-Commit $repo8 'd.py' "w = 1`n" '버튼 추가' '2026-12-01T13:00:00+09:00'
+    $before = Get-Refs $repo8
+    $pushed = Invoke-Fold $repo8
+    Assert 'fold-unpushed refuses when a commit is already on GitHub and moves nothing' (
+        $pushed.status -eq 'refused' -and $pushed.reason -eq 'on-github' -and (Get-Refs $repo8) -eq $before)
+
+    # 원격이 없으면 main 과 작업 branch 를 모두 합친 commit 으로 옮긴다.
+    $repo9 = Join-Path $work8 'solo'
+    New-Item -ItemType Directory -Path $repo9 | Out-Null
+    $null = Invoke-Git $repo9 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo9 (@('config') + $kv) }
+    [IO.File]::WriteAllText((Join-Path $repo9 '.kiwoom-feature'), "name=kwgh-solo`ntitle=시험`n")
+    Save-Commit $repo9 'a.py' "x = 1`n" '작업 폴더 준비' '2026-12-01T09:00:00+09:00'
+    $null = Invoke-Git $repo9 @('switch', '-q', '-c', 'feat/x')
+    Save-Commit $repo9 'b.py' "y = 1`n" '화면 추가' '2026-12-01T10:00:00+09:00'
+    $solo = Invoke-Fold $repo9
+    $refs9 = @((Get-Refs $repo9).Split(',') | Select-Object -Unique)
+    Assert 'without a remote main and the work branch both move to the folded commit' (
+        $solo.status -eq 'folded' -and $refs9.Count -eq 1 -and (Invoke-Git $repo9 @('rev-list', '--count', 'HEAD')).Trim() -eq '1')
+} finally {
+    [Console]::OutputEncoding = $savedEncoding
+    Remove-Item -LiteralPath $work8 -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host '--- issue ownership ---'
 # review-upload may delete issues it marks "ours", so only issues written by the current gh user count (PR #63 review).
 # gh is replaced inside Python so no real GitHub call is made.
