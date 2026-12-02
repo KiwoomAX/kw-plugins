@@ -183,6 +183,13 @@ foreach ($fixed in @('화면에서 바뀐 내용을 확인하셨나요?', '확�
     Assert "saving-work keeps the fixed text: $fixed" ($saving.Contains($fixed))
 }
 Assert 'saving-work no longer asks the old per-commit upload question' (-not $saving.Contains('지금까지 작업을 GitHub에 올릴까요?'))
+# 사용자 결정 2026-12-02: 요청을 마칠 때는 화면을 만들지 않고 이 한 줄만 알린다. 화면은 개발자가 올려 달라고 할 때 만든다.
+$doneLine = "작업을 마쳤습니다. 회사 GitHub 에 올리고 싶으시면 '올려줘'라고 말씀해 주세요. 올리기 전에 바뀐 내용을 화면으로 보여 드립니다."
+Assert 'saving-work tells the one line when a request is done' ($saving.Contains($doneLine))
+# 사용자 결정 2026-12-02: 이전·이후 비교는 올릴 범위 전체에 한 쌍이다. 저장 내용마다 이전 버전을 꺼내지 않는다.
+Assert 'saving-work no longer takes out the previous version of every saved change' (-not $saving.Contains('^`)') -and -not $saving.Contains('kw-before-<번호>'))
+# 적대 검토 지적 4: 지운 값을 세션 기억에 기대지 않고 올리기 전 검토에서 다시 찾는다.
+Assert 'saving-work does not rely on remembering removed values in the session' (-not $saving.Contains('이 세션에서 기억해 둔다'))
 # The session-start hook points to this section by name.
 Assert 'saving-work has the section the hook names' ($saving -match '(?m)^## 업로드 전 검토\s*$')
 foreach ($cmd in @('review-page', 'fold-unpushed')) {
@@ -427,6 +434,9 @@ try {
 $help = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'upload', '--help')
 Assert 'upload --help lists --intake' ($help -match '--intake')
 Assert 'the shared repo self reviewer ships' (Test-Path (Join-Path $PluginDir 'agents/shared-repo-reviewer.md'))
+# 적대 검토 지적 3: 셀프 리뷰어는 누적 차이뿐 아니라 올리지 않은 저장 내용마다 바뀐 내용도 읽어 중간에만 남은 값을 찾는다.
+$reviewerText = Read-TextOrEmpty (Join-Path $PluginDir 'agents/shared-repo-reviewer.md')
+Assert 'the shared repo self reviewer reads the history of every unpushed commit' ($reviewerText.Contains('git log -p'))
 
 Write-Host '--- review page ---'
 # review-page 는 올릴 commit 마다 쉬운 문장을 받아 검토 화면을 코드 저장소 밖에 만든다(spec 2026-12-01).
