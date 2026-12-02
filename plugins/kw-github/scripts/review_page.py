@@ -97,6 +97,8 @@ def check_reviewed(top, feature, token, deadline, branch=None):
     확인값이 기록과 같고, 지금 올릴 commit(합치기 commit 은 빼고)이 모두 검토한 commit 이면 같다고 본다.
     GitHub 쪽 최신 코드를 합친 commit 은 이렇게 빠진다. 검토하지 않은 commit 이 있어도 올릴 branch 끝의 파일 내용(tree)이
     검토할 때와 같으면 같다고 본다. 첫 업로드에서 예전 기록을 빼고 다시 만든 commit 과 fold-unpushed 로 합친 commit 이 그렇다.
+    표식 파일(.kiwoom-feature)만 다른 것도 같다고 본다. 첫 업로드에서 prepare-upload 가 표식에 issue·team-shared 를 적고
+    upload 가 그 변경을 commit 하기 때문이다. 이 규칙은 commit 목록이 아니라 파일 내용으로 보므로 그 commit 이 검토에 없어도 통과한다.
     branch 를 넘기면 검토 범위의 branch 가 실제로 올릴 branch 와 다를 때 needs-review 로 멈춘다.
     """
     if not token:
@@ -117,7 +119,17 @@ def check_reviewed(top, feature, token, deadline, branch=None):
     if all(item["sha"] in reviewed for item in reviewable_commits(top, ref, base, deadline)):
         return None
     tree = gitcmd.git(top, "rev-parse", f"{ref}^{{tree}}", deadline=deadline).strip()
-    return None if tree == record.get("tree") else "review-stale"
+    if tree == record.get("tree") or _marker_only(top, record.get("tree"), tree, deadline):
+        return None
+    return "review-stale"
+
+
+def _marker_only(top, old, new, deadline):
+    """두 tree 의 차이가 표식 파일 하나뿐인가. 기록에 tree 가 없거나 그 tree 를 읽지 못하면 아니라고 본다."""
+    if not old:
+        return False
+    code, out, _ = gitcmd.git_try(top, "diff", "--name-only", "-z", old, new, deadline=deadline)
+    return code == 0 and [path for path in out.split("\0") if path] == [save_work.MARKER]
 
 
 def review_stop(status):

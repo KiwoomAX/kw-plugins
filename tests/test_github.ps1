@@ -87,6 +87,15 @@ def gh_try(*args, **kwargs):
         return 0, "[]", ""
     if args[:2] == ("pr", "view"):
         return 0, '{"state": "OPEN", "headRefName": "feat/pr", "isCrossRepository": false, "url": "u"}', ""
+    # prepare-upload 가 기능 이슈를 만들 때 부르는 명령이다. GitHub 레포의 기본 branch 조회는 아직 없는 레포로 답한다.
+    if args[:1] == ("api",) and "--jq" in args:
+        return 1, "", "gh: Not Found (HTTP 404)"
+    if args[:2] == ("repo", "edit"):
+        return 0, "", ""
+    if args[:2] == ("issue", "list"):
+        return 0, "[]", ""
+    if args[:2] == ("issue", "create"):
+        return 0, "https://github.com/KiwoomAX/kwgh-first/issues/5\n", ""
     if args[:1] == ("api",) and any(str(a).endswith("/merges") for a in args):
         return merge(value(args, "head"), value(args, "commit_message"))
     return 1, "", "gh: not faked: " + " ".join(map(str, args))
@@ -770,6 +779,38 @@ try {
         $sw12.branch -eq 'feat/fund-tester-chart' -and $rvF.Length -eq 12 -and $second.status -eq 'uploaded' -and
         (Invoke-Git $remote12 @('log', '--format=%s', 'main')) -match 'fund second work' -and
         (Invoke-Git $remote12 @('log', '--format=%s', 'main')) -notmatch '(?m)^fund work$')
+
+    # 첫 업로드: 검토 화면 뒤 prepare-upload 가 표식 파일에 issue 를 적고 upload 가 그 변경을 commit 해도 다시 묻지 않는다.
+    function New-FirstRepo([string]$Name) {
+        $dir = Join-Path $work11 $Name
+        $bare = Join-Path $work11 "$Name.git"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $null = Invoke-Git $work11 @('init', '-q', '--bare', '-b', 'main', $bare)
+        $null = Invoke-Git $dir @('init', '-q', '-b', 'main')
+        foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $dir (@('config') + $kv) }
+        $u = "https://github.com/KiwoomAX/$Name.git"
+        $null = Invoke-Git $dir @('remote', 'add', 'origin', $u)
+        $null = Invoke-Git $dir @('config', "url.$($bare.Replace('\', '/')).insteadOf", $u)
+        [IO.File]::WriteAllText((Join-Path $dir '.kiwoom-feature'), "name=$Name`ntitle=시험`n")
+        [IO.File]::WriteAllText((Join-Path $dir 'a.py'), "x = 1`n")
+        $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $dir, '--message', '작업 폴더 준비')
+        return @($dir, $bare)
+    }
+    $first, $firstBare = New-FirstRepo 'kwgh-first'
+    $rvG = Get-Reviewed $firstBare $first 'HEAD'
+    $prepG = Invoke-SaveWork $firstBare @('prepare-upload', '--repo', $first) | ConvertFrom-Json
+    $upG = Invoke-SaveWork $firstBare @('upload', '--repo', $first, '--task', '7', '--title', '첫 업로드', '--reviewed', $rvG) | ConvertFrom-Json
+    Assert 'a first upload passes on the first try when prepare-upload only wrote the marker file' (
+        $prepG.status -eq 'ready' -and (Get-Content -LiteralPath (Join-Path $first '.kiwoom-feature') -Raw) -match 'issue=5' -and
+        $upG.status -eq 'uploaded' -and (Invoke-Git $firstBare @('show', 'main:.kiwoom-feature')) -match 'issue=5')
+
+    $other, $otherBare = New-FirstRepo 'kwgh-other'
+    $rvH = Get-Reviewed $otherBare $other 'HEAD'
+    $null = Invoke-SaveWork $otherBare @('prepare-upload', '--repo', $other)
+    [IO.File]::WriteAllText((Join-Path $other 'b.py'), "y = 1`n")
+    $upH = Invoke-SaveWork $otherBare @('upload', '--repo', $other, '--task', '7', '--title', '첫 업로드', '--reviewed', $rvH) | ConvertFrom-Json
+    Assert 'a marker change together with another file change stops with review-stale' (
+        $upH.status -eq 'review-stale' -and -not (Get-RemoteHeads $otherBare | Where-Object { $_ }))
 } finally {
     Remove-Item Env:KWGH_OPEN_HEADS -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work11 -Recurse -Force -ErrorAction SilentlyContinue
