@@ -528,6 +528,89 @@ try {
     $rec7 = Read-JsonOrNull (Join-Path $repo7 '.git/kw-review.json')
     Assert 'a page for another feature keeps the first record' (
         $chart.status -eq 'created' -and @($rec7.PSObject.Properties.Name) -contains $fundBranch -and @($rec7.PSObject.Properties.Name).Count -eq 2)
+
+    # 두 번째 안(plan 2026-12-02 Task 8): 「프로그램이 확인」 값은 저장 스크립트가 직접 계산하고, Claude 문장에는 붙이지 않는다.
+    $repoV   = Join-Path $work6 'v2'
+    $remoteV = Join-Path $work6 'v2.git'
+    New-Item -ItemType Directory -Path $repoV | Out-Null
+    $null = Invoke-Git $work6 @('init', '-q', '--bare', '-b', 'main', $remoteV)
+    $null = Invoke-Git $repoV @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repoV (@('config') + $kv) }
+    $urlV = 'https://github.com/KiwoomAX/kwgh-v2.git'
+    $null = Invoke-Git $repoV @('remote', 'add', 'origin', $urlV)
+    $null = Invoke-Git $repoV @('config', "url.$($remoteV.Replace('\', '/')).insteadOf", $urlV)
+    [IO.File]::WriteAllText((Join-Path $repoV '.kiwoom-feature'), "name=kwgh-v2`ntitle=시험`nteam=fund-team`n")
+    foreach ($f in @('keep.py', 'gone.py')) { [IO.File]::WriteAllText((Join-Path $repoV $f), "k = 1`n") }
+    $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'start')
+    $null = Invoke-Git $repoV @('push', '-q', '-u', 'origin', 'main')
+    $null = Invoke-Git $repoV @('switch', '-q', '-c', 'feat/x')
+    [IO.File]::WriteAllBytes((Join-Path $repoV 'report.xlsx'), [byte[]](80, 75, 3, 4, 0, 0, 1, 2, 0, 255))
+    [IO.File]::WriteAllText((Join-Path $repoV 'new.py'), "n = 1`n")
+    [IO.File]::WriteAllText((Join-Path $repoV 'keep.py'), "k = 2`n")
+    Remove-Item -LiteralPath (Join-Path $repoV 'gone.py')
+    $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'table')
+    $shaT = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
+    [IO.File]::WriteAllText((Join-Path $repoV 'new.py'), "n = 2`n")
+    $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'image')
+    $shaI = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
+    [IO.File]::WriteAllText((Join-Path $repoV 'keep.py'), "k = 3`n")
+    $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'none')
+    $shaN = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
+    $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+    $beforePng = Join-Path $work6 'before.png'; $afterPng = Join-Path $work6 'after.png'
+    foreach ($f in @($beforePng, $afterPng)) { [IO.File]::WriteAllBytes($f, $png) }
+    $claudeLine = '표의 전일 대비를 고쳤습니다.'
+    $dataV = [ordered]@{
+        conclusion = @('기준가 표를 고쳤습니다.', '올려도 되는 상태입니다.')
+        changes = [ordered]@{
+            $shaT = [ordered]@{ text = $claudeLine
+                before = @{ table = @{ columns = @('펀드', '전일 대비'); rows = @(, @('예시 1호', '-')) } }
+                after  = @{ table = @{ columns = @('펀드', '전일 대비'); rows = @(, @('예시 1호', '2.10')); changed = @(, @(0, 1)) } } }
+            $shaI = [ordered]@{ text = '그래프를 그렸습니다.'; before = @{ image = $beforePng }; after = @{ image = $afterPng } }
+            $shaN = [ordered]@{ text = '새 화면을 만들었습니다.'; before = @{ none = '이번에 새로 만든 화면입니다.' }; after = @{ image = $afterPng } }
+        }
+        checks = @(); unchecked = @(); runs = @()
+    }
+    $inputV = Join-Path $work6 'input-v2.json'
+    [IO.File]::WriteAllText($inputV, ($dataV | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    $madeV = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'review-page', '--repo', $repoV, '--input', $inputV, '--no-open', '--reviews-dir', $views6) | ConvertFrom-Json
+    $pageV = if ($madeV.path) { Read-TextOrEmpty $madeV.path } else { '' }
+    $programV = (([regex]::Matches($pageV, '(?s)<!--program-->(.*?)<!--/program-->')) | ForEach-Object { $_.Groups[1].Value }) -join "`n"
+    Assert 'review-page v2 creates the page from object changes' ($madeV.status -eq 'created' -and $pageV.Contains($claudeLine))
+    Assert 'the program facts say no secret was found' ($programV.Contains('찾지 못함') -and -not $programV.Contains('>찾음'))
+    Assert 'the program facts count new, changed and deleted files' (
+        $programV.Contains('새 파일 2개') -and $programV.Contains('고친 파일 1개') -and $programV.Contains('지운 파일 1개'))
+    $unreadAt = $programV.IndexOf('엑셀 파일 1개')
+    Assert 'an Excel file is shown as needing a check with its name inside the details' (
+        $unreadAt -ge 0 -and $programV.Contains('확인 필요') -and
+        $pageV -match '(?s)<details><summary>자세히 보기</summary>(?:(?!</details>).)*report\.xlsx')
+    Assert 'the upload place comes from the remote name and the team in the marker' (
+        $programV.Contains('kwgh-v2') -and $programV.Contains('fund-team'))
+    Assert 'a later upload is not called the first one' ($madeV.first_push -eq $false -and -not $pageV.Contains('처음 올리는 작업'))
+    Assert 'before and after tables sit side by side with the changed cell marked' (
+        $pageV -match '(?s)class="pair".*?이전 결과.*?예시 1호.*?이후 결과.*?바뀜.*?2\.10')
+    Assert 'before and after images are inlined side by side' (
+        ([regex]::Matches($pageV, '(?s)class="pair">(?:(?!class="pair").)*?data:image/png;base64,(?:(?!class="pair").)*?data:image/png;base64,')).Count -ge 1)
+    Assert 'a missing before screen shows the reason' ($pageV.Contains('아직 이전 화면이 없습니다.') -and $pageV.Contains('이번에 새로 만든 화면입니다.'))
+    Assert 'Claude sentences carry no program mark' (
+        $programV.Length -gt 0 -and -not $programV.Contains($claudeLine) -and -not $programV.Contains('기준가 표를 고쳤습니다.'))
+    $visibleV = [regex]::Replace([regex]::Replace($pageV, '(?s)<style>.*?</style>|<[^>]+>', ' '), '&[a-z]+;', ' ')
+    Assert 'the v2 page body has no git words' (-not ($visibleV -imatch '\b(commit|branch|main|push|merge)\b'))
+
+    [IO.File]::WriteAllText((Join-Path $repoV 'config.py'), "password = `"abcd1234efgh`"`n")
+    $nb = '{"cells": [{"cell_type": "code", "source": ["1+1"], "outputs": [{"output_type": "execute_result", "data": {"text/plain": ["2"]}}]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}'
+    [IO.File]::WriteAllText((Join-Path $repoV 'nb.ipynb'), $nb)
+    $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'secret')
+    $shaS = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
+    $dataV.changes[$shaS] = '설정을 추가했습니다.'
+    [IO.File]::WriteAllText($inputV, ($dataV | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    $madeS = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'review-page', '--repo', $repoV, '--input', $inputV, '--no-open', '--reviews-dir', $views6) | ConvertFrom-Json
+    $pageS = if ($madeS.path) { Read-TextOrEmpty $madeS.path } else { '' }
+    $programS = (([regex]::Matches($pageS, '(?s)<!--program-->(.*?)<!--/program-->')) | ForEach-Object { $_.Groups[1].Value }) -join "`n"
+    $conclusionS = if ($pageS -match '(?s)<section class="kw-card" id="conclusion">(.*?)</section>') { $Matches[1] } else { '' }
+    Assert 'a secret in the upload is found and warned in the conclusion' (
+        $madeS.status -eq 'created' -and $conclusionS -match '(?s)<!--program-->.*class="alert".*>찾음<' -and $programS.Contains('config.py'))
+    Assert 'a notebook with run results is reported by the program' ($programS.Contains('실행 결과가 남아 있습니다') -and $programS.Contains('nb.ipynb'))
 } finally {
     Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work6 -Recurse -Force -ErrorAction SilentlyContinue
