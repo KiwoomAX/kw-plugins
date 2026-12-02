@@ -1799,9 +1799,16 @@ def _resume(top, full, state, deadline, progress):
             raise UploadStop(f"충돌 표시 줄이 남은 파일이 있다: {', '.join(marked)}. 풀고 git add 한 뒤 다시 실행하라.")
         ensure_author(top, deadline)
         gitcmd.git(top, "commit", "-q", "--no-edit", deadline=deadline)
+        stop = _resume_unreviewed(top, branch, state, deadline)
+        if stop is not None:
+            return _review_stopped(top, stop, deadline, progress)
         return _after_pc_merge(top, full, branch, state, deadline, progress)
     if current_branch(top, deadline) != branch:
         gitcmd.git(top, "switch", "-q", branch, deadline=deadline)
+    # 멈춘 뒤 새로 저장한 commit 이 검토 없이 함께 올라가지 않게 한다.
+    stop = _resume_unreviewed(top, branch, state, deadline)
+    if stop is not None:
+        return _review_stopped(top, stop, deadline, progress)
     local = gitcmd.git(top, "rev-parse", branch, deadline=deadline).strip()
     if _remote_tip(top, branch, deadline) == local:
         state["pushed_sha"] = local
@@ -1822,7 +1829,8 @@ def upload(repo, task=None, title=None, close=(), resume=False, allow_other_owne
            intake=False, reviewed=None):
     """승인받은 작업을 GitHub 공유 코드에 올린다. 예외를 failed 로 바꾸는 곳은 여기 하나다.
 
-    reviewed 는 review-page 가 돌려준 확인값이다. --continue 와 기능 이전(intake)은 확인하지 않는다.
+    reviewed 는 review-page 가 돌려준 확인값이다. 기능 이전(intake)은 확인하지 않는다. --continue 는 확인값 대신
+    첫 실행이 확인을 통과할 때 상태 파일에 적어 둔 commit 목록과 대조한다.
     """
     deadline = gitcmd.Deadline(INTAKE_UPLOAD_SECONDS if intake else SAVE_SECONDS)
     progress = {"top": None, "stashed": False, "merge_started": False, "pushed": False, "excluded": []}
@@ -1910,6 +1918,38 @@ def unreviewed(top, feature, reviewed, deadline, branch=None):
     return None if status is None else review_page.review_stop(status)
 
 
+def _review_snapshot(top, branch, deadline):
+    """검토 확인을 통과한 지금 올릴 commit(합치기 commit 은 뺀다)과 branch 끝의 파일 내용(tree)이다.
+
+    상태 파일에 적어 두고 upload --continue 가 push 하기 전에 대조한다.
+    """
+    main = [f"^{REMOTE_REF}"] if _ref_exists(top, REMOTE_REF, deadline) else []
+    return {"commits": _rev_list(top, "--no-merges", branch, *main, "--", deadline=deadline),
+            "tree": gitcmd.git(top, "rev-parse", f"{branch}^{{tree}}", deadline=deadline).strip()}
+
+
+def _resume_unreviewed(top, branch, state, deadline):
+    """upload --continue 가 올릴 내용이 검토 확인을 통과한 때와 같은지 본다. 같으면 None, 다르면 멈출 결과다.
+
+    합치기가 아닌 commit 이 모두 그때 올릴 commit 이면 같다. GitHub 최신 코드를 합치거나 충돌을 풀며 생긴 합치기 commit 과
+    GitHub main 에 이미 있는 commit 은 범위에서 빠진다. 파일 내용이 그때와 같거나 표식 파일만 다른 것도 같다고 본다
+    (check_reviewed 와 같은 규칙). 기능 이전은 이전 절차의 확인 질문으로 승인을 받으므로 보지 않는다.
+    """
+    import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+
+    if state.get("intake"):
+        return None
+    snapshot = state.get("reviewed")
+    if not isinstance(snapshot, dict):
+        return review_page.review_stop("needs-review")
+    now = _review_snapshot(top, branch, deadline)
+    if set(now["commits"]) <= set(snapshot.get("commits") or []):
+        return None
+    if now["tree"] == snapshot.get("tree") or review_page._marker_only(top, snapshot.get("tree"), now["tree"], deadline):
+        return None
+    return review_page.review_stop("review-stale")
+
+
 def _review_stopped(top, stop, deadline, progress):
     """upload 가 검토 확인에서 멈춘 결과다. 이어서 할 업로드가 아니므로 상태 파일을 지운다."""
     _state_path(top, deadline).unlink(missing_ok=True)
@@ -1967,6 +2007,7 @@ def _upload(repo, task, title, close, resume, deadline, progress, allow_other_ow
     stop = unreviewed(top, None, reviewed, deadline)
     if stop is not None:
         return _review_stopped(top, stop, deadline, progress)
+    state["reviewed"] = _review_snapshot(top, branch or "HEAD", deadline)
     _stash_leftovers(top, deadline, progress)
     state["branch"] = progress["branch"] = branch
     _save_state(top, state, deadline)
@@ -2039,6 +2080,8 @@ def _upload_shared(top, task, title, close, resume, feature, intake, deadline, p
     stop = None if intake else unreviewed(top, feature, reviewed, deadline, branch=branch)
     if stop is not None:
         return _review_stopped(top, stop, deadline, progress)
+    if not intake:
+        state["reviewed"] = _review_snapshot(top, branch, deadline)
     _stash_leftovers(top, deadline, progress)
     if current_branch(top, deadline) != branch:
         gitcmd.git(top, "switch", "-q", branch, deadline=deadline)
@@ -2565,13 +2608,20 @@ MSG_FOLD_REFUSED = {
     "merge-in-progress": "앞서 하던 반영이 끝나지 않아 저장 기록을 합치지 않았습니다.",
     "detached": "지금 작업 중인 branch 가 없어 저장 기록을 합치지 않았습니다.",
     "on-github": "이미 GitHub 에 올라간 commit 이 있어 저장 기록을 합치지 않았습니다.",
-    "main-only": "main 에 지금 작업 branch 에 없는 commit 이 있어 저장 기록을 합치지 않았습니다.",
+    "main-only": ("지금 작업과 따로 이 PC 에만 저장해 둔 작업이 있습니다. 합치면 그 작업을 잃을 수 있어 저장 기록을 "
+                  "합치지 않았습니다."),
+    "merged-main": ("검토 요청 작업에 팀이 함께 보는 main 의 최신 코드를 반영해 두었습니다. 합치면 다른 사람이 올린 내용까지 "
+                    "이 작업에 섞이므로 저장 기록을 합치지 않았습니다."),
+    "fetch-failed": "GitHub 에 이미 올라간 내용을 확인하지 못해 저장 기록을 합치지 않았습니다.",
 }
 FOLD_REFUSED_DETAIL = {
     "merge-in-progress": "MERGE_HEAD 가 있다. 진행 중인 merge 를 끝내거나 취소한 뒤 다시 실행하라.",
     "detached": "HEAD 가 분리되어 있다(detached). 작업 branch 로 옮긴 뒤 다시 실행하라.",
     "on-github": "합칠 범위의 commit 중 원격 branch 에 이미 있는 commit 이 있다: {shas}. 이미 올린 commit 은 다시 만들지 않는다.",
     "main-only": "로컬 main 에만 있는 commit 이 있다: {shas}. 합치면 main 을 옮기며 이 commit 을 잃으므로 합치지 않았다.",
+    "merged-main": ("리뷰 branch 의 합칠 범위에 merge commit 이 있다: {shas}. 합치면 최신 main 의 변경이 내 commit 으로 섞이므로 "
+                    "아무것도 옮기지 않았다."),
+    "fetch-failed": "합치기 전에 GitHub 의 최신 상태를 받아 오지 못해 아무것도 옮기지 않았다. 잠시 뒤 한 번만 다시 실행하라. {why}",
 }
 
 
@@ -2587,8 +2637,8 @@ def _fold_result(status, message, detail="", reason="", **extra):
     return {"status": status, "reason": reason, "message": message, "detail": detail, **extra}
 
 
-def _fold_refused(reason, shas=()):
-    detail = FOLD_REFUSED_DETAIL[reason].format(shas=", ".join(sha[:7] for sha in shas))
+def _fold_refused(reason, shas=(), why=""):
+    detail = FOLD_REFUSED_DETAIL[reason].format(shas=", ".join(sha[:7] for sha in shas), why=why).strip()
     return _fold_result("refused", MSG_FOLD_REFUSED[reason], detail, reason)
 
 
@@ -2652,18 +2702,31 @@ def _fold(top, feature, redact, deadline):
     current = current_branch(top, deadline)
     if current is None:
         return _fold_refused("detached")
-    ref, range_base = review_page.upload_range(top, feature, deadline)
+    if origin_url(top):
+        # 이미 GitHub 에 올라간 commit 을 다시 만들지 않도록, 판단 직전에 GitHub 의 최신 상태를 받아 온다.
+        try:
+            code, out, err = gitcmd.git_try(top, "fetch", "-q", "origin", deadline=deadline)
+        except gitcmd.CommandTimeout as exc:
+            code, out, err = 1, "", str(exc)
+        if code != 0:
+            return _fold_refused("fetch-failed", why=(err or out).strip())
+    ref, bases = review_page.upload_range(top, feature, deadline)
     branch = current if ref == "HEAD" else ref
     tip = gitcmd.git(top, "rev-parse", f"refs/heads/{branch}", deadline=deadline).strip()
-    # GitHub main 이 앞으로 나가 있어도 그 변경을 되돌리지 않도록 갈라진 지점을 기준으로 쓴다.
-    base = gitcmd.git(top, "merge-base", tip, range_base, deadline=deadline).strip() if range_base else None
+    review = pr_review.review_number(branch) is not None
+    # GitHub main 이 앞으로 나가 있어도 그 변경을 되돌리지 않도록 갈라진 지점을 기준으로 쓴다. 리뷰 branch 는 검토 요청의
+    # branch 가 첫 기준이다.
+    base = gitcmd.git(top, "merge-base", tip, bases[0], deadline=deadline).strip() if bases else None
     spec = f"{base}..{tip}" if base else tip
+    merges = _rev_list(top, "--merges", spec, deadline=deadline) if review else []
+    if merges:
+        return _fold_refused("merged-main", merges)
     commits = _rev_list(top, spec, deadline=deadline)
     unpushed_commits = set(_rev_list(top, spec, "--not", "--remotes", deadline=deadline))
     on_github = [sha for sha in commits if sha not in unpushed_commits]
     if on_github:
         return _fold_refused("on-github", on_github)
-    moves, only_main = _fold_moves(top, branch, tip, pr_review.review_number(branch) is not None, deadline)
+    moves, only_main = _fold_moves(top, branch, tip, review, deadline)
     if only_main:
         return _fold_refused("main-only", only_main)
     message, count, changed = _fold_message(top, spec, redact, deadline)

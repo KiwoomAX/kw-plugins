@@ -47,7 +47,7 @@ def _failed(detail, message=MSG_FAILED):
 
 
 def upload_range(top, feature, deadline):
-    """(올릴 branch 끝, 기준) 이다. 기준이 None 이면 끝에서 닿는 commit 전체를 올린다."""
+    """(올릴 branch 끝, 기준 목록) 이다. 기준에서 닿는 commit 은 뺀다. 목록이 비면 끝에서 닿는 commit 전체를 올린다."""
     number = pr_review.review_number(save_work.current_branch(top, deadline))
     if number is not None:
         # 리뷰 branch 는 원격 추적 설정 없이 만들므로 검토 요청의 branch 이름을 GitHub 에서 읽는다.
@@ -55,7 +55,9 @@ def upload_range(top, feature, deadline):
         remote = f"refs/remotes/origin/{head}"
         if not save_work._ref_exists(top, remote, deadline):
             raise RangeError(f"GitHub 의 {head} 를 이 PC 에서 찾지 못했다. pr-start 를 다시 실행하라.")
-        return "HEAD", remote
+        # sync-main 으로 최신 main 을 합치면 다른 사람이 main 에 올린 commit 도 들어온다. 그 commit 은 올릴 내용이 아니다.
+        main = [save_work.REMOTE_REF] if save_work._ref_exists(top, save_work.REMOTE_REF, deadline) else []
+        return "HEAD", [remote, *main]
     if shared_repo.repo_kind(top) == "shared":
         if not feature:
             raise RangeError("공유 대시보드 레포에서는 --feature 로 기능 이름을 넘겨라.")
@@ -65,17 +67,22 @@ def upload_range(top, feature, deadline):
         branch = save_work.feature_branch(top, feature, exclude=pending, deadline=deadline)
         if branch is None:
             raise RangeError(f"{feature} 기능의 작업 branch 가 없다.")
-        return branch, save_work.REMOTE_REF
-    base = save_work.REMOTE_REF if save_work._ref_exists(top, save_work.REMOTE_REF, deadline) else None
-    return "HEAD", base
+        return branch, [save_work.REMOTE_REF]
+    return "HEAD", [save_work.REMOTE_REF] if save_work._ref_exists(top, save_work.REMOTE_REF, deadline) else []
 
 
-def reviewable_commits(top, ref, base, deadline):
-    """base..ref 의 합치기가 아닌 commit 을 오래된 순서로 돌려준다."""
-    spec = f"{base}..{ref}" if base else ref
-    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%H%x1f%cI%x1f%s%x1f%B%x1e", spec, "--",
-                     deadline=deadline)
-    commits = []
+def reviewable_commits(top, ref, bases, deadline):
+    """ref 에서 닿고 bases 에서 닿지 않는 합치기가 아닌 commit 을 오래된 순서로 돌려준다.
+
+    bases 는 기준 목록이다(None 이나 하나의 이름도 받는다). 기준이 없는 첫 업로드에서 예전 기록을 그대로 둔 폴더면,
+    표식 파일을 처음 넣은 commit 보다 앞선 commit 을 맨 앞의 한 항목으로 묶는다(old 에 commit 수).
+    """
+    bases = [bases] if isinstance(bases, str) else [base for base in bases or [] if base]
+    old = [] if bases else _old_history(top, ref, deadline)
+    commits = [old[0]] if old else []
+    excludes = [f"^{base}" for base in bases] + [f"^{sha}" for sha in (old[1] if old else [])]
+    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%H%x1f%cI%x1f%s%x1f%B%x1e", ref, *excludes,
+                     "--", deadline=deadline)
     for record in out.split("\x1e"):
         if not record.strip():
             continue
@@ -84,6 +91,26 @@ def reviewable_commits(top, ref, base, deadline):
                              deadline=deadline)
         commits.append({"sha": sha, "time": when, "subject": subject, "files": files, "folded": _folded(body)})
     return commits
+
+
+def _old_history(top, ref, deadline):
+    """(묶은 항목, 표식 파일을 처음 넣은 commit 의 부모 목록) 이다. 그 commit 앞에 commit 이 없으면 None 이다.
+
+    starting-feature-repo 는 예전 기록이 깨끗하면 그 위에 표식 파일을 넣는 commit 을 만든다. 그보다 앞선 commit 은
+    이 플러그인을 쓰기 전의 기록이라 commit 마다 문장을 받지 않고 한 문장으로 받는다.
+    """
+    added = gitcmd.git(top, "log", "--reverse", "--diff-filter=A", "--format=%H", ref, "--", save_work.MARKER,
+                       deadline=deadline).split()
+    if not added:
+        return None
+    parents = gitcmd.git(top, "rev-parse", f"{added[0]}^@", deadline=deadline).split()
+    if not parents:
+        return None
+    count = len(gitcmd.git(top, "rev-list", *parents, "--", deadline=deadline).split())
+    when = gitcmd.git(top, "log", "-1", "--format=%cI", parents[0], "--", deadline=deadline).strip()
+    item = {"sha": parents[0], "time": when, "subject": f"이 플러그인을 쓰기 전에 저장한 commit {count}개(한 문장으로 쓴다)",
+            "files": [], "folded": [], "old": count}
+    return item, parents
 
 
 def _ref_name(top, ref, deadline):
@@ -104,7 +131,7 @@ def check_reviewed(top, feature, token, deadline, branch=None):
     if not token:
         return "needs-review"
     try:
-        ref, base = upload_range(top, feature, deadline)
+        ref, bases = upload_range(top, feature, deadline)
     except (RangeError, save_work.BranchChoiceError):
         return "needs-review"
     name = _ref_name(top, ref, deadline)
@@ -116,7 +143,7 @@ def check_reviewed(top, feature, token, deadline, branch=None):
     if record["token"] != token:
         return "review-stale"
     reviewed = set(record.get("commits") or [])
-    if all(item["sha"] in reviewed for item in reviewable_commits(top, ref, base, deadline)):
+    if all(item["sha"] in reviewed for item in reviewable_commits(top, ref, bases, deadline)):
         return None
     tree = gitcmd.git(top, "rev-parse", f"{ref}^{{tree}}", deadline=deadline).strip()
     if tree == record.get("tree") or _marker_only(top, record.get("tree"), tree, deadline):
@@ -460,8 +487,8 @@ def _build(repo, input_path, feature, open_browser, reviews_dir, deadline):
         data = _load_input(input_path)
     except (OSError, ValueError) as exc:
         return _failed(f"입력 JSON 을 읽지 못했다: {exc}")
-    ref, base = upload_range(top, feature, deadline)
-    commits = reviewable_commits(top, ref, base, deadline)
+    ref, bases = upload_range(top, feature, deadline)
+    commits = reviewable_commits(top, ref, bases, deadline)
     if not commits:
         return _failed("올릴 commit 이 없다.", save_work.MSG_NO_UPLOAD)
     sentences, missing = _match(commits, data["changes"])

@@ -77,7 +77,8 @@ GitHub 에 올리기 전에 올릴 내용을 검토 화면으로 보여 드리�
 
    - `folded`·`nothing`: 이어 간다. `folded` 면 합친 사실을 검토 화면의 「확인한 점」에 적는다.
    - `refused` 이고 `reason` 이 `on-github`: 이미 GitHub 에 올라간 commit 에 값이 있어 합치기로 지울 수 없다. 그 사실을 입력 JSON 의 `notice` 에 적고, 확인 질문 전에 AX팀에 문의하라고 안내한다.
-   - 그 밖의 `refused`(`merge-in-progress`·`detached`·`main-only`)와 `failed`: `detail` 대로 처리한 뒤 다시 실행한다. 처리하지 못하면 「결과 처리」 절대로 한다.
+   - `refused` 이고 `reason` 이 `merged-main`: 리뷰 branch 에 최신 main 을 합친 뒤라 합치면 다른 사람이 올린 내용까지 섞인다. 아무것도 바뀌지 않았고, 지운 값은 아직 GitHub 에 올라가지 않은 이전 commit 에 남아 있다. 입력 JSON 의 `notice` 에 "지운 값이 이전 저장 기록에 남아 있어, 올리면 그 기록도 함께 올라갑니다." 처럼 쉬운 말로 적고, 확인 질문에서 개발자가 올릴지 고르게 한다. AX팀 문의는 안내하지 않는다.
+   - 그 밖의 `refused`(`merge-in-progress`·`detached`·`main-only`·`fetch-failed`)와 `failed`: `detail` 대로 처리한 뒤 다시 실행한다. `fetch-failed` 는 GitHub 를 확인하지 못한 것이라 잠시 뒤 한 번만 다시 실행한다. 처리하지 못하면 「결과 처리」 절대로 한다.
 3. **동작 확인.** 기능을 실행해 결과를 확인한다. 화면이 있는 기능이면 이 세션에서 쓸 수 있는 브라우저 도구로 화면을 캡처한다. 쓸 수 있는 도구가 없으면 캡처하지 않고 그 이유를 적는다. 화면이나 결과 표에 업무 데이터가 보이면 캡처와 표를 넣지 않고 넣지 않은 이유를 적는다. 캡처 파일은 기능 레포 밖의 임시 폴더에 저장한다.
 4. **검토 화면.** 입력 JSON 을 기능 레포 밖의 임시 폴더에 UTF-8 로 쓰고 아래를 실행한다. 공유 대시보드 레포에서는 `--feature <기능>` 을 붙인다. `review-page` 와 그 뒤의 `upload`·`open-pr`·`pr-push` 는 같은 `--repo` 폴더로 실행한다. 검토 기록은 그 폴더의 git 폴더에 남아서 사본 작업 폴더나 다른 폴더로 실행하면 검토하지 않은 것으로 본다.
 
@@ -85,7 +86,7 @@ GitHub 에 올리기 전에 올릴 내용을 검토 화면으로 보여 드리�
    python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" review-page --repo "<작업 폴더>" --input "<입력 JSON>"
    ```
 
-   입력 JSON 의 형식은 아래와 같다. 올릴 commit 은 `git log --reverse --no-merges --format="%h %s" origin/main..HEAD`(첫 업로드면 `HEAD`)로 확인한다.
+   입력 JSON 의 형식은 아래와 같다. 올릴 commit 은 `git log --reverse --no-merges --format="%h %s" <범위>` 로 확인한다. `<범위>` 는 기능 레포면 `origin/main..HEAD`(첫 업로드면 `HEAD`), 공유 대시보드 레포면 `origin/main..<그 기능의 작업 branch>`, 리뷰 branch(`pr-review/<번호>`)면 `HEAD ^origin/<검토 요청의 branch> ^origin/main` 이다. 목록이 헷갈리면 `changes` 를 비운 채 `review-page` 를 먼저 실행한다. 결과의 `missing-changes` 가 문장이 필요한 commit 을 빠짐없이 알려 준다. 예전 기록을 그대로 둔 폴더의 첫 업로드면 표식 파일을 처음 넣은 commit 보다 앞선 commit 은 한 항목으로 묶여 나오므로 그 항목에 한 문장만 쓴다.
 
    ```json
    {
@@ -106,7 +107,7 @@ GitHub 에 올리기 전에 올릴 내용을 검토 화면으로 보여 드리�
 
    결과의 `status` 에 따라 아래처럼 한다.
    - `created`: `message` 를 전한다. `reviewed` 를 확인값으로 기억해 둔다. `detail` 이 있으면 브라우저를 열지 못한 것이므로 `path` 의 파일을 열어 보시라고 알린다.
-   - `missing-changes`: `missing` 의 commit 마다 `changes` 에 문장을 넣고 다시 실행한다.
+   - `missing-changes`: 개발자에게 전하지 않는다. `missing` 의 commit 마다 `changes` 에 문장을 넣고 다시 실행한다.
    - `failed`: 「결과 처리」 절대로 한다.
 5. **확인 질문.** AskUserQuestion 선택 창으로 한 번 묻는다. 질문과 선택지는 아래 문장을 그대로 쓴다.
 
@@ -125,7 +126,7 @@ GitHub 에 올리기 전에 올릴 내용을 검토 화면으로 보여 드리�
    - "확인했어요, 나중에 올릴게요": 올리지 않는다. 이 세션에서는 작업을 마칠 때 검토를 다시 시작하지 않고, 개발자가 올려 달라고 할 때만 시작한다.
    - "고칠 곳이 있어요": 개발자의 말을 듣고 고쳐 commit 한 뒤 1단계부터 다시 한다.
 
-**승인 규칙.** 승인은 확인 질문에서 "확인했어요, 올려 주세요" 를 고른 것뿐이다. 개발자가 먼저 한 "올려줘" 는 검토를 시작하라는 요청이다. 승인은 검토 화면에 보인 내용에만 유효하다. `upload`·`open-pr`·`pr-push` 에는 언제나 `--reviewed <확인값>` 을 넘긴다. 저장 스크립트는 올릴 내용이 검토한 내용과 다르면 올리지 않고 `needs-review`(검토 기록 없음)나 `review-stale`(검토 뒤 바뀜)을 낸다. 그러면 `message` 를 전하고 `review-page` 를 다시 실행해 화면을 보여 드린 뒤 확인 질문을 다시 한다. 충돌 해결이나 로그인 때문에 멈췄다 이어 가는 `upload --continue` 는 다시 묻지 않는다. 승인 없이 `prepare-upload`·`upload`·`open-pr`·`pr-push` 를 실행하지 않는다.
+**승인 규칙.** 승인은 확인 질문에서 "확인했어요, 올려 주세요" 를 고른 것뿐이다. 개발자가 먼저 한 "올려줘" 는 검토를 시작하라는 요청이다. 승인은 검토 화면에 보인 내용에만 유효하다. `upload`·`open-pr`·`pr-push` 에는 언제나 `--reviewed <확인값>` 을 넘긴다. 저장 스크립트는 올릴 내용이 검토한 내용과 다르면 올리지 않고 `needs-review`(검토 기록 없음)나 `review-stale`(검토 뒤 바뀜)을 낸다. 그러면 `message` 를 전하고 `review-page` 를 다시 실행해 화면을 보여 드린 뒤 확인 질문을 다시 한다. 충돌 해결이나 로그인 때문에 멈췄다 이어 가는 `upload --continue` 는 다시 묻지 않는다. 다만 멈춘 뒤 새로 commit 한 내용이 있으면 `upload --continue` 도 `review-stale` 로 멈춘다. 그때는 위와 같이 검토 화면부터 다시 하고, 승인되면 `--continue` 가 아니라 `--task`·`--title`·`--reviewed` 로 다시 올린다. 승인 없이 `prepare-upload`·`upload`·`open-pr`·`pr-push` 를 실행하지 않는다.
 
 ## push 절차
 
@@ -154,7 +155,7 @@ GitHub 에 올리기 전에 올릴 내용을 검토 화면으로 보여 드리�
    python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" upload --repo "<작업 폴더>" --task <작업 이슈 번호> --title "<작업 이슈 제목>" --reviewed <확인값>
    ```
 
-   GitHub 가 `main` 에 반영하지 못했으면 잠시 뒤 `upload --continue` 로 이어 간다. 결과를 「결과 처리」 절에 따라 처리한다. `status` 가 `nothing` 이면 올릴 commit 이 없다는 뜻이다. 이때 개발자가 기능이 끝났다고 했으면 `gh issue close <기능 이슈 번호> -R <레포>` 로 닫는다.
+   GitHub 가 `main` 에 반영하지 못했으면 잠시 뒤 `upload --continue` 로 이어 간다. 그사이 새로 commit 했으면 `review-stale` 로 멈추므로 「승인 규칙」대로 한다. 결과를 「결과 처리」 절에 따라 처리한다. `status` 가 `nothing` 이면 올릴 commit 이 없다는 뜻이다. 이때 개발자가 기능이 끝났다고 했으면 `gh issue close <기능 이슈 번호> -R <레포>` 로 닫는다.
 
 5. `upload` 가 충돌로 멈추면 충돌한 파일을 연다. 두 곳에서 같은 줄을 다르게 고쳤다. 양쪽의 동작이 같고 줄바꿈·공백·표기만 다르면 개발자에게 묻지 않고 푼다. 양쪽의 동작이 다를 때만 묻는다. 질문에는 "GitHub에 올라온 것"과 "지금 PC에 저장된 것"이라는 표현을 쓴다. 두 쪽이 각각 어떻게 동작하는지 A 와 B 로 적고, 차이가 의도한 변경인지와 어느 쪽으로 갈지를 고르게 한다. 고친 뒤 `git add <파일>` 을 하고 아래를 실행한다. 이어서 하는 업로드는 다시 승인받지 않는다.
 
@@ -364,7 +365,7 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" commit --repo "<작업 폴�
    저장 스크립트는 올리기 전에 작업 branch 가 최신 GitHub main 을 포함하는지와 import 가 깨지지 않았는지 다시 확인한다.
    - `main-moved` 면 `message` 를 전하고 3단계부터 한 번 다시 한다. 올리는 사이 다른 개발자가 공유 코드를 바꿨거나 GitHub 가 충돌(409)로 거부했다는 뜻이다. 저장 스크립트는 이 PC 에서 합치지 않았고 GitHub 의 작업 branch 는 남겨 두었다. 다시 한 뒤에도 `main-moved` 면 「멈춤과 안내」대로 한다.
    - `broken-import` 면 4단계의 `check-imports` 가 `broken` 일 때와 같이 고친 뒤 4단계부터 다시 한다.
-   - GitHub 가 반영하지 못했으면 `message` 를 전한다. 잠시 뒤 `upload --continue` 로 이어 간다.
+   - GitHub 가 반영하지 못했으면 `message` 를 전한다. 잠시 뒤 `upload --continue` 로 이어 간다. 그사이 새로 commit 했으면 `review-stale` 로 멈추므로 「승인 규칙」대로 한다.
 8. `uploaded` 로 끝나면 아래 「공용 파일 안내」대로 알리고 업로드 뒤 점검을 한다.
 
    ```

@@ -634,6 +634,20 @@ try {
     Assert 'fold-unpushed refuses when a commit is already on GitHub and moves nothing' (
         $pushed.status -eq 'refused' -and $pushed.reason -eq 'on-github' -and (Get-Refs $repo8) -eq $before)
 
+    # 이 PC 가 GitHub 의 최신 상태를 모르는 채 판단하지 않도록 합치기 직전에 받아 온다.
+    $null = Invoke-Git $repo10 @('push', '-q', 'origin', 'feat/x:feat/w')
+    $null = Invoke-Git $repo10 @('update-ref', '-d', 'refs/remotes/origin/feat/w')
+    Save-Commit $repo10 'g.py' "g = 1`n" '그래프 추가' '2026-12-01T13:30:00+09:00'
+    $tip10 = (Invoke-Git $repo10 @('rev-parse', 'HEAD')).Trim()
+    $stale = Invoke-Fold $repo10
+    Assert 'fold-unpushed fetches before judging and refuses when GitHub already has a commit the PC did not know' (
+        $stale.status -eq 'refused' -and $stale.reason -eq 'on-github' -and (Invoke-Git $repo10 @('rev-parse', 'HEAD')).Trim() -eq $tip10)
+    $null = Invoke-Git $repo10 @('update-ref', '-d', 'refs/remotes/origin/feat/w')
+    $null = Invoke-Git $repo10 @('remote', 'set-url', 'origin', (Join-Path $work8 'missing.git'))
+    $offline = Invoke-Fold $repo10
+    Assert 'fold-unpushed refuses and moves nothing when it cannot check GitHub' (
+        $offline.status -eq 'refused' -and $offline.reason -eq 'fetch-failed' -and (Invoke-Git $repo10 @('rev-parse', 'HEAD')).Trim() -eq $tip10)
+
     # 원격이 없으면 main 과 작업 branch 를 모두 합친 commit 으로 옮긴다.
     $repo9 = Join-Path $work8 'solo'
     New-Item -ItemType Directory -Path $repo9 | Out-Null
@@ -723,6 +737,30 @@ try {
     $resumed = Invoke-SaveWork $remote11 @('upload', '--repo', $repo11, '--continue') | ConvertFrom-Json
     Assert 'upload --continue after resolving the conflict uploads without a new review' ($resumed.status -eq 'uploaded')
 
+    # 이어서 올리기도 검토한 commit 만 올린다. 충돌을 푼 뒤 검토하지 않은 commit 을 더하면 멈춘다.
+    $null = Invoke-Git $ax11 @('pull', '-q', 'origin', 'main')
+    [IO.File]::WriteAllText((Join-Path $ax11 'a.py'), "x = 11`n")
+    $null = Invoke-Git $ax11 @('add', '-A'); $null = Invoke-Git $ax11 @('commit', '-q', '-m', 'AX팀 둘째 수정')
+    $null = Invoke-Git $ax11 @('push', '-q', 'origin', 'main')
+    [IO.File]::WriteAllText((Join-Path $repo11 'a.py'), "x = 6`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '값 다시 바꿈', '--branch', 'feat/q')
+    $rvQ = Get-Reviewed $remote11 $repo11 'origin/main..HEAD'
+    $clashQ = Invoke-Upload11 @('--reviewed', $rvQ)
+    $pushedQ = (Invoke-Git $remote11 @('rev-parse', 'feat/q')).Trim()
+    [IO.File]::WriteAllText((Join-Path $repo11 'a.py'), "x = 6`n")
+    $null = Invoke-Git $repo11 @('add', 'a.py')
+    $null = Invoke-Git $repo11 @('commit', '-q', '--no-edit')
+    [IO.File]::WriteAllText((Join-Path $repo11 'c2.py'), "c = 2`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '검토하지 않은 표')
+    $resumedQ = Invoke-SaveWork $remote11 @('upload', '--repo', $repo11, '--continue') | ConvertFrom-Json
+    Assert 'upload --continue stops with review-stale when a commit was added after the review and pushes nothing new' (
+        $clashQ.status -eq 'failed' -and $resumedQ.status -eq 'review-stale' -and
+        -not ((Invoke-Git $remote11 @('ls-tree', '--name-only', 'main')) -match 'c2\.py') -and
+        (Invoke-Git $remote11 @('rev-parse', 'feat/q')).Trim() -eq $pushedQ -and
+        -not (Test-Path -LiteralPath (Join-Path $repo11 '.git/kiwoom-upload.json')))
+    $null = Invoke-Git $repo11 @('switch', '-q', 'main')
+    $null = & git -C $repo11 branch -q -D feat/q 2>&1  # 멈추지 않고 올라갔으면 이미 지워졌다
+
     # 검토 요청(PR)도 GitHub 에 올리므로 같은 확인을 한다. gh 를 부르기 전에 멈춘다.
     [IO.File]::WriteAllText((Join-Path $repo11 'e.py'), "v = 1`n")
     $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '버튼 추가', '--branch', 'feat/z')
@@ -745,6 +783,32 @@ try {
     $local11 = (Invoke-Git $repo11 @('rev-parse', 'HEAD')).Trim()
     $push2 = Invoke-SaveWork $remote11 @('pr-push', '--repo', $repo11, '--reviewed', $rvE) | ConvertFrom-Json
     Assert 'pr-push with the reviewed value pushes to the PR branch' ($push2.status -eq 'pushed' -and (Invoke-Git $remote11 @('rev-parse', 'feat/pr')).Trim() -eq $local11)
+
+    # 리뷰 branch 에 최신 main 을 합친 뒤에도 검토 화면에는 이 PC 에서 고친 commit 만 나온다.
+    $null = Invoke-Git $ax11 @('pull', '-q', 'origin', 'main')
+    foreach ($n in 1..3) {
+        [IO.File]::WriteAllText((Join-Path $ax11 "o$n.py"), "o = $n`n")
+        $null = Invoke-Git $ax11 @('add', '-A'); $null = Invoke-Git $ax11 @('commit', '-q', '-m', "다른 사람 변경 $n")
+    }
+    $null = Invoke-Git $ax11 @('push', '-q', 'origin', 'main')
+    $null = Invoke-Git $repo11 @('fetch', '-q', 'origin')
+    # pr-push 는 올린 뒤 리뷰 branch 에서 나온다. pr-start 처럼 다시 만든다.
+    $null = Invoke-Git $repo11 @('switch', '-q', '-C', 'pr-review/1', '--no-track', 'origin/feat/pr')
+    $null = Invoke-Git $repo11 @('merge', '-q', '--no-edit', 'origin/main')
+    [IO.File]::WriteAllText((Join-Path $repo11 'g.py'), "g = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '검토 둘째 반영')
+    $own11 = (Invoke-Git $repo11 @('rev-parse', 'HEAD')).Trim()
+    $empty11 = Join-Path $work11 'empty.json'
+    [IO.File]::WriteAllText($empty11, '{"summary": ["s"], "changes": {}}')
+    $missPr = Invoke-SaveWork $remote11 @('review-page', '--repo', $repo11, '--input', $empty11, '--no-open', '--reviews-dir', (Join-Path $work11 'views')) | ConvertFrom-Json
+    Assert 'review-page on a review branch after merging the latest main lists only the own commit' (
+        $missPr.status -eq 'missing-changes' -and (@($missPr.missing) -join ',') -eq $own11.Substring(0, 7))
+    $foldPr = Invoke-SaveWork $remote11 @('fold-unpushed', '--repo', $repo11) | ConvertFrom-Json
+    Assert 'fold-unpushed on a review branch after merging the latest main refuses without saying it is on GitHub' (
+        $foldPr.status -eq 'refused' -and $foldPr.reason -eq 'merged-main' -and (Invoke-Git $repo11 @('rev-parse', 'HEAD')).Trim() -eq $own11)
+    $rvPr = Get-Reviewed $remote11 $repo11 'origin/feat/pr..HEAD'
+    $push3 = Invoke-SaveWork $remote11 @('pr-push', '--repo', $repo11, '--reviewed', $rvPr) | ConvertFrom-Json
+    Assert 'pr-push after merging the latest main passes with the review of the own commit' ($push3.status -eq 'pushed')
 
     # 공유 대시보드 레포에서도 기능마다 같은 확인을 한다.
     $repo12   = Join-Path $work11 'dash'
@@ -814,6 +878,30 @@ try {
     $upH = Invoke-SaveWork $otherBare @('upload', '--repo', $other, '--task', '7', '--title', '첫 업로드', '--reviewed', $rvH) | ConvertFrom-Json
     Assert 'a marker change together with another file change stops with review-stale' (
         $upH.status -eq 'review-stale' -and -not (Get-RemoteHeads $otherBare | Where-Object { $_ }))
+
+    # 예전 기록을 그대로 둔 폴더의 첫 업로드: 표식 파일을 처음 넣은 commit 보다 앞선 commit 은 한 줄로 묶어 한 문장만 받는다.
+    $oldDir = Join-Path $work11 'kwgh-old'
+    New-Item -ItemType Directory -Path $oldDir | Out-Null
+    $null = Invoke-Git $oldDir @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $oldDir (@('config') + $kv) }
+    foreach ($n in 1..3) {
+        [IO.File]::WriteAllText((Join-Path $oldDir "old$n.py"), "v = $n`n")
+        $null = Invoke-Git $oldDir @('add', '-A'); $null = Invoke-Git $oldDir @('commit', '-q', '-m', "예전 작업 $n")
+    }
+    $oldTip11 = (Invoke-Git $oldDir @('rev-parse', 'HEAD')).Trim()
+    [IO.File]::WriteAllText((Join-Path $oldDir '.kiwoom-feature'), "name=kwgh-old`ntitle=시험`n")
+    $null = Invoke-Git $oldDir @('add', '-A'); $null = Invoke-Git $oldDir @('commit', '-q', '-m', '작업 폴더 준비')
+    [IO.File]::WriteAllText((Join-Path $oldDir 'new.py'), "n = 1`n")
+    $null = Invoke-Git $oldDir @('add', '-A'); $null = Invoke-Git $oldDir @('commit', '-q', '-m', '화면 추가')
+    $oldIn = Join-Path $work11 'old.json'
+    [IO.File]::WriteAllText($oldIn, '{"summary": ["s"], "changes": {}}')
+    $oldViews = Join-Path $work11 'old-views'
+    $oldMiss = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'review-page', '--repo', $oldDir, '--input', $oldIn, '--no-open', '--reviews-dir', $oldViews) | ConvertFrom-Json
+    Assert 'a first upload over kept old history asks one sentence for all commits before the marker file' (
+        $oldMiss.status -eq 'missing-changes' -and @($oldMiss.missing).Count -eq 3 -and @($oldMiss.missing)[0] -eq $oldTip11.Substring(0, 7))
+    $rvOld = Get-Reviewed $oldDir $oldDir 'HEAD'
+    $oldRecord = Read-JsonOrNull (Join-Path $oldDir '.git/kw-review.json')
+    Assert 'the grouped old history is reviewed with one sentence' ($rvOld.Length -eq 12 -and @($oldRecord.main.commits).Count -eq 3)
 } finally {
     Remove-Item Env:KWGH_OPEN_HEADS -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work11 -Recurse -Force -ErrorAction SilentlyContinue
