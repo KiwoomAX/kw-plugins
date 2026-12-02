@@ -19,7 +19,6 @@ import gitcmd
 import pr_review
 import rules
 import save_work
-import scan_history
 import shared_repo
 
 RECORD = "kw-review.json"
@@ -276,7 +275,6 @@ def _match(commits, changes):
 # ── 저장 프로그램이 직접 확인하는 사실 ──
 # 화면의 「프로그램이 확인」 표시는 아래 값에만 붙인다. Claude 가 넘긴 JSON 값에는 붙이지 않는다.
 
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FILE_KINDS = {
     "엑셀 파일": {".xlsx", ".xls", ".xlsm", ".xlsb"},
     "이미지 파일": {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"},
@@ -293,20 +291,13 @@ def _kind(path):
     return next((name for name, suffixes in FILE_KINDS.items() if suffix in suffixes), "그 밖의 파일")
 
 
-def _binary_paths(top, base, ref, deadline):
-    """git 이 텍스트로 보지 않는 파일이다. numstat 은 그런 파일의 줄 수를 - 로 적는다."""
-    entries = gitcmd.git_z(top, "diff", "--numstat", "-z", "--no-renames", base, ref, "--", deadline=deadline)
-    found = set()
-    for entry in entries:
-        parts = entry.split("\t", 2)
-        if len(parts) == 3 and parts[0] == "-" and parts[1] == "-":
-            found.add(parts[2])
-    return found
+def _text(raw):
+    """파일 내용을 글자로 읽는다. NUL 이 있거나 utf-8·cp949 로 읽히지 않으면 None 이다(이진 파일)."""
+    return None if b"\0" in raw else rules.decode(raw)
 
 
-def _notebook_outputs(raw):
+def _notebook_outputs(text):
     """노트북에 실행 결과가 남았으면 True, 없으면 False, 읽지 못하면 None 이다."""
-    text = rules.decode(raw)
     try:
         cells = json.loads(text).get("cells") if text is not None else None
     except (ValueError, AttributeError):
@@ -321,7 +312,8 @@ def program_facts(top, ref, bases, commits, deadline):
 
     기준(올라가 있는 쪽 끝)과 올릴 끝을 비교한다. 기준이 없는 첫 업로드는 올릴 끝의 파일이 모두 새 파일이다.
     기준이 있으면 이번에 올릴 저장 내용이 건드린 파일만 본다. 공유 코드에 다른 사람이 올린 변경을 섞지 않기 위해서다.
-    비밀값 검사는 upload 가 올리기 직전에 하는 검사(save_work._branch_hits)처럼 올릴 끝의 파일 내용을 rules.judge 로 본다.
+    비밀값 검사는 upload 가 올리기 직전에 하는 검사(save_work._branch_hits)처럼 올릴 끝의 파일 내용을 rules 규칙으로 본다.
+    중간에 저장했다가 지운 내용은 보지 않는다. 이름·크기로 데이터 파일에 해당하면 blocked 에 넣는다.
     """
     head = shared_repo.tree_blobs(top, ref, deadline)
     old = shared_repo.tree_blobs(top, bases[0], deadline) if bases else {}
@@ -335,22 +327,39 @@ def program_facts(top, ref, bases, commits, deadline):
         elif path in old and path not in head:
             files["deleted"].append(path)
     uploaded = files["new"] + files["modified"]
-    judged = scan_history.judge_blobs(top, rules.load(save_work.RULES_PATH),
-                                      [(head[path], path) for path in uploaded], deadline)
-    secrets = sorted(path for _, path, _, verdict in judged if verdict and verdict[0].startswith("secret"))
-    binary = _binary_paths(top, bases[0] if bases else EMPTY_TREE, ref, deadline)
-    unread = [path for path in uploaded if path in binary]
-    notebooks = [path for path in uploaded if path.lower().endswith(".ipynb")]
-    contents = gitcmd.blob_contents(top, [head[path] for path in notebooks], deadline)
+    data = rules.load(save_work.RULES_PATH)
+    sizes = gitcmd.blob_sizes(top, [head[path] for path in uploaded], deadline)
+    # 이름과 크기로 먼저 판정한다(rules.judge 와 같은 순서). 데이터 파일은 upload 가 올리지 않는 파일이다.
+    named = {path: rules.classify(data, path, sizes[head[path]], None) for path in uploaded if head[path] in sizes}
+    blocked = sorted(path for path, verdict in named.items() if verdict and verdict[0] == "data")
+    secrets = [path for path, verdict in named.items() if verdict and verdict[0].startswith("secret")]
+    reading = [path for path in uploaded if path in named and named[path] is None]
+    contents = gitcmd.blob_contents(top, [head[path] for path in reading], deadline)
+    # upload 의 검사는 rules.TEXT_SUFFIXES 의 파일만 내용을 읽는다. 화면은 확장자가 없거나 낯선 파일도 글자로 읽히면 읽는다.
+    # 읽지 못한 파일은 검사한 파일로 세지 않고 「내용을 읽지 못한 파일」로 보인다.
+    checked = list(secrets)
+    unread = [path for path in uploaded if path not in named]  # 하위 모듈처럼 크기를 읽지 못한 항목
+    texts = {}
+    for path in reading:
+        text = _text(contents.get(head[path], b""))
+        if text is None:
+            unread.append(path)
+            continue
+        texts[path] = text
+        checked.append(path)
+        verdict = rules.classify(data, path, sizes[head[path]], text)
+        if verdict and verdict[0].startswith("secret"):
+            secrets.append(path)
+    notebooks = [path for path in uploaded if path.lower().endswith(".ipynb") and path not in blocked]
     outputs = []
     for path in notebooks:
-        result = _notebook_outputs(contents.get(head[path], b""))
+        result = _notebook_outputs(texts.get(path))
         if result is None:
             unread.append(path)
         elif result:
             outputs.append(path)
-    return {"files": files, "checked": len(uploaded), "secrets": secrets, "unread": sorted(set(unread)),
-            "notebooks": notebooks, "outputs": outputs}
+    return {"files": files, "checked": len(set(checked)), "secrets": sorted(set(secrets)),
+            "unread": sorted(set(unread)), "blocked": blocked, "notebooks": notebooks, "outputs": outputs}
 
 
 def destination(top):
@@ -364,15 +373,21 @@ def destination(top):
         name = parsed[1] if parsed else "(이름을 확인하지 못했습니다)"
         return {"place": f"회사 GitHub 의 공유 대시보드 코드 저장소 {name}", "other": False,
                 "who": "이 대시보드를 함께 쓰는 개발자가 읽을 수 있습니다.",
-                "outside": "공개 설정은 이 화면을 만들 때 확인하지 않았습니다."}
+                "outside": "공개 설정은 이 화면을 만들 때 확인하지 않았습니다.", "outside_warn": True}
     marker = save_work.read_marker(top)
     team = marker.get("team")
-    who = f"올리면 {team} 팀 직원이 읽을 수 있습니다. 고칠 수는 없습니다." if team else "아직 정해지지 않았습니다."
+    # 팀의 한글 이름은 코드에 없어 표식의 영문 이름을 그대로 보인다.
+    if not team:
+        who = "아직 정해지지 않았습니다."
+    elif marker.get("team-shared"):
+        who = f"{team} 팀(영문 팀 이름)이 읽을 수 있습니다. 고칠 수는 없습니다."
+    else:
+        who = f"올릴 때 {team} 팀(영문 팀 이름)에 읽기 권한을 줍니다. 고칠 권한은 주지 않습니다."
     if parsed:
         owner, name = parsed
         company = owner.lower() == save_work.ORG.lower()
         place = f"회사 GitHub 의 코드 저장소 {name}" if company else f"회사 GitHub 가 아닌 곳의 코드 저장소 {owner}/{name}"
-        return {"place": place, "other": not company, "who": who,
+        return {"place": place, "other": not company, "who": who, "outside_warn": True,
                 "outside": "저장 프로그램은 코드 저장소를 비공개로 만듭니다. 지금 공개 설정은 이 화면을 만들 때 확인하지 않았습니다."}
     if marker.get("name"):
         return {"place": f"회사 GitHub 에 새로 만들 비공개 코드 저장소 {marker['name']}", "other": False, "who": who,
@@ -453,18 +468,29 @@ def _file_list(paths):
 
 def _conclusion_html(data, facts, first_push):
     lines = "".join(f"<p>{_e(line)}</p>" for line in data["conclusion"])
+    if data["unchecked"]:
+        count = len(data["unchecked"])
+        lines += (f'<p class="unread">{_e(f"Claude 가 점검하지 못한 파일 {count}개")}'
+                  f'{BADGE_WARN}</p>')
     verdict = f'<div class="verdict">{BADGE_CLAUDE}<div class="lines">{lines}</div></div>' if lines else ""
     alert = ""
     if facts["secrets"]:
-        alert = (f'<p class="alert">{NOTICE_ICON}<span>비밀번호나 접근 키로 보이는 값이 있습니다. '
-                 f'올리기 전에 지워야 합니다.</span></p>')
-    secret = (f'<span class="nowrap">찾음</span>{BADGE_WARN}' if facts["secrets"] else "찾지 못함")
+        alert += (f'<p class="alert">{NOTICE_ICON}<span>비밀번호나 접근 키로 보이는 값이 있습니다. '
+                  f'올리기 전에 지워야 합니다.</span></p>')
+    if facts["blocked"]:
+        alert += (f'<p class="alert">{NOTICE_ICON}<span>올리면 안 되는 파일이 {len(facts["blocked"])}개 있습니다. '
+                  f'엑셀·PDF 같은 데이터 파일이나 너무 큰 파일은 회사 GitHub 에 올리지 않습니다. 빼고 다시 저장해야 합니다.</span></p>')
+    # 검사 범위는 올라갈 파일의 마지막 내용이다. 중간에 저장했다가 지운 내용은 보지 않는다.
+    secret = (f'<span class="nowrap">찾음</span>{BADGE_WARN}' if facts["secrets"] else
+              "올라갈 파일의 최종 내용에서 찾지 못함")
     unread = f'<span class="nowrap">{len(facts["unread"])}개</span>{BADGE_WARN}' if facts["unread"] else "없음"
+    blocked = f'<span class="nowrap">{len(facts["blocked"])}개</span>{BADGE_WARN}' if facts["blocked"] else "없음"
     first = "회사 GitHub 에 처음 올리는 작업입니다." if first_push else "전에 올린 작업에 이어서 올립니다."
     grid = (f'<dl class="facts">'
             f'<div class="fact"><dt>비밀번호 · 접근 키 검사</dt><dd>{secret}</dd></div>'
             f'<div class="fact"><dt>올라갈 파일</dt><dd>{_counts(facts["files"])}</dd></div>'
             f'<div class="fact"><dt>내용을 읽지 못한 파일</dt><dd>{unread}</dd></div>'
+            f'<div class="fact"><dt>올리면 안 되는 파일</dt><dd>{blocked}</dd></div>'
             f'<div class="fact"><dt>올리는 횟수</dt><dd>{_e(first)}</dd></div></dl>')
     head = f'<div class="facts-head">{BADGE_PROGRAM}<span class="note">{PROGRAM_NOTE}</span></div>'
     return _card("conclusion", "결론", verdict + _program(head + alert + grid + _file_groups(facts["files"])))
@@ -473,20 +499,41 @@ def _conclusion_html(data, facts, first_push):
 def _destination_html(place):
     where = _e(place["place"]) + (f" {BADGE_WARN}" if place["other"] else "")
     body = (f'<dl class="kv"><dt>올라가는 곳</dt><dd>{where}</dd><dt>볼 수 있는 사람</dt><dd>{_e(place["who"])}</dd>'
-            f'<dt>회사 밖</dt><dd>{_e(place["outside"])}</dd></dl>')
+            f'<dt>회사 밖</dt><dd>{_e(place["outside"])}{f" {BADGE_WARN}" if place.get("outside_warn") else ""}</dd></dl>')
     return _card("where", "올라가는 곳", _program(body), BADGE_PROGRAM)
 
 
+NUMBER = re.compile(r"[\s0-9,.%+\-▲▼]+")
+
+
+def _cell_class(cell, changed):
+    """숫자로만 된 칸은 오른쪽으로 맞추고, ▲·▼ 로 시작하면 등락 색을 준다."""
+    text = str(cell).strip()
+    names = ["changed"] if changed else []
+    if text and NUMBER.fullmatch(text):
+        names.append("num")
+        if text.startswith("▲"):
+            names.append("rise")
+        elif text.startswith("▼"):
+            names.append("fall")
+    return f' class="{" ".join(names)}"' if names else ""
+
+
 def _table_html(columns, rows, changed=()):
-    head = "".join(f"<th>{_e(name)}</th>" for name in columns)
+    rows = [row for row in rows if isinstance(row, list)]
+    numeric = {c for c in range(len(columns))
+               if any(c < len(row) for row in rows)
+               and all(c >= len(row) or NUMBER.fullmatch(str(row[c]).strip() or "x") for row in rows)}
+    head = "".join((f'<th class="num">{_e(name)}</th>' if c in numeric else f"<th>{_e(name)}</th>")
+                   for c, name in enumerate(columns))
     body = []
-    for r, row in enumerate(row for row in rows if isinstance(row, list)):
+    for r, row in enumerate(rows):
         cells = []
         for c, cell in enumerate(row):
-            if (r, c) in changed:
-                cells.append(f'<td class="changed"><span class="badge badge--changed">바뀜</span><b>{_e(cell)}</b></td>')
-            else:
-                cells.append(f"<td>{_e(cell)}</td>")
+            mark = (r, c) in changed
+            badge = '<span class="badge badge--changed">바뀜</span>' if mark else ""
+            value = f"<b>{_e(cell)}</b>" if mark else _e(cell)
+            cells.append(f"<td{_cell_class(cell, mark)}>{badge}{value}</td>")
         body.append("<tr>" + "".join(cells) + "</tr>")
     thead = f"<thead><tr>{head}</tr></thead>" if head else ""
     return f'<div class="table-box"><table>{thead}<tbody>{"".join(body)}</tbody></table></div>'
@@ -558,14 +605,26 @@ def _changes_html(commits, sentences):
 
 
 def _checks_html(data, facts):
-    secret = (f'<span class="unread">{_e(f"올라갈 파일 {facts["checked"]}개 중 {len(facts["secrets"])}개에서 찾았습니다.")}'
-              f'{BADGE_WARN}</span>올리기 전에 지워야 합니다.{_file_list(facts["secrets"])}'
-              if facts["secrets"] else
-              _e(f"올라갈 파일 {facts['checked']}개에서 찾지 못했습니다." if facts["checked"] else "검사할 파일이 없습니다."))
+    scope = "중간에 저장했다가 지운 내용과 내용을 읽지 못한 파일은 이 검사에 들어가지 않습니다."
+    if facts["secrets"]:
+        found = f"검사한 파일 {facts['checked']}개 중 {len(facts['secrets'])}개에서 찾았습니다."
+        secret = (f'<span class="unread">{_e(found)}'
+                  f'{BADGE_WARN}</span>올리기 전에 지워야 합니다.{_file_list(facts["secrets"])}')
+    elif facts["checked"]:
+        secret = _e(f"검사한 파일 {facts['checked']}개의 최종 내용에서 찾지 못했습니다. {scope}")
+    else:
+        secret = "내용을 읽어 검사한 파일이 없습니다."
+    if facts["blocked"]:
+        blocked = (f'<span class="unread"><span class="nowrap">{_e(_kinds(facts["blocked"]))}</span>{BADGE_WARN}</span>'
+                   f'데이터 파일이나 너무 큰 파일이라 회사 GitHub 에 올리지 않는 파일입니다. 빼고 다시 저장해야 합니다.'
+                   f'{_file_list(facts["blocked"])}')
+    else:
+        blocked = "없습니다."
     if not facts["notebooks"]:
         notebook = "노트북 파일이 없어 지울 실행 결과도 없습니다."
     elif facts["outputs"]:
-        notebook = (f'<span class="unread">{_e(f"노트북 파일 {len(facts["outputs"])}개에 실행 결과가 남아 있습니다.")}'
+        left = f"노트북 파일 {len(facts['outputs'])}개에 실행 결과가 남아 있습니다."
+        notebook = (f'<span class="unread">{_e(left)}'
                     f'{BADGE_WARN}</span>{_file_list(facts["outputs"])}')
     else:
         notebook = _e(f"노트북 파일 {len(facts['notebooks'])}개에 실행 결과가 남아 있지 않습니다.")
@@ -578,7 +637,8 @@ def _checks_html(data, facts):
     program = (f'<div class="check-group"><div class="group-head">{BADGE_PROGRAM}</div>'
                + _program(f'<dl class="kv"><dt>비밀번호 · 접근 키</dt><dd>{secret}</dd>'
                           f'<dt>노트북 실행 결과</dt><dd>{notebook}</dd>'
-                          f'<dt>확인하지 못한 파일</dt><dd>{unread}</dd></dl>') + "</div>")
+                          f'<dt>확인하지 못한 파일</dt><dd>{unread}</dd>'
+                          f'<dt>올리면 안 되는 파일</dt><dd>{blocked}</dd></dl>') + "</div>")
     if data["checks"]:
         rows = [[item.get("found", ""), item.get("choice", ""), item.get("result", "")] for item in data["checks"]]
         claude = _table_html(["있었던 값", "고르신 처리", "결과"], rows)
@@ -643,6 +703,7 @@ STYLE = """
   --border-light: #E5E5E5; --border-medium: #D1D1D1;
   --accent: #3F5A80; --accent-weak: #E8EBF0;
   --warn: #E98B33; --warn-weak: #FCEFE2; --warn-ink: #4F2800; --warn-text: #F26A00;
+  --rise: #E5202B; --fall: #2A5FA0;
   --radius-sm: 6px; --radius-md: 10px; --w-bold: 700;
   --sp-xs: 4px; --sp-sm: 8px; --sp-md: 16px; --sp-lg: 24px; --sp-12: 12px; --sp-20: 20px;
   --fs-metric: 17px; --fs-body: 14px; --fs-sub: 13px; --fs-label: 12px; --fs-badge: 11px; --lead-relaxed: 1.6;
@@ -654,6 +715,7 @@ STYLE = """
     --border-light: #2A2E35; --border-medium: #3A414A;
     --accent: #7FA3D6; --accent-weak: #232932;
     --warn: #E08A4E; --warn-weak: #2E2622; --warn-ink: #3D2000; --warn-text: #FF9A4D;
+    --rise: #FF5A50; --fall: #6FB0FF;
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -676,8 +738,7 @@ html { scrollbar-color: var(--border-medium) var(--bg-app); scrollbar-width: thi
 @media (prefers-color-scheme: dark) { .content .badge--warn, .content .alert { color: var(--warn-text); } }
 .content .alert { display: flex; align-items: center; gap: var(--sp-sm); margin: 0 0 var(--sp-md); padding: var(--sp-sm) var(--sp-12); border-radius: var(--radius-sm); background: var(--warn-weak); color: var(--warn-ink); font-weight: var(--w-bold); }
 .content .alert svg { flex: none; color: var(--warn); }
-.content .verdict { display: flex; align-items: flex-start; gap: var(--sp-sm); }
-.content .verdict .badge { margin-top: 2px; }
+.content .verdict { display: flex; align-items: baseline; gap: var(--sp-sm); }
 .content .lines p + p { margin-top: var(--sp-xs); }
 .content .facts-head { display: flex; align-items: center; gap: var(--sp-sm); margin: 0 0 var(--sp-sm); }
 .content .verdict + .facts-head { margin-top: var(--sp-md); padding-top: var(--sp-md); border-top: 1px solid var(--border-light); }
@@ -721,6 +782,9 @@ html { scrollbar-color: var(--border-medium) var(--bg-app); scrollbar-width: thi
 .content td { font-size: var(--fs-body); padding: var(--sp-sm) var(--sp-12); border-bottom: 1px solid var(--border-light); }
 .content tr:last-child td { border-bottom: 0; }
 .content td.changed .badge { margin-right: var(--sp-sm); }
+.content th.num, .content td.num { text-align: right; white-space: nowrap; }
+.content td.rise { color: var(--rise); }
+.content td.fall { color: var(--fall); }
 .content .check-group + .check-group { margin-top: var(--sp-md); padding-top: var(--sp-md); border-top: 1px solid var(--border-light); }
 .content .group-head { margin-bottom: var(--sp-sm); }
 .content .run + .run { margin-top: var(--sp-md); }
@@ -836,7 +900,7 @@ def _build(repo, input_path, feature, open_browser, reviews_dir, deadline):
     note = _open(path) if open_browser else ""
     message = MSG_CREATED if open_browser and not note else MSG_CREATED_CLOSED
     return {"status": "created", "path": str(path), "reviewed": token, "first_push": first_push,
-            "message": message, "detail": note}
+            "secrets": facts["secrets"], "blocked": facts["blocked"], "message": message, "detail": note}
 
 
 def build(repo, input_path, feature=None, open_browser=True, reviews_dir=None):

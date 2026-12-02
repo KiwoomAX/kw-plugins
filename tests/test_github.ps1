@@ -545,18 +545,18 @@ try {
     $null = Invoke-Git $repoV @('push', '-q', '-u', 'origin', 'main')
     $null = Invoke-Git $repoV @('switch', '-q', '-c', 'feat/x')
     [IO.File]::WriteAllBytes((Join-Path $repoV 'report.xlsx'), [byte[]](80, 75, 3, 4, 0, 0, 1, 2, 0, 255))
-    [IO.File]::WriteAllText((Join-Path $repoV 'new.py'), "n = 1`n")
+    $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+    [IO.File]::WriteAllBytes((Join-Path $repoV 'logo.png'), $png)
     [IO.File]::WriteAllText((Join-Path $repoV 'keep.py'), "k = 2`n")
     Remove-Item -LiteralPath (Join-Path $repoV 'gone.py')
     $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'table')
     $shaT = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
-    [IO.File]::WriteAllText((Join-Path $repoV 'new.py'), "n = 2`n")
+    [IO.File]::WriteAllBytes((Join-Path $repoV 'logo.png'), [byte[]]($png + [byte[]](0, 1)))
     $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'image')
     $shaI = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
     [IO.File]::WriteAllText((Join-Path $repoV 'keep.py'), "k = 3`n")
     $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'none')
     $shaN = (Invoke-Git $repoV @('rev-parse', 'HEAD')).Trim()
-    $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
     $beforePng = Join-Path $work6 'before.png'; $afterPng = Join-Path $work6 'after.png'
     foreach ($f in @($beforePng, $afterPng)) { [IO.File]::WriteAllBytes($f, $png) }
     $claudeLine = '표의 전일 대비를 고쳤습니다.'
@@ -569,7 +569,7 @@ try {
             $shaI = [ordered]@{ text = '그래프를 그렸습니다.'; before = @{ image = $beforePng }; after = @{ image = $afterPng } }
             $shaN = [ordered]@{ text = '새 화면을 만들었습니다.'; before = @{ none = '이번에 새로 만든 화면입니다.' }; after = @{ image = $afterPng } }
         }
-        checks = @(); unchecked = @(); runs = @()
+        checks = @(); unchecked = @('big_notes.txt'); runs = @()
     }
     $inputV = Join-Path $work6 'input-v2.json'
     [IO.File]::WriteAllText($inputV, ($dataV | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
@@ -580,10 +580,21 @@ try {
     Assert 'the program facts say no secret was found' ($programV.Contains('찾지 못함') -and -not $programV.Contains('>찾음'))
     Assert 'the program facts count new, changed and deleted files' (
         $programV.Contains('새 파일 2개') -and $programV.Contains('고친 파일 1개') -and $programV.Contains('지운 파일 1개'))
-    $unreadAt = $programV.IndexOf('엑셀 파일 1개')
-    Assert 'an Excel file is shown as needing a check with its name inside the details' (
-        $unreadAt -ge 0 -and $programV.Contains('확인 필요') -and
-        $pageV -match '(?s)<details><summary>자세히 보기</summary>(?:(?!</details>).)*report\.xlsx')
+    Assert 'an image file is shown as unread with its name inside the details' (
+        $programV.Contains('이미지 파일 1개') -and $programV.Contains('확인 필요') -and
+        $programV -match '(?s)<details><summary>자세히 보기</summary>(?:(?!</details>).)*logo\.png')
+    # 검토 지적 Important 1: 내용을 읽은 파일만 「검사한 파일」로 센다. 이미지·데이터 파일은 세지 않는다.
+    Assert 'only files whose content was read count as checked' ($programV.Contains('검사한 파일 1개') -and -not $programV.Contains('검사한 파일 4개'))
+    # 검토 지적 Important 2: 올리기 규칙에 해당하는 데이터 파일은 읽지 못한 파일이 아니라 올리면 안 되는 파일이다.
+    $conclusionV = if ($pageV -match '(?s)<section class="kw-card" id="conclusion">(.*?)</section>') { $Matches[1] } else { '' }
+    Assert 'a data file is shown as not to be uploaded with a warning in the conclusion' (
+        $programV.Contains('올리면 안 되는 파일') -and $programV -match '(?s)올리면 안 되는 파일.*report\.xlsx' -and
+        $conclusionV -match '(?s)<!--program-->.*class="alert"[^>]*>.*?올리면 안 되는 파일' -and -not ($programV -match '(?s)<dt>확인하지 못한 파일</dt><dd>(?:(?!</dd>).)*엑셀'))
+    # 검토 지적 Important 3: Claude 가 점검하지 못한 파일은 결론의 Claude 설명 쪽에 적는다.
+    $claudeSideV = ($conclusionV -split '<!--program-->')[0]
+    Assert 'files Claude could not check are noted on the Claude side of the conclusion' (
+        $claudeSideV.Contains('Claude 가 점검하지 못한 파일 1개') -and $claudeSideV.Contains('확인 필요'))
+    Assert 'a numeric cell is right aligned' ($pageV -match '<td class="num">2\.10' -or $pageV -match 'class="changed num"')
     Assert 'the upload place comes from the remote name and the team in the marker' (
         $programV.Contains('kwgh-v2') -and $programV.Contains('fund-team'))
     Assert 'a later upload is not called the first one' ($madeV.first_push -eq $false -and -not $pageV.Contains('처음 올리는 작업'))
@@ -597,7 +608,9 @@ try {
     $visibleV = [regex]::Replace([regex]::Replace($pageV, '(?s)<style>.*?</style>|<[^>]+>', ' '), '&[a-z]+;', ' ')
     Assert 'the v2 page body has no git words' (-not ($visibleV -imatch '\b(commit|branch|main|push|merge)\b'))
 
-    [IO.File]::WriteAllText((Join-Path $repoV 'config.py'), "password = `"abcd1234efgh`"`n")
+    # 검토 지적 Important 1 재현: 확장자 없는 파일과 모르는 확장자 파일도 내용을 읽어 검사한다.
+    [IO.File]::WriteAllText((Join-Path $repoV 'config'), "api_key = `"abcd1234efgh`"`n")
+    [IO.File]::WriteAllText((Join-Path $repoV 'settings.conf2'), "password = `"abcd1234efgh`"`n")
     $nb = '{"cells": [{"cell_type": "code", "source": ["1+1"], "outputs": [{"output_type": "execute_result", "data": {"text/plain": ["2"]}}]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}'
     [IO.File]::WriteAllText((Join-Path $repoV 'nb.ipynb'), $nb)
     $null = Invoke-Git $repoV @('add', '-A'); $null = Invoke-Git $repoV @('commit', '-q', '-m', 'secret')
@@ -609,7 +622,7 @@ try {
     $programS = (([regex]::Matches($pageS, '(?s)<!--program-->(.*?)<!--/program-->')) | ForEach-Object { $_.Groups[1].Value }) -join "`n"
     $conclusionS = if ($pageS -match '(?s)<section class="kw-card" id="conclusion">(.*?)</section>') { $Matches[1] } else { '' }
     Assert 'a secret in the upload is found and warned in the conclusion' (
-        $madeS.status -eq 'created' -and $conclusionS -match '(?s)<!--program-->.*class="alert".*>찾음<' -and $programS.Contains('config.py'))
+        $madeS.status -eq 'created' -and $conclusionS -match '(?s)<!--program-->.*class="alert".*>찾음<' -and $programS.Contains('config') -and $programS.Contains('settings.conf2'))
     Assert 'a notebook with run results is reported by the program' ($programS.Contains('실행 결과가 남아 있습니다') -and $programS.Contains('nb.ipynb'))
 } finally {
     Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue
