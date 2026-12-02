@@ -180,7 +180,7 @@ def get_manifest(key: str, etag: str | None) -> tuple[int, object | None, str | 
         if refused:
             raise refused
         if e.code == 400:
-            raise SystemExit(f"DBGateway 가 거절했다: {refusal_detail(e)}")
+            raise SystemExit(f"DBGateway 거절(400): {refusal_detail(e)}")
         raise Unreachable(f"HTTP {e.code}")
     except (OSError, http.client.HTTPException) as e:
         raise Unreachable(f"{type(e).__name__}: {e}")
@@ -702,7 +702,7 @@ def render_detail(q: dict, sizes: Sizes, with_sql: bool) -> str:
         lines.append(f"- SQL 해석: {q['sql_analysis']}")
     problems = [*q.get("problems", []), *q.get("table_query_problems", [])]
     if problems:
-        lines.append(f"- 부를 수 없음: {' / '.join(problems)}")
+        lines.append(f"- 호출 불가 사유: {' / '.join(problems)}")
     return "\n".join(lines + (["- 등록된 SQL:", "", "```sql", q["sql"], "```", ""] if with_sql else [""]))
 
 
@@ -777,7 +777,7 @@ def _selfcheck_store() -> None:
         raise Unreachable("끊김")
 
     def refused(key, held):
-        raise SystemExit("DBGateway 가 거절했다: x")
+        raise SystemExit("DBGateway 거절(400): x")
 
     def got(key, how, **more):
         con, warnings = load(key, fetch=how, **more)
@@ -1114,16 +1114,16 @@ def _selfcheck_detail() -> None:
     d = shown(plain)
     assert "## id 7 · 기준일" in d and "- 인자: `오늘`(스칼라, 형식 yyyymmdd), `codes`(목록, 최대 30개, 형식 code)" in d, d
     assert "```sql\nSELECT 1 FROM T\n```" in d, d
-    assert not any(w in d for w in ("SQL 해석", "부를 수 없음", "테이블 쿼리", "출력 컬럼", "기간:", "화면")), d
+    assert not any(w in d for w in ("SQL 해석", "호출 불가 사유", "테이블 쿼리", "출력 컬럼", "기간:", "화면")), d
     assert "SELECT" not in shown(plain, with_sql=False)
     assert "- 인자: 없음" in shown({**plain, "arguments": []})
     d = shown({**plain, "sql_analysis": "구문 분석 실패", "problems": ["개수 조건이 둘"]})
-    assert "- SQL 해석: 구문 분석 실패" in d and "- 부를 수 없음: 개수 조건이 둘" in d and "- 요청 횟수: 호출 불가" in d, d
+    assert "- SQL 해석: 구문 분석 실패" in d and "- 호출 불가 사유: 개수 조건이 둘" in d and "- 요청 횟수: 호출 불가" in d, d
     table = {**plain, "type": "WINUS", "columns": ["펀드코드", "평가금액"], "table_query_problems": ["폭 조건 없음"],
              "periods": [{"start": "from_dt", "end": "to_dt", "max_days_between": 31}]}
     d = shown(table)
     assert "- 종류: 테이블 쿼리(WINUS)" in d and "- 출력 컬럼: 펀드코드, 평가금액" in d, d
-    assert "- 기간: `from_dt`~`to_dt`, 종료일 − 시작일 최대 31일" in d and "- 부를 수 없음: 폭 조건 없음" in d, d
+    assert "- 기간: `from_dt`~`to_dt`, 종료일 − 시작일 최대 31일" in d and "- 호출 불가 사유: 폭 조건 없음" in d, d
     assert "- 출력 컬럼: 알 수 없음" in shown({**table, "columns": None})
     bare = {k: v for k, v in table.items() if k not in ("type", "periods", "problems", "sql_analysis", "screens", "table_query_problems")}
     assert "- 종류: 테이블 쿼리\n" in shown(bare), "빠진 항목은 줄을 생략한다"
@@ -1338,7 +1338,7 @@ def _selfcheck_key_and_http() -> None:
         assert "/stolen" not in paths, paths
         reply["to"] = ""
         reply["status"] = 400
-        _stops(ask, "DBGateway 가 거절했다: 폐기된 키")
+        _stops(ask, "DBGateway 거절(400): 폐기된 키")
         # 401 은 DBGateway 의 사유를 올린다
         reply["status"] = 401
         _stops(ask, "DBGateway 신원 거절(401): 폐기된 키")

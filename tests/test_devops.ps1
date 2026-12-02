@@ -144,7 +144,7 @@ $dbText  = if (Test-Path $dbMd) { [IO.File]::ReadAllText($dbMd) } else { '' }
 $fetText = if (Test-Path $dbFetch) { [IO.File]::ReadAllText($dbFetch) } else { '' }
 # SKILL.md is read on every use, so situational parts live in reference files. SKILL.md must link each one,
 # and the rules below that forbid a word cover those files too; only SKILL.md must carry the code and commands.
-$dbRefs  = @('access-key.md', 'client-code.md', 'table-query.md')
+$dbRefs  = @('access-key.md', 'client-code.md', 'table-query.md', 'over-limit.md')
 foreach ($ref in $dbRefs) {
     Assert "searching-winus ships $ref" (Test-Path (Join-Path $DbDir $ref))
     Assert "searching-winus SKILL.md links $ref" ($dbText -match [regex]::Escape("]($ref)"))
@@ -207,6 +207,12 @@ $steps = [regex]::Match($pick, '(?s)\*\*검색\.\*\*(.*?)\*\*비교\.\*\*(.*?)\*
 Assert 'the skill reads SQL only at the last step' ($steps.Success -and -not ($steps.Groups[1].Value -match '--query') -and $steps.Groups[2].Value -match '--detail' -and -not ($steps.Groups[2].Value -match '--query') -and $steps.Groups[3].Value -match '--query')
 Assert 'the skill points at no printed index' (-not ($dbDocs -match '목차'))
 Assert 'searching-winus docs use no em dash' (-not ($dbDocs -match '—'))
+# The docs quote these lines of fetch_manifest.py output; renaming one in the script must not leave the docs behind.
+foreach ($label in @('인자 없음', '계산 필요', 'where 확인', '호출 불가 사유', 'SQL 해석', '개수 미지정', '같은 값인지 설명 확인',
+                     '기준일마다 호출하면', '종류: 테이블 쿼리', '출력 컬럼', '전체 포함', '매니페스트 확인됨', '접근 키 없음',
+                     'DBGateway 신원 거절(401)', '접근 키는 설정됨', '새 접근 키가 설정됨')) {
+    Assert "searching-winus docs quote '$label' as fetch_manifest.py prints it" ($dbDocs.Contains($label) -and $fetText.Contains($label))
+}
 
 Write-Host '--- managing-sandbox ---'
 # Reads and writes the user's own tables in kw_sandbox through DBGateway /sandbox/*. Unlike
