@@ -2587,7 +2587,11 @@ def _fold_message(top, spec, redact, deadline):
         else:
             entries += [tuple(line.split(" ", 1)) if " " in line else (line, "") for line in earlier]
     lines = [f"{when} {_redact(subject, redact)}" for when, subject in entries]
-    changed = any(_redact(subject, redact) != subject for _, subject in entries)
+    # 합친 설명에는 둘째 줄부터의 본문이 없으므로, 범위 안 어느 commit 의 설명 전체(합치기 commit 포함)에든 가릴 글자가
+    # 있으면 다시 만들어야 그 값이 이력에서 빠진다.
+    words = [word for word in redact if word]
+    full = gitcmd.git(top, "log", "--format=%B", spec, "--", deadline=deadline) if words else ""
+    changed = any(word in full for word in words)
     return "\n".join([FOLD_SUBJECT, "", *lines]) + "\n", len(lines), changed
 
 

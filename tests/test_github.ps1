@@ -561,6 +561,17 @@ try {
     Assert 'fold-unpushed refuses during a merge and moves nothing' ($merging.status -eq 'refused' -and $merging.reason -eq 'merge-in-progress' -and (Get-Refs $repo8) -eq $before)
     Remove-Item -LiteralPath (Join-Path (Invoke-Git $repo8 @('rev-parse', '--absolute-git-dir')).Trim() 'MERGE_HEAD')
 
+    # commit 하나뿐이어도 설명 본문(둘째 줄부터)에 가릴 글자가 있으면 다시 만든다.
+    $repo10 = Join-Path $work8 'body'
+    $null = Invoke-Git $work8 @('clone', '-q', '-c', 'core.autocrlf=false', $remote8, $repo10)
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'))) { $null = Invoke-Git $repo10 (@('config') + $kv) }
+    $null = Invoke-Git $repo10 @('switch', '-q', '-c', 'feat/x')
+    Save-Commit $repo10 'e.py' "v = 1`n" "담당자 메모 추가`n`n요청자 홍길동" '2026-12-01T12:30:00+09:00'
+    $bodyFold = Invoke-Fold $repo10 @('--redact', '홍길동')
+    Assert 'a single commit with the value only in its message body is refolded and the value leaves the history' (
+        $bodyFold.status -eq 'folded' -and (Invoke-Git $repo10 @('rev-list', '--count', 'origin/main..HEAD')).Trim() -eq '1' -and
+        -not (Invoke-Git $repo10 @('log', '-p', 'origin/main..HEAD')).Contains('홍길동'))
+
     $null = Invoke-Git $repo8 @('push', '-q', 'origin', 'feat/x')
     Save-Commit $repo8 'd.py' "w = 1`n" '버튼 추가' '2026-12-01T13:00:00+09:00'
     $before = Get-Refs $repo8
