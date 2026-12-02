@@ -81,6 +81,8 @@ def gh_try(*args, **kwargs):
         return 0, "tester\n", ""
     if args[:2] == ("pr", "list"):
         return 0, "[]", ""
+    if args[:2] == ("pr", "view"):
+        return 0, '{"state": "OPEN", "headRefName": "feat/pr", "isCrossRepository": false, "url": "u"}', ""
     if args[:1] == ("api",) and any(str(a).endswith("/merges") for a in args):
         return merge(value(args, "head"), value(args, "commit_message"))
     return 1, "", "gh: not faked: " + " ".join(map(str, args))
@@ -96,6 +98,21 @@ $GhHarnessFile = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-harness-" + [guid]:
 [IO.File]::WriteAllText($GhHarnessFile, $GhHarness)
 function Invoke-SaveWork([string]$Remote, [string[]]$ArgList) {
     return Invoke-Py (@($GhHarnessFile, $Scripts, $Remote) + $ArgList)
+}
+# upload·open-pr·pr-push 는 review-page 가 돌려준 확인값을 --reviewed 로 받아야 올린다(spec 2026-12-01 「승인의 유효 범위」).
+# Range 의 합치기가 아닌 commit 마다 같은 문장을 넣어 검토 화면을 만들고 확인값을 돌려준다.
+function Get-Reviewed([string]$Remote, [string]$Dir, [string]$Range, [string[]]$Extra = @()) {
+    $shas = @((Invoke-Git $Dir @('rev-list', '--no-merges', $Range)) -split "`n" | Where-Object { $_.Trim() })
+    $changes = @{}; foreach ($s in $shas) { $changes[$s.Trim()] = '작업을 바꿨습니다.' }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-rv-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        $in = Join-Path $tmp 'input.json'
+        $data = @{ summary = @('작업을 바꿨습니다.'); changes = $changes; checks = @(); unchecked = @(); runs = @(); notice = $null }
+        [IO.File]::WriteAllText($in, ($data | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+        $made = Invoke-SaveWork $Remote (@('review-page', '--repo', $Dir, '--input', $in, '--no-open', '--reviews-dir', $tmp) + $Extra) | ConvertFrom-Json
+        return $made.reviewed
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 $PluginName = 'kw-github'
@@ -190,7 +207,8 @@ try {
     Assert 'later commits go to a work branch' ($second.status -eq 'committed' -and $second.branch -eq 'feat/x' -and $second.unpushed)
     Assert 'commit does not push' (-not ((Invoke-Git $remote @('for-each-ref', '--format=%(refname)')) -match 'refs/heads'))
 
-    $up = Invoke-SaveWork $remote @('upload', '--repo', $repoDir, '--task', '7', '--title', '화면 추가') | ConvertFrom-Json
+    $rv = Get-Reviewed $remote $repoDir 'HEAD'
+    $up = Invoke-SaveWork $remote @('upload', '--repo', $repoDir, '--task', '7', '--title', '화면 추가', '--reviewed', $rv) | ConvertFrom-Json
     Assert 'upload finishes' ($up.status -eq 'uploaded')
     $parents = (Invoke-Git $remote @('log', '-1', '--format=%P', 'main')).Trim().Split(' ')
     $body = Invoke-Git $remote @('log', '-1', '--format=%B', 'main')
@@ -241,7 +259,8 @@ try {
     $prep = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'prepare-upload', '--repo', $repo2) | ConvertFrom-Json
     $listed = @($prep.commits | ForEach-Object { $_.Split(' ', 2)[1] })
     Assert 'prepare-upload lists only the commits of the branch being uploaded' (($listed -join '|') -eq 'feat/a work')
-    $up2 = Invoke-SaveWork $remote2 @('upload', '--repo', $repo2, '--task', '7', '--title', 'a 올리기') | ConvertFrom-Json
+    $rv2 = Get-Reviewed $remote2 $repo2 'origin/main..HEAD'
+    $up2 = Invoke-SaveWork $remote2 @('upload', '--repo', $repo2, '--task', '7', '--title', 'a 올리기', '--reviewed', $rv2) | ConvertFrom-Json
     $log2 = Invoke-Git $remote2 @('log', '--format=%s', 'main')
     Assert 'upload sends the current work branch only' ($up2.status -eq 'uploaded' -and $log2 -match 'feat/a work' -and $log2 -notmatch 'feat/b work')
     Assert 'the other work branch stays on this PC' ((Invoke-Git $repo2 @('branch', '--list')) -match 'feat/b')
@@ -603,6 +622,118 @@ try {
     [Console]::OutputEncoding = $savedEncoding
     Remove-Item -LiteralPath $work8 -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+Write-Host '--- reviewed check ---'
+# 저장 스크립트는 검토 화면에 보인 내용과 올릴 내용이 같을 때만 올린다(spec 2026-12-01 「승인의 유효 범위」).
+$work11   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-rv-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$repo11   = Join-Path $work11 'repo'
+$remote11 = Join-Path $work11 'remote.git'
+$ax11     = Join-Path $work11 'ax'
+New-Item -ItemType Directory -Path $repo11 | Out-Null
+function Get-RemoteHeads([string]$Remote) { return (Invoke-Git $Remote @('for-each-ref', '--format=%(refname:short)', 'refs/heads/')) -split "`n" }
+function Invoke-Upload11([string[]]$Extra = @()) {
+    return Invoke-SaveWork $remote11 (@('upload', '--repo', $repo11, '--task', '7', '--title', '올리기') + $Extra) | ConvertFrom-Json
+}
+try {
+    $null = Invoke-Git $work11 @('init', '-q', '--bare', '-b', 'main', $remote11)
+    $null = Invoke-Git $repo11 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo11 (@('config') + $kv) }
+    $url11 = 'https://github.com/KiwoomAX/kwgh-rv.git'
+    $null = Invoke-Git $repo11 @('remote', 'add', 'origin', $url11)
+    $null = Invoke-Git $repo11 @('config', "url.$($remote11.Replace('\', '/')).insteadOf", $url11)
+    [IO.File]::WriteAllText((Join-Path $repo11 '.kiwoom-feature'), "name=kwgh-rv`ntitle=시험`nissue=1`n")
+    [IO.File]::WriteAllText((Join-Path $repo11 'a.py'), "x = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '작업 폴더 준비')
+    $null = Invoke-Git $repo11 @('push', '-q', '-u', 'origin', 'main')
+    [IO.File]::WriteAllText((Join-Path $repo11 'b.py'), "y = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '화면 추가', '--branch', 'feat/x')
+
+    $none = Invoke-Upload11
+    Assert 'upload without --reviewed stops with needs-review and pushes nothing' (
+        $none.status -eq 'needs-review' -and (Get-RemoteHeads $remote11) -notcontains 'feat/x' -and $none.detail -match 'review-page')
+
+    $rvA = Get-Reviewed $remote11 $repo11 'origin/main..HEAD'
+    [IO.File]::WriteAllText((Join-Path $repo11 'c.py'), "z = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '표 추가')
+    $more = Invoke-Upload11 @('--reviewed', $rvA)
+    Assert 'a commit made after the review page stops upload with review-stale' ($more.status -eq 'review-stale' -and (Get-RemoteHeads $remote11) -notcontains 'feat/x')
+
+    $rvB = Get-Reviewed $remote11 $repo11 'origin/main..HEAD'
+    [IO.File]::WriteAllText((Join-Path $repo11 'd.py'), "w = 1`n")
+    $left = Invoke-Upload11 @('--reviewed', $rvB)
+    Assert 'a file left uncommitted after the review page stops upload with review-stale' ($left.status -eq 'review-stale' -and (Get-RemoteHeads $remote11) -notcontains 'feat/x')
+    Assert 'a stopped upload leaves no upload to continue' (-not (Test-Path -LiteralPath (Join-Path $repo11 '.git/kiwoom-upload.json')))
+
+    $rvC = Get-Reviewed $remote11 $repo11 'origin/main..HEAD'
+    $fold = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'fold-unpushed', '--repo', $repo11) | ConvertFrom-Json
+    $folded = Invoke-Upload11 @('--reviewed', $rvC)
+    Assert 'upload after fold-unpushed passes because the files are the same as reviewed' (
+        $fold.status -eq 'folded' -and $folded.status -eq 'uploaded' -and (Get-RemoteHeads $remote11) -notcontains 'feat/x' -and
+        (Invoke-Git $remote11 @('ls-tree', '--name-only', 'main')) -match 'd\.py')
+
+    # GitHub 쪽 최신 코드를 합치면서 생긴 변경과 충돌을 푼 merge 는 차이로 보지 않는다.
+    $null = Invoke-Git $work11 @('clone', '-q', '-c', 'core.autocrlf=false', $remote11, $ax11)
+    foreach ($kv in @(@('user.email', 'ax@example.com'), @('user.name', 'ax'))) { $null = Invoke-Git $ax11 (@('config') + $kv) }
+    [IO.File]::WriteAllText((Join-Path $ax11 'a.py'), "x = 9`n")
+    $null = Invoke-Git $ax11 @('add', '-A'); $null = Invoke-Git $ax11 @('commit', '-q', '-m', 'AX팀 수정')
+    $null = Invoke-Git $ax11 @('push', '-q', 'origin', 'main')
+    [IO.File]::WriteAllText((Join-Path $repo11 'a.py'), "x = 5`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '값 바꿈', '--branch', 'feat/y')
+    $rvD = Get-Reviewed $remote11 $repo11 'origin/main..HEAD'
+    $clash = Invoke-Upload11 @('--reviewed', $rvD)
+    Assert 'a reviewed upload that hits a conflict stops for the conflict' ($clash.status -eq 'failed' -and $clash.detail -match 'a\.py')
+    [IO.File]::WriteAllText((Join-Path $repo11 'a.py'), "x = 5`n")
+    $null = Invoke-Git $repo11 @('add', 'a.py')
+    $resumed = Invoke-SaveWork $remote11 @('upload', '--repo', $repo11, '--continue') | ConvertFrom-Json
+    Assert 'upload --continue after resolving the conflict uploads without a new review' ($resumed.status -eq 'uploaded')
+
+    # 검토 요청(PR)도 GitHub 에 올리므로 같은 확인을 한다. gh 를 부르기 전에 멈춘다.
+    [IO.File]::WriteAllText((Join-Path $repo11 'e.py'), "v = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '버튼 추가', '--branch', 'feat/z')
+    $body11 = Join-Path $work11 'body.md'
+    [IO.File]::WriteAllText($body11, "버튼을 추가했습니다.`n")
+    $pr = Invoke-SaveWork $remote11 @('open-pr', '--repo', $repo11, '--title', '버튼', '--body-file', $body11) | ConvertFrom-Json
+    Assert 'open-pr without --reviewed stops with needs-review and pushes nothing' ($pr.status -eq 'needs-review' -and (Get-RemoteHeads $remote11) -notcontains 'feat/z')
+
+    # pr-start 가 남기는 상태: 원격 추적 설정 없이 PR branch 에서 만든 pr-review/1.
+    $null = Invoke-Git $repo11 @('push', '-q', 'origin', 'feat/z:feat/pr')
+    $null = Invoke-Git $repo11 @('fetch', '-q', 'origin')
+    $null = Invoke-Git $repo11 @('switch', '-q', '-C', 'pr-review/1', '--no-track', 'origin/feat/pr')
+    [IO.File]::WriteAllText((Join-Path $repo11 'f.py'), "u = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '검토 반영')
+    $prHead = (Invoke-Git $remote11 @('rev-parse', 'feat/pr')).Trim()
+    $push = Invoke-SaveWork $remote11 @('pr-push', '--repo', $repo11) | ConvertFrom-Json
+    Assert 'pr-push without --reviewed stops with needs-review and leaves the PR branch as it was' (
+        $push.status -eq 'needs-review' -and (Invoke-Git $remote11 @('rev-parse', 'feat/pr')).Trim() -eq $prHead)
+    $rvE = Get-Reviewed $remote11 $repo11 'origin/feat/pr..HEAD'
+    $local11 = (Invoke-Git $repo11 @('rev-parse', 'HEAD')).Trim()
+    $push2 = Invoke-SaveWork $remote11 @('pr-push', '--repo', $repo11, '--reviewed', $rvE) | ConvertFrom-Json
+    Assert 'pr-push with the reviewed value pushes to the PR branch' ($push2.status -eq 'pushed' -and (Invoke-Git $remote11 @('rev-parse', 'feat/pr')).Trim() -eq $local11)
+
+    # 공유 대시보드 레포에서도 기능마다 같은 확인을 한다.
+    $repo12   = Join-Path $work11 'dash'
+    $remote12 = Join-Path $work11 'dash.git'
+    New-Item -ItemType Directory -Path $repo12 | Out-Null
+    $null = Invoke-Git $work11 @('init', '-q', '--bare', '-b', 'main', $remote12)
+    $null = Invoke-Git $repo12 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo12 (@('config') + $kv) }
+    $url12 = 'https://github.com/KiwoomAX/sample-dashboard.git'
+    $null = Invoke-Git $repo12 @('remote', 'add', 'origin', $url12)
+    $null = Invoke-Git $repo12 @('config', "url.$($remote12.Replace('\', '/')).insteadOf", $url12)
+    foreach ($rel in @('src/frontend/src/features/fund/menu.ts', 'src/backend/features/fund/router.py', 'src/frontend/src/routes.tsx')) {
+        $path = Join-Path $repo12 $rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        [IO.File]::WriteAllText($path, "// $rel`n")
+    }
+    $null = Invoke-Git $repo12 @('add', '-A'); $null = Invoke-Git $repo12 @('commit', '-q', '-m', 'dashboard start')
+    $null = Invoke-Git $repo12 @('push', '-q', '-u', 'origin', 'main')
+    $null = Invoke-SaveWork $remote12 @('switch-feature', '--repo', $repo12, '--feature', 'fund', '--summary', 'list')
+    [IO.File]::AppendAllText((Join-Path $repo12 'src/frontend/src/features/fund/menu.ts'), "// fund change`n")
+    $null = Invoke-Git $repo12 @('add', '-A'); $null = Invoke-Git $repo12 @('commit', '-q', '-m', 'fund work')
+    $shared = Invoke-SaveWork $remote12 @('upload', '--repo', $repo12, '--task', '7', '--title', '펀드', '--feature', 'fund') | ConvertFrom-Json
+    Assert 'shared repo upload --feature without --reviewed stops with needs-review' (
+        $shared.status -eq 'needs-review' -and (Get-RemoteHeads $remote12) -notcontains 'feat/fund-tester-list')
+} finally { Remove-Item -LiteralPath $work11 -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host '--- issue ownership ---'
 # review-upload may delete issues it marks "ours", so only issues written by the current gh user count (PR #63 review).

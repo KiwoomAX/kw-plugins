@@ -30,6 +30,10 @@ MSG_CREATED = "검토 화면을 만들어 브라우저로 열었습니다."
 MSG_CREATED_CLOSED = "검토 화면을 만들었습니다."
 MSG_MISSING = "바뀐 점을 설명하는 문장이 빠진 저장 내용이 있어 검토 화면을 만들지 않았습니다."
 MSG_FAILED = "검토 화면을 만들지 못했습니다. 원인을 확인해 이어서 처리합니다."
+MSG_NEEDS_REVIEW = "검토 화면으로 확인을 받지 않은 작업이라 GitHub 에 올리지 않았습니다. 검토 화면을 먼저 보여 드리겠습니다."
+MSG_REVIEW_STALE = "검토 화면을 보신 뒤 바뀐 내용이 있어 GitHub 에 올리지 않았습니다. 바뀐 내용으로 검토 화면을 다시 보여 드리겠습니다."
+REVIEW_MESSAGES = {"needs-review": MSG_NEEDS_REVIEW, "review-stale": MSG_REVIEW_STALE}
+REVIEW_DETAIL = "review-page 를 다시 실행해 검토 화면을 보여 주고 확인 질문을 하라."
 MISSING_DETAIL = ("입력 JSON 의 changes 에 다음 commit 의 쉬운 문장을 넣고 다시 실행하라. 합친 commit 은 합치기 전 commit 수만큼 "
                   "문장 목록을 넣는다: {items}")
 
@@ -77,6 +81,41 @@ def reviewable_commits(top, ref, base, deadline):
                              deadline=deadline)
         commits.append({"sha": sha, "time": when, "subject": subject, "files": files, "folded": _folded(body)})
     return commits
+
+
+def _ref_name(top, ref, deadline):
+    """검토 기록의 항목 이름이다. 올릴 branch 의 이름을 쓴다."""
+    return ref if ref != "HEAD" else (save_work.current_branch(top, deadline) or "HEAD")
+
+
+def check_reviewed(top, feature, token, deadline):
+    """올릴 내용이 검토 화면에 보인 내용과 같으면 None 을, 아니면 needs-review 나 review-stale 을 돌려준다.
+
+    확인값이 기록과 같고, 지금 올릴 commit(합치기 commit 은 빼고)이 모두 검토한 commit 이면 같다고 본다.
+    GitHub 쪽 최신 코드를 합친 commit 은 이렇게 빠진다. 검토하지 않은 commit 이 있어도 올릴 branch 끝의 파일 내용(tree)이
+    검토할 때와 같으면 같다고 본다. 첫 업로드에서 예전 기록을 빼고 다시 만든 commit 과 fold-unpushed 로 합친 commit 이 그렇다.
+    """
+    if not token:
+        return "needs-review"
+    try:
+        ref, base = upload_range(top, feature, deadline)
+    except (RangeError, save_work.BranchChoiceError):
+        return "needs-review"
+    record = read_record(top, _ref_name(top, ref, deadline))
+    if not isinstance(record, dict) or not record.get("token"):
+        return "needs-review"
+    if record["token"] != token:
+        return "review-stale"
+    reviewed = set(record.get("commits") or [])
+    if all(item["sha"] in reviewed for item in reviewable_commits(top, ref, base, deadline)):
+        return None
+    tree = gitcmd.git(top, "rev-parse", f"{ref}^{{tree}}", deadline=deadline).strip()
+    return None if tree == record.get("tree") else "review-stale"
+
+
+def review_stop(status):
+    """check_reviewed 가 멈춘 결과의 공통 항목이다."""
+    return {"status": status, "reason": "", "message": REVIEW_MESSAGES[status], "detail": REVIEW_DETAIL}
 
 
 def _folded(body):
@@ -420,8 +459,7 @@ def _build(repo, input_path, feature, open_browser, reviews_dir, deadline):
     directory.mkdir(parents=True, exist_ok=True)
     _remove_old(directory)
     path = _save(directory, top.name, page)
-    ref_name = ref if ref != "HEAD" else (save_work.current_branch(top, deadline) or "HEAD")
-    _write_record(save_work.git_dir(top, deadline), ref_name,
+    _write_record(save_work.git_dir(top, deadline), _ref_name(top, ref, deadline),
                   {"token": token, "tree": tree, "commits": shas, "created": datetime.now().isoformat(timespec="seconds")})
     note = _open(path) if open_browser else ""
     message = MSG_CREATED if open_browser and not note else MSG_CREATED_CLOSED

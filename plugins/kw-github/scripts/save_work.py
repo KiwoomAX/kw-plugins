@@ -1819,17 +1819,22 @@ def _resume(top, full, state, deadline, progress):
 
 
 def upload(repo, task=None, title=None, close=(), resume=False, allow_other_owner=False, feature=None,
-           intake=False):
-    """승인받은 작업을 GitHub 공유 코드에 올린다. 예외를 failed 로 바꾸는 곳은 여기 하나다."""
+           intake=False, reviewed=None):
+    """승인받은 작업을 GitHub 공유 코드에 올린다. 예외를 failed 로 바꾸는 곳은 여기 하나다.
+
+    reviewed 는 review-page 가 돌려준 확인값이다. --continue 와 기능 이전(intake)은 확인하지 않는다.
+    """
     deadline = gitcmd.Deadline(INTAKE_UPLOAD_SECONDS if intake else SAVE_SECONDS)
     progress = {"top": None, "stashed": False, "merge_started": False, "pushed": False, "excluded": []}
     try:
         top = locate(Path(repo))
         if top is not None and shared_repo.repo_kind(top) == "shared":
             progress["shared"] = True
-            payload = _upload_shared(top, task, title, list(close), resume, feature, intake, deadline, progress)
+            payload = _upload_shared(top, task, title, list(close), resume, feature, intake, deadline, progress,
+                                     reviewed)
         else:
-            payload = _upload(Path(repo), task, title, list(close), resume, deadline, progress, allow_other_owner)
+            payload = _upload(Path(repo), task, title, list(close), resume, deadline, progress, allow_other_owner,
+                              reviewed)
     except UploadStop as exc:
         payload = _upload_result("failed", MSG_FAILED, str(exc), progress)
     except AuthorMissing:
@@ -1897,12 +1902,26 @@ def _restore_after_upload(progress, uploaded):
         return f"{UPLOAD_STASH} stash 를 되돌리지 못했다. git stash list 로 확인하라. {exc}"
 
 
+def unreviewed(top, feature, reviewed, deadline):
+    """올릴 내용이 검토 화면에 보인 내용과 다르면 멈출 결과를, 같으면 None 을 돌려준다. 첫 push 바로 앞에서 실행한다."""
+    import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+
+    status = review_page.check_reviewed(top, feature, reviewed, deadline)
+    return None if status is None else review_page.review_stop(status)
+
+
+def _review_stopped(top, stop, deadline, progress):
+    """upload 가 검토 확인에서 멈춘 결과다. 이어서 할 업로드가 아니므로 상태 파일을 지운다."""
+    _state_path(top, deadline).unlink(missing_ok=True)
+    return _upload_result(stop["status"], stop["message"], stop["detail"], progress)
+
+
 def _full_name(top):
     owner, name = parse_remote(origin_url(top) or "") or ("", "")
     return f"{owner}/{name}"
 
 
-def _upload(repo, task, title, close, resume, deadline, progress, allow_other_owner):
+def _upload(repo, task, title, close, resume, deadline, progress, allow_other_owner, reviewed=None):
     top = locate(repo)
     if top is None or not is_feature_repo(top):
         return _upload_result("failed", MSG_NOT_FEATURE, "표식 파일이 없는 폴더다.", progress)
@@ -1944,6 +1963,10 @@ def _upload(repo, task, title, close, resume, deadline, progress, allow_other_ow
     if not unpushed(top, deadline):
         state_path.unlink()
         return _upload_result("nothing", with_notes(MSG_NO_UPLOAD, excluded), "", progress)
+    # 남은 변경을 commit 한 뒤에 확인한다. 그 commit 도 함께 올라가기 때문이다.
+    stop = unreviewed(top, None, reviewed, deadline)
+    if stop is not None:
+        return _review_stopped(top, stop, deadline, progress)
     _stash_leftovers(top, deadline, progress)
     state["branch"] = progress["branch"] = branch
     _save_state(top, state, deadline)
@@ -1958,7 +1981,7 @@ def _upload(repo, task, title, close, resume, deadline, progress, allow_other_ow
     return _github_merge(top, full, branch, state, deadline, progress)
 
 
-def _upload_shared(top, task, title, close, resume, feature, intake, deadline, progress):
+def _upload_shared(top, task, title, close, resume, feature, intake, deadline, progress, reviewed=None):
     """공유 레포 upload 다. 그 기능의 작업 branch 를 「GitHub 에서 merge」로 올린다."""
     progress["top"] = top
     full = _full_name(top)
@@ -2012,6 +2035,10 @@ def _upload_shared(top, task, title, close, resume, feature, intake, deadline, p
         raise UploadStop(f"{feature} 기능의 작업 branch 가 없어 올릴 commit 이 없다.")
     if not _count(top, f"{REMOTE_REF}..{branch}", deadline):
         return _upload_result("nothing", with_notes(MSG_NO_UPLOAD, progress["excluded"]), "", progress)
+    # 기능 이전은 이전 절차의 확인 질문으로 승인을 받으므로 확인하지 않는다.
+    stop = None if intake else unreviewed(top, feature, reviewed, deadline)
+    if stop is not None:
+        return _review_stopped(top, stop, deadline, progress)
     _stash_leftovers(top, deadline, progress)
     if current_branch(top, deadline) != branch:
         gitcmd.git(top, "switch", "-q", branch, deadline=deadline)
@@ -2163,8 +2190,11 @@ def _after_feature_pr(top, branch, deadline, notes):
         notes.append(f"main 으로 옮겨 {branch} 를 지우지 못했다. 다음 작업 전에 처리하라. {(err or out).strip()}")
 
 
-def open_pr(repo, feature, title, body_file, allow_other_owner=False):
-    """개발자가 요청한 작업을 검토 요청(PR)으로 올린다. main 에는 merge 하지 않는다."""
+def open_pr(repo, feature, title, body_file, allow_other_owner=False, reviewed=None):
+    """개발자가 요청한 작업을 검토 요청(PR)으로 올린다. main 에는 merge 하지 않는다.
+
+    reviewed 는 review-page 가 돌려준 확인값이다. 검토한 내용과 다르면 push 하지 않는다.
+    """
     deadline = gitcmd.Deadline(SAVE_SECONDS)
     try:
         top = locate(Path(repo))
@@ -2188,6 +2218,9 @@ def open_pr(repo, feature, title, body_file, allow_other_owner=False):
         if hits:
             return _shared_failed(MSG_FAILED, f"올릴 commit 에 비밀값·데이터 파일이 있어 push 하지 않았다: {', '.join(hits)}. "
                                               "그 파일을 고치는 commit 을 저장 스크립트로 만든 뒤 다시 실행하라.")
+        stop = unreviewed(top, feature if shared else None, reviewed, deadline)
+        if stop is not None:
+            return stop
         if shared:
             _enter_shared_pr_branch(top, branch, deadline, notes)
         gitcmd.git(top, "push", "-q", "origin", branch, deadline=deadline)
@@ -2728,6 +2761,7 @@ def main(argv=None):
     upload_cmd.add_argument("--allow-other-owner", action="store_true")
     upload_cmd.add_argument("--feature", help="공유 대시보드 레포에서 올릴 기능 이름")
     upload_cmd.add_argument("--intake", action="store_true", help="kw-dashboard 기능 이전 업로드")
+    upload_cmd.add_argument("--reviewed", help="review-page 가 돌려준 확인값")
     review_cmd = sub.add_parser("review-upload", help="업로드 뒤 점검에 쓸 사실을 모은다")
     review_cmd.add_argument("--repo", required=True)
     review_cmd.add_argument("--feature", help="공유 대시보드 레포에서 올린 기능 이름")
@@ -2753,12 +2787,14 @@ def main(argv=None):
     pr_cmd.add_argument("--title", required=True)
     pr_cmd.add_argument("--body-file", required=True)
     pr_cmd.add_argument("--allow-other-owner", action="store_true")
+    pr_cmd.add_argument("--reviewed", help="review-page 가 돌려준 확인값")
     start_cmd = sub.add_parser("pr-start", help="열린 검토 요청의 branch 를 받아 옮긴다")
     start_cmd.add_argument("--repo", required=True)
     start_cmd.add_argument("--number", type=int, required=True)
     push_cmd = sub.add_parser("pr-push", help="리뷰 branch 의 commit 을 검토 요청에 올린다")
     push_cmd.add_argument("--allow-other-owner", action="store_true")
     push_cmd.add_argument("--repo", required=True)
+    push_cmd.add_argument("--reviewed", help="review-page 가 돌려준 확인값")
     merge_cmd = sub.add_parser("pr-merge", help="열린 검토 요청을 확인한 뒤 반영한다")
     merge_cmd.add_argument("--repo", required=True)
     merge_cmd.add_argument("--number", type=int, required=True)
@@ -2802,7 +2838,7 @@ def main(argv=None):
     if args.command == "pr-start":
         return _print(pr_review.pr_start(args.repo, args.number))
     if args.command == "pr-push":
-        return _print(pr_review.pr_push(args.repo, allow_other_owner=args.allow_other_owner))
+        return _print(pr_review.pr_push(args.repo, allow_other_owner=args.allow_other_owner, reviewed=args.reviewed))
     if args.command == "pr-merge":
         return _print(pr_review.pr_merge(args.repo, args.number, task=args.task, close=tuple(args.close)))
     if args.command == "pr-leave":
@@ -2820,7 +2856,7 @@ def main(argv=None):
         return _print(normalize_main(args.repo, merge_old=args.merge_old, discard_old=args.discard_old))
     if args.command == "open-pr":
         return _print(open_pr(args.repo, args.feature, args.title, args.body_file,
-                              allow_other_owner=args.allow_other_owner))
+                              allow_other_owner=args.allow_other_owner, reviewed=args.reviewed))
     if args.command == "add-copy":
         return _print(add_copy(args.repo, args.feature, args.summary))
     if args.command == "check-imports":
@@ -2835,7 +2871,8 @@ def main(argv=None):
         return _print(review_upload(args.repo, feature=args.feature, intake=args.intake))
     if args.command == "upload":
         return _print(upload(args.repo, task=args.task, title=args.title, close=args.close, resume=args.resume,
-                             allow_other_owner=args.allow_other_owner, feature=args.feature, intake=args.intake))
+                             allow_other_owner=args.allow_other_owner, feature=args.feature, intake=args.intake,
+                             reviewed=args.reviewed))
     if args.command == "commit":
         return _print(commit_work(args.repo, args.message, branch=args.branch, catch_up=args.catch_up,
                                   feature=args.feature, intake=args.intake, include_others=args.include_others,
