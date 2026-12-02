@@ -468,7 +468,7 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
     # 자동으로 정할 수 없는 조합
     if other and len(similar) > 1:
         return Verdict("calc", None, f"{'·'.join(other)} 값을 {'·'.join(a['name'] for a in similar)} 중 어느 인자에 넣을지 설명 확인")
-    # 비교 날짜처럼 역할이 다른 날짜 인자들. 한 번에 함께 채우는지, 기준일마다 다시 부르는지는 요청에 따라 다르다
+    # 비교 날짜처럼 역할이 다른 날짜 인자들. 한 번에 함께 채우는지, 기준일마다 다시 호출하는지는 요청에 따라 다르다
     dates = [a for a in rest if a["format"] == DAY]
     together = bool(days) and not periods and len(dates) > 1 and all(a["kind"] == "스칼라" for a in dates)
     given = {*sizes.counts, *([DAY] if days else []), *([MONTH] if sizes.months else [])}
@@ -508,7 +508,7 @@ def judge(q: dict, sizes: Sizes) -> Verdict:
     if other:
         notes.append(f"{other[0]} 값을 `{similar[0]['name']}`(형식 {similar[0]['format']})에 넣으면 {requests}회, 같은 값인지 설명 확인")
     if together:
-        notes.append(f"날짜 인자 {'·'.join(a['name'] for a in dates)}을 한 번에 채우면 {requests}회, 기준일마다 부르면 {requests * days}회")
+        notes.append(f"날짜 인자 {'·'.join(a['name'] for a in dates)}을 한 번에 채우면 {requests}회, 기준일마다 호출하면 {requests * days}회")
     note = ", ".join(notes)
     if requests * (days if together else 1) > MAX_REQUESTS:
         return Verdict("calc", None, note)
@@ -992,10 +992,10 @@ def _selfcheck_judge() -> None:
     # 역할이 다른 날짜 인자가 여럿이면 한 번에 채우는 횟수를 내고, 날짜마다 부르는 횟수를 함께 알린다
     d1, d2 = {**day, "name": "d1"}, {**day, "name": "d2"}
     says(q(d1, d2), "ok", 1, "d1·d2", dates=1)
-    says(q(d1, d2), "ok", 1, "기준일마다 부르면 2회", dates=2)
-    says(q(d1, d2), "ok", 1, "기준일마다 부르면 5회", days=5)
-    says(q(d1, d2), "calc", None, "기준일마다 부르면 60회", days=60)
-    says(q(d1, d2, fund), "calc", None, "한 번에 채우면 20회, 기준일마다 부르면 100회", days=5, fund_code=20)
+    says(q(d1, d2), "ok", 1, "기준일마다 호출하면 2회", dates=2)
+    says(q(d1, d2), "ok", 1, "기준일마다 호출하면 5회", days=5)
+    says(q(d1, d2), "calc", None, "기준일마다 호출하면 60회", days=60)
+    says(q(d1, d2, fund), "calc", None, "한 번에 채우면 20회, 기준일마다 호출하면 100회", days=5, fund_code=20)
     says(q(d1, d2, fund), "over", 60, fund_code=60, days=2)
     says(q(d1, arg(many, DAY, 30)), "calc", None, dates=5)
     says(q(d1, d2, period=31), "calc", None, days=5)
