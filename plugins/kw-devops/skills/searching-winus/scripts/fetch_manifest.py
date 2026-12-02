@@ -1395,7 +1395,7 @@ def at_least_one(text: str) -> int:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="DBGateway 매니페스트에서 쿼리 후보를 찾거나 고른 쿼리의 상세를 낸다.")
     p.add_argument("--table", nargs="+", action="extend", default=[], metavar="이름", help="이 테이블·뷰·함수를 쓰는 쿼리")
-    p.add_argument("--screen", default="", metavar="화면", help="화면번호나 화면명의 일부. 띄어쓰기와 순서는 보지 않는다")
+    p.add_argument("--screen", nargs="+", action="extend", default=[], metavar="화면", help="화면번호나 화면명의 일부. 띄어쓰기와 순서는 보지 않는다")
     p.add_argument("--text", nargs="+", action="extend", default=[], metavar="검색어", help="이름·설명·화면명·테이블·컬럼·인자에서 찾을 말")
     p.add_argument("--arg", nargs="+", action="extend", default=[], metavar="인자", help="이 인자 이름이나 형식을 받는 쿼리")
     p.add_argument("--detail", nargs="+", action="extend", type=int, default=[], metavar="id", help="SQL 을 뺀 상세")
@@ -1438,7 +1438,7 @@ def main() -> None:
     sizes = Sizes(parse_counts(args.count, known), args.days, args.dates, args.months)
     absent = []
     if searching:
-        print(render_groups(search(con, sizes, args.table, args.screen, args.text, args.arg), args.start))
+        print(render_groups(search(con, sizes, args.table, " ".join(args.screen), args.text, args.arg), args.start))
     elif chosen:
         found = {q["query_id"]: q for q in rows}
         absent = [i for i in chosen if i not in found]
