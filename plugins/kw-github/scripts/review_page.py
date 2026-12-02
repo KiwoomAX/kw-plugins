@@ -59,7 +59,10 @@ def upload_range(top, feature, deadline):
     if shared_repo.repo_kind(top) == "shared":
         if not feature:
             raise RangeError("공유 대시보드 레포에서는 --feature 로 기능 이름을 넘겨라.")
-        branch = save_work.feature_branch(top, feature, deadline=deadline)
+        # upload·open-pr·switch-feature 처럼 검토 요청을 기다리는 branch 는 후보에서 뺀다.
+        # record=False 라 GitHub 를 조회만 하고 branch 를 지우거나 닫힌 검토 요청 알림을 소비하지 않는다.
+        pending = save_work.pending_filter(top, deadline, record=False)["excluded"]
+        branch = save_work.feature_branch(top, feature, exclude=pending, deadline=deadline)
         if branch is None:
             raise RangeError(f"{feature} 기능의 작업 branch 가 없다.")
         return branch, save_work.REMOTE_REF
@@ -88,12 +91,13 @@ def _ref_name(top, ref, deadline):
     return ref if ref != "HEAD" else (save_work.current_branch(top, deadline) or "HEAD")
 
 
-def check_reviewed(top, feature, token, deadline):
+def check_reviewed(top, feature, token, deadline, branch=None):
     """올릴 내용이 검토 화면에 보인 내용과 같으면 None 을, 아니면 needs-review 나 review-stale 을 돌려준다.
 
     확인값이 기록과 같고, 지금 올릴 commit(합치기 commit 은 빼고)이 모두 검토한 commit 이면 같다고 본다.
     GitHub 쪽 최신 코드를 합친 commit 은 이렇게 빠진다. 검토하지 않은 commit 이 있어도 올릴 branch 끝의 파일 내용(tree)이
     검토할 때와 같으면 같다고 본다. 첫 업로드에서 예전 기록을 빼고 다시 만든 commit 과 fold-unpushed 로 합친 commit 이 그렇다.
+    branch 를 넘기면 검토 범위의 branch 가 실제로 올릴 branch 와 다를 때 needs-review 로 멈춘다.
     """
     if not token:
         return "needs-review"
@@ -101,7 +105,10 @@ def check_reviewed(top, feature, token, deadline):
         ref, base = upload_range(top, feature, deadline)
     except (RangeError, save_work.BranchChoiceError):
         return "needs-review"
-    record = read_record(top, _ref_name(top, ref, deadline))
+    name = _ref_name(top, ref, deadline)
+    if branch is not None and name != branch:
+        return "needs-review"
+    record = read_record(top, name)
     if not isinstance(record, dict) or not record.get("token"):
         return "needs-review"
     if record["token"] != token:

@@ -55,7 +55,7 @@ function Invoke-Git([string]$Dir, [string[]]$ArgList) {
 # upload merges on GitHub through the branch merge API. This harness replaces gh inside Python so the merge
 # runs against the local bare remote and no real GitHub call is made. Arguments: <scripts> <bare remote> <save_work args>.
 $GhHarness = @'
-import subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 remote = sys.argv[2]
@@ -80,6 +80,10 @@ def gh_try(*args, **kwargs):
     if args[:2] == ("api", "user"):
         return 0, "tester\n", ""
     if args[:2] == ("pr", "list"):
+        # KWGH_OPEN_HEADS 에 적은 branch 는 검토 요청이 열려 있는 것으로 답한다.
+        head = args[args.index("--head") + 1] if "--head" in args else ""
+        if head and head in os.environ.get("KWGH_OPEN_HEADS", "").split(","):
+            return 0, '[{"state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "headRefOid": "0"}]', ""
         return 0, "[]", ""
     if args[:2] == ("pr", "view"):
         return 0, '{"state": "OPEN", "headRefName": "feat/pr", "isCrossRepository": false, "url": "u"}', ""
@@ -733,7 +737,23 @@ try {
     $shared = Invoke-SaveWork $remote12 @('upload', '--repo', $repo12, '--task', '7', '--title', '펀드', '--feature', 'fund') | ConvertFrom-Json
     Assert 'shared repo upload --feature without --reviewed stops with needs-review' (
         $shared.status -eq 'needs-review' -and (Get-RemoteHeads $remote12) -notcontains 'feat/fund-tester-list')
-} finally { Remove-Item -LiteralPath $work11 -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # 검토 요청을 기다리는 branch 가 있어도 같은 기능의 새 작업 branch 를 검토하고 올릴 수 있다.
+    $env:KWGH_OPEN_HEADS = 'feat/fund-tester-list'
+    $sw12 = Invoke-SaveWork $remote12 @('switch-feature', '--repo', $repo12, '--feature', 'fund', '--summary', 'chart') | ConvertFrom-Json
+    $routerFile = Join-Path $repo12 'src/backend/features/fund/router.py'
+    [IO.File]::AppendAllText($routerFile, "# fund second`n")
+    $null = Invoke-Git $repo12 @('add', '-A'); $null = Invoke-Git $repo12 @('commit', '-q', '-m', 'fund second work')
+    $rvF = Get-Reviewed $remote12 $repo12 'origin/main..feat/fund-tester-chart' @('--feature', 'fund')
+    $second = Invoke-SaveWork $remote12 @('upload', '--repo', $repo12, '--task', '8', '--title', '펀드 둘째', '--feature', 'fund', '--reviewed', $rvF) | ConvertFrom-Json
+    Assert 'review-page and upload pick the new branch when the other branch of the feature waits for review' (
+        $sw12.branch -eq 'feat/fund-tester-chart' -and $rvF.Length -eq 12 -and $second.status -eq 'uploaded' -and
+        (Invoke-Git $remote12 @('log', '--format=%s', 'main')) -match 'fund second work' -and
+        (Invoke-Git $remote12 @('log', '--format=%s', 'main')) -notmatch '(?m)^fund work$')
+} finally {
+    Remove-Item Env:KWGH_OPEN_HEADS -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work11 -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host '--- issue ownership ---'
 # review-upload may delete issues it marks "ours", so only issues written by the current gh user count (PR #63 review).

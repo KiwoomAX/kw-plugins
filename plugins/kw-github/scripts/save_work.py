@@ -1902,11 +1902,11 @@ def _restore_after_upload(progress, uploaded):
         return f"{UPLOAD_STASH} stash 를 되돌리지 못했다. git stash list 로 확인하라. {exc}"
 
 
-def unreviewed(top, feature, reviewed, deadline):
+def unreviewed(top, feature, reviewed, deadline, branch=None):
     """올릴 내용이 검토 화면에 보인 내용과 다르면 멈출 결과를, 같으면 None 을 돌려준다. 첫 push 바로 앞에서 실행한다."""
     import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
 
-    status = review_page.check_reviewed(top, feature, reviewed, deadline)
+    status = review_page.check_reviewed(top, feature, reviewed, deadline, branch=branch)
     return None if status is None else review_page.review_stop(status)
 
 
@@ -2036,7 +2036,7 @@ def _upload_shared(top, task, title, close, resume, feature, intake, deadline, p
     if not _count(top, f"{REMOTE_REF}..{branch}", deadline):
         return _upload_result("nothing", with_notes(MSG_NO_UPLOAD, progress["excluded"]), "", progress)
     # 기능 이전은 이전 절차의 확인 질문으로 승인을 받으므로 확인하지 않는다.
-    stop = None if intake else unreviewed(top, feature, reviewed, deadline)
+    stop = None if intake else unreviewed(top, feature, reviewed, deadline, branch=branch)
     if stop is not None:
         return _review_stopped(top, stop, deadline, progress)
     _stash_leftovers(top, deadline, progress)
@@ -2218,7 +2218,7 @@ def open_pr(repo, feature, title, body_file, allow_other_owner=False, reviewed=N
         if hits:
             return _shared_failed(MSG_FAILED, f"올릴 commit 에 비밀값·데이터 파일이 있어 push 하지 않았다: {', '.join(hits)}. "
                                               "그 파일을 고치는 commit 을 저장 스크립트로 만든 뒤 다시 실행하라.")
-        stop = unreviewed(top, feature if shared else None, reviewed, deadline)
+        stop = unreviewed(top, feature if shared else None, reviewed, deadline, branch=branch)
         if stop is not None:
             return stop
         if shared:
