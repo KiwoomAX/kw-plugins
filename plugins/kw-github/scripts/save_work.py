@@ -1919,20 +1919,23 @@ def unreviewed(top, feature, reviewed, deadline, branch=None):
 
 
 def _review_snapshot(top, branch, deadline):
-    """검토 확인을 통과한 지금 올릴 commit(합치기 commit 은 뺀다)과 branch 끝의 파일 내용(tree)이다.
+    """검토 확인을 통과한 지금 올릴 commit 과 branch 끝의 파일 내용(tree)이다.
 
+    GitHub 의 코드를 들여온 합치기 commit 만 뺀다(review_page.reviewable_commits 와 같은 규칙).
     상태 파일에 적어 두고 upload --continue 가 push 하기 전에 대조한다.
     """
-    main = [f"^{REMOTE_REF}"] if _ref_exists(top, REMOTE_REF, deadline) else []
-    return {"commits": _rev_list(top, "--no-merges", branch, *main, "--", deadline=deadline),
+    import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+
+    main = [REMOTE_REF] if _ref_exists(top, REMOTE_REF, deadline) else []
+    return {"commits": review_page.review_shas(top, branch, main, deadline),
             "tree": gitcmd.git(top, "rev-parse", f"{branch}^{{tree}}", deadline=deadline).strip()}
 
 
 def _resume_unreviewed(top, branch, state, deadline):
     """upload --continue 가 올릴 내용이 검토 확인을 통과한 때와 같은지 본다. 같으면 None, 다르면 멈출 결과다.
 
-    합치기가 아닌 commit 이 모두 그때 올릴 commit 이면 같다. GitHub 최신 코드를 합치거나 충돌을 풀며 생긴 합치기 commit 과
-    GitHub main 에 이미 있는 commit 은 범위에서 빠진다. 파일 내용이 그때와 같거나 표식 파일만 다른 것도 같다고 본다
+    지금 올릴 commit 이 모두 그때 올릴 commit 이면 같다. GitHub 최신 코드를 합치거나 충돌을 풀며 생긴 합치기 commit
+    (GitHub 쪽 이름에서 닿는 부모가 있는 합치기 commit)과 GitHub main 에 이미 있는 commit 은 범위에서 빠진다. 파일 내용이 그때와 같거나 표식 파일만 다른 것도 같다고 본다
     (check_reviewed 와 같은 규칙). 기능 이전은 이전 절차의 확인 질문으로 승인을 받으므로 보지 않는다.
     """
     import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다

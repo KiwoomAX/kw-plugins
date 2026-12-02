@@ -74,7 +74,10 @@ def upload_range(top, feature, deadline):
 
 
 def reviewable_commits(top, ref, bases, deadline):
-    """ref 에서 닿고 bases 에서 닿지 않는 합치기가 아닌 commit 을 오래된 순서로 돌려준다.
+    """ref 에서 닿고 bases 에서 닿지 않는 검토할 commit 을 오래된 순서로 돌려준다.
+
+    GitHub 의 코드를 들여온 합치기 commit(exempt_merge)만 뺀다. 이 PC 에만 있는 쪽을 합친 합치기 commit 은
+    그 자체로 검토하지 않은 내용을 실을 수 있으므로 다른 commit 처럼 문장을 받고 검토한다.
 
     bases 는 기준 목록이다(None 이나 하나의 이름도 받는다). 기준이 없는 첫 업로드에서 예전 기록을 그대로 둔 폴더면,
     표식 파일을 처음 넣은 commit 보다 앞선 commit 을 맨 앞의 한 항목으로 묶는다(old 에 commit 수).
@@ -83,23 +86,56 @@ def reviewable_commits(top, ref, bases, deadline):
     old = [] if bases else _old_history(top, ref, deadline)
     commits = [old[0]] if old else []
     excludes = [f"^{base}" for base in bases] + [f"^{sha}" for sha in (old[1] if old else [])]
-    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%H%x1f%cI%x1f%s%x1f%B%x1e", ref, *excludes,
+    out = gitcmd.git(top, "log", "--reverse", "--format=%H%x1f%P%x1f%cI%x1f%s%x1f%B%x1e", ref, *excludes,
                      "--", deadline=deadline)
     for record in out.split("\x1e"):
         if not record.strip():
             continue
-        sha, when, subject, body = record.strip("\n").split("\x1f", 3)
-        status = _commit_status(top, sha, deadline)
+        sha, parents, when, subject, body = record.strip("\n").split("\x1f", 4)
+        parents = parents.split()
+        if len(parents) > 1 and exempt_merge(top, parents, deadline):
+            continue
+        status = _commit_status(top, sha, deadline, parents[0] if len(parents) > 1 else None)
         commits.append({"sha": sha, "time": when, "subject": subject, "files": [path for group in status.values()
                                                                                 for path in group],
                         "status": status, "folded": _folded(body)})
     return commits
 
 
-def _commit_status(top, sha, deadline):
-    """commit 이 바로 앞 저장 내용과 비교해 {"new", "modified", "deleted"} 로 나눈 파일 이름이다."""
+def review_shas(top, ref, bases, deadline):
+    """reviewable_commits 와 같은 규칙으로 고른 commit 번호 목록이다. 예전 기록 묶음은 만들지 않는다."""
+    bases = [bases] if isinstance(bases, str) else [base for base in bases or [] if base]
+    out = gitcmd.git(top, "log", "--format=%H %P", ref, *[f"^{base}" for base in bases], "--", deadline=deadline)
+    shas = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        sha, *parents = line.split()
+        if len(parents) > 1 and exempt_merge(top, parents, deadline):
+            continue
+        shas.append(sha)
+    return shas
+
+
+def exempt_merge(top, parents, deadline):
+    """합치기 commit 이 GitHub 의 코드를 들여온 것인가.
+
+    첫 부모가 아닌 부모가 GitHub 쪽 이름(refs/remotes/origin/*)에서 닿으면 그렇다고 본다. sync-main, upload 의 충돌 해결,
+    리뷰 branch 의 최신 main 합치기가 그렇다. 이 PC 에만 있는 쪽을 합친 commit 은 검토 대상으로 남긴다.
+    """
+    for parent in parents[1:]:
+        code, out, _ = gitcmd.git_try(top, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", parent,
+                                      "refs/remotes/origin/", deadline=deadline)
+        if code == 0 and out.strip():
+            return True
+    return False
+
+
+def _commit_status(top, sha, deadline, first_parent=None):
+    """commit 이 바로 앞 저장 내용(합치기 commit 은 첫 부모)과 비교해 {"new", "modified", "deleted"} 로 나눈 파일 이름이다."""
+    sides = [first_parent, sha] if first_parent else [sha]
     entries = gitcmd.git_z(top, "diff-tree", "-r", "--root", "--no-commit-id", "--no-renames", "--name-status", "-z",
-                           sha, deadline=deadline)
+                           *sides, deadline=deadline)
     status = {"new": [], "modified": [], "deleted": []}
     for code, path in zip(entries[0::2], entries[1::2]):
         status[{"A": "new", "D": "deleted"}.get(code[:1], "modified")].append(path)
@@ -136,8 +172,8 @@ def _ref_name(top, ref, deadline):
 def check_reviewed(top, feature, token, deadline, branch=None):
     """올릴 내용이 검토 화면에 보인 내용과 같으면 None 을, 아니면 needs-review 나 review-stale 을 돌려준다.
 
-    확인값이 기록과 같고, 지금 올릴 commit(합치기 commit 은 빼고)이 모두 검토한 commit 이면 같다고 본다.
-    GitHub 쪽 최신 코드를 합친 commit 은 이렇게 빠진다. 검토하지 않은 commit 이 있어도 올릴 branch 끝의 파일 내용(tree)이
+    확인값이 기록과 같고, 지금 올릴 commit(GitHub 의 코드를 들여온 합치기 commit 은 빼고)이 모두 검토한 commit 이면
+    같다고 본다. 이 PC 에만 있는 쪽을 합친 합치기 commit 은 빠지지 않으므로 검토 뒤에 생기면 멈춘다. 검토하지 않은 commit 이 있어도 올릴 branch 끝의 파일 내용(tree)이
     검토할 때와 같으면 같다고 본다. 첫 업로드에서 예전 기록을 빼고 다시 만든 commit 과 fold-unpushed 로 합친 commit 이 그렇다.
     표식 파일(.kiwoom-feature)만 다른 것도 같다고 본다. 첫 업로드에서 prepare-upload 가 표식에 issue·team-shared 를 적고
     upload 가 그 변경을 commit 하기 때문이다. 이 규칙은 commit 목록이 아니라 파일 내용으로 보므로 그 commit 이 검토에 없어도 통과한다.

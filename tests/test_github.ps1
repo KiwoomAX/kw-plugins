@@ -114,8 +114,9 @@ function Invoke-SaveWork([string]$Remote, [string[]]$ArgList) {
 }
 # upload·open-pr·pr-push 는 review-page 가 돌려준 확인값을 --reviewed 로 받아야 올린다(spec 2026-12-01 「승인의 유효 범위」).
 # Range 의 합치기가 아닌 commit 마다 같은 문장을 넣어 검토 화면을 만들고 확인값을 돌려준다.
+# GitHub 코드를 들여오지 않은 합치기 commit 도 문장이 필요하므로 합치기 commit 도 넣는다. 필요 없는 번호는 무시된다.
 function Get-Reviewed([string]$Remote, [string]$Dir, [string]$Range, [string[]]$Extra = @()) {
-    $shas = @((Invoke-Git $Dir @('rev-list', '--no-merges', $Range)) -split "`n" | Where-Object { $_.Trim() })
+    $shas = @((Invoke-Git $Dir @('rev-list', $Range)) -split "`n" | Where-Object { $_.Trim() })
     $changes = @{}; foreach ($s in $shas) { $changes[$s.Trim()] = '작업을 바꿨습니다.' }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-rv-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -878,6 +879,31 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $repo11 '.git/kiwoom-upload.json')))
     $null = Invoke-Git $repo11 @('switch', '-q', 'main')
     $null = & git -C $repo11 branch -q -D feat/q 2>&1  # 멈추지 않고 올라갔으면 이미 지워졌다
+
+    # 적대 검토 지적 5: GitHub 의 코드를 들여오지 않은 합치기 commit 은 검토 대상이다. 그 내용이 검토 뒤 생기면 멈춘다.
+    [IO.File]::WriteAllText((Join-Path $repo11 'm1.py'), "m = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '메뉴 추가', '--branch', 'feat/m')
+    [IO.File]::WriteAllText((Join-Path $repo11 'm2.py'), "m = 2`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo11, '--message', '메뉴 둘째')
+    $rvM = Get-Reviewed $remote11 $repo11 'origin/main..HEAD'
+    # 이 PC 에만 있는 쪽(HEAD~1)을 합치면서 검토하지 않은 파일을 함께 넣은 합치기 commit 이다.
+    [IO.File]::WriteAllText((Join-Path $repo11 'm3.py'), "m = 3`n")
+    $null = Invoke-Git $repo11 @('add', 'm3.py')
+    $treeM = (Invoke-Git $repo11 @('write-tree')).Trim()
+    $mergeM = (Invoke-Git $repo11 @('commit-tree', $treeM, '-p', 'HEAD', '-p', 'HEAD~1', '-m', 'merge side')).Trim()
+    $null = Invoke-Git $repo11 @('update-ref', 'HEAD', $mergeM)
+    $localMerge = Invoke-Upload11 @('--reviewed', $rvM)
+    Assert 'a local merge made after the review stops upload with review-stale' (
+        $localMerge.status -eq 'review-stale' -and (Get-RemoteHeads $remote11) -notcontains 'feat/m' -and
+        -not ((Invoke-Git $remote11 @('ls-tree', '--name-only', 'main')) -match 'm3\.py'))
+    $mInput = Join-Path $work11 'merge.json'
+    $mChanges = @{}
+    foreach ($s in @((Invoke-Git $repo11 @('rev-list', '--no-merges', 'origin/main..HEAD')) -split "`n" | Where-Object { $_.Trim() })) { $mChanges[$s.Trim()] = '메뉴를 바꿨습니다.' }
+    [IO.File]::WriteAllText($mInput, (@{ summary = @('s'); changes = $mChanges } | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    $mMiss = Invoke-SaveWork $remote11 @('review-page', '--repo', $repo11, '--input', $mInput, '--no-open', '--reviews-dir', (Join-Path $work11 'views')) | ConvertFrom-Json
+    Assert 'review-page asks a sentence for a local merge' ($mMiss.status -eq 'missing-changes' -and (@($mMiss.missing) -join ',') -eq $mergeM.Substring(0, 7))
+    $null = Invoke-Git $repo11 @('switch', '-q', 'main')
+    $null = & git -C $repo11 branch -q -D feat/m 2>&1
 
     # 검토 요청(PR)도 GitHub 에 올리므로 같은 확인을 한다. gh 를 부르기 전에 멈춘다.
     [IO.File]::WriteAllText((Join-Path $repo11 'e.py'), "v = 1`n")
