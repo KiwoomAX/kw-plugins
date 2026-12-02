@@ -260,6 +260,9 @@ try {
     Assert 'no notice constant in session_start.py mentions the push question section' (-not $startSource.Contains('「push 질문」'))
     $reviewFile = (Invoke-Git $repoDir @('rev-parse', '--absolute-git-dir')).Trim() + '/kw-review.json'
     [IO.File]::WriteAllText($reviewFile, '{}')
+    # 이어서 연 세션(resume)은 같은 대화이므로 그 대화에서 받은 검토 기록을 남긴다.
+    $null = Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test'; source = 'resume' } | ConvertTo-Json -Compress)
+    Assert 'the session start hook keeps the review record on resume' (Test-Path -LiteralPath $reviewFile)
     $null = Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test2' } | ConvertTo-Json -Compress)
     Assert 'the session start hook deletes the review record' (-not (Test-Path -LiteralPath $reviewFile))
     Assert 'the session start hook never pushes' ((Invoke-Git $remote @('rev-parse', 'main')).Trim() -eq $before)

@@ -330,7 +330,7 @@ def _dirty_groups(top):
 
 
 def _unpushed_quietly(top):
-    """세션 시작의 업로드 질문 판정이다. GitHub 확인(PR 상태)만 fetch 와 같은 상한 안에서 한다."""
+    """세션 시작의 올리지 않은 작업 안내를 넣을지 판정한다. GitHub 확인(PR 상태)만 fetch 와 같은 상한 안에서 한다."""
     try:
         pending = save_work.pending_filter(top, gitcmd.Deadline(SYNC_FETCH_SECONDS), strict=True, record=False)
     except save_work.GH_ERRORS:
@@ -342,15 +342,19 @@ def _unpushed_quietly(top):
 
 
 def _forget_review(top):
-    """지난 세션의 업로드 전 검토 기록(<git 폴더>/kw-review.json)을 지운다. 없거나 지울 수 없어도 훅은 계속한다."""
+    """지난 세션의 업로드 전 검토 기록(<git 폴더>/kw-review.json)을 지운다. 없거나 지울 수 없어도 훅은 계속한다.
+
+    새로 시작한 세션(startup)에서만 부른다. 이어서 연 세션(resume)은 같은 대화라 그 대화에서 받은 검토가 유효하다.
+    """
     try:
         (save_work.git_dir(top) / "kw-review.json").unlink(missing_ok=True)
     except Exception:  # noqa: BLE001 — 기록 삭제는 부가 단계다. 세션 시작 안내를 잃지 않는다
         pass
 
 
-def shared_context(top, session_id=None):
-    _forget_review(top)
+def shared_context(top, session_id=None, source="startup"):
+    if source == "startup":
+        _forget_review(top)
     # 다른 세션 확인(sync_shared)을 이 세션 표시보다 먼저 한다.
     notes = sync_shared(top, session_id)
     if session_id:
@@ -414,13 +418,14 @@ def _context_for(cwd, session_id=None, source="startup"):
     try:
         top = save_work.locate(cwd)
         if top is not None and shared_repo.repo_kind(top) == "shared":
-            return shared_context(top, session_id)
+            return shared_context(top, session_id, source)
         top = feature_top(cwd)
     except gitcmd.ToolMissing:
         return _with_rules(INSTALL_HELP.format(tool="git")) if marker_above(cwd) else None
     if top is None:
         return _guidance_for(cwd)
-    _forget_review(top)
+    if source == "startup":
+        _forget_review(top)
     if session_id:
         # 다른 세션이 작업 중이면 그 세션의 미완성 코드를 commit 하지 않도록 저장을 건너뛴다.
         busy = session_mark.others_active(top, session_id)
