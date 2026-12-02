@@ -553,10 +553,17 @@ def text_ranks(con: sqlite3.Connection, texts: list[str]) -> dict[int, tuple]:
 
 
 def screen_ranks(con: sqlite3.Connection, screen: str) -> dict[int, tuple]:
-    """화면이 등록된 쿼리가 먼저, 화면이 없는 쿼리 중 설명에 그 말이 있는 쿼리가 다음."""
-    described = ids(con, "SELECT query_id FROM query WHERE instr(upper(description), :w)"
-                         " AND query_id NOT IN (SELECT query_id FROM query_screen)", screen)
-    listed = ids(con, "SELECT query_id FROM query_screen WHERE instr(upper(system || ' ' || screen_code || ' ' || screen_name), :w)", screen)
+    """화면이 등록된 쿼리가 먼저, 화면이 없는 쿼리 중 설명에 그 말이 있는 쿼리가 다음.
+    띄어쓰기와 낱말 순서는 보지 않는다. 낱말이 모두 화면 하나(또는 설명)에 들어 있으면 찾는다."""
+    words = {f"w{n}": w.upper() for n, w in enumerate(screen.split())}
+
+    def matching(sql: str, text: str) -> set[int]:
+        found = " AND ".join(f"instr(replace({text}, ' ', ''), :{k})" for k in words)
+        return {i for (i,) in con.execute(sql.format(found), words)} if words else set()
+
+    described = matching("SELECT query_id FROM query WHERE {}"
+                         " AND query_id NOT IN (SELECT query_id FROM query_screen)", "upper(description)")
+    listed = matching("SELECT query_id FROM query_screen WHERE {}", "upper(system || '|' || screen_code || '|' || screen_name)")
     return {**{i: (1,) for i in described}, **{i: (0,) for i in listed}}
 
 
@@ -1079,6 +1086,10 @@ def _selfcheck_search() -> None:
     assert found(screen="8270") == {"후보": [2, 5, 4]} and found(screen="자금현황") == {"후보": [2, 5, 1]}
     assert found(screen="fs852001") == {"후보": [3, 5]} and found(screen="통합가계산") == {"후보": [3, 5]}
     assert found(screen="FAS 8270") == {"후보": [2, 5]}, "시스템과 화면번호를 함께 적어도 찾는다"
+    assert found(screen="자금 현황") == {"후보": [2, 5, 1]} and found(screen="자금현황 8270") == {"후보": [2, 5]}, "띄어쓰기와 순서는 보지 않는다"
+    use(_row(1, screens=[{**fas, "screen_name": "자금 현황"}]), _row(2, screens=[fas, winus]), _row(3, description="통합 가계산 8270"))
+    assert found(screen="자금현황") == {"후보": [1, 2]}, "화면 이름에 띄어쓰기가 있어도 찾는다"
+    assert found(screen="8270 통합가계산") == {"후보": [3]}, "낱말이 화면 하나에 모두 있어야 찾는다"
     # 자연어
     use(_row(1, query_name="ETF 순자산"), _row(2, description="순자산 합계"), _row(3, query_name="순자산"), _row(4, screens=[{**fas, "screen_name": "순자산현황"}]),
         _row(5, tables=["S.순자산"]), _row(6, columns=["순자산"]), _row(7, arguments=[{**fund, "note": "순자산 기준"}]),
@@ -1379,7 +1390,7 @@ def at_least_one(text: str) -> int:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="DBGateway 매니페스트에서 쿼리 후보를 찾거나 고른 쿼리의 상세를 낸다.")
     p.add_argument("--table", nargs="+", action="extend", default=[], metavar="이름", help="이 테이블·뷰·함수를 쓰는 쿼리")
-    p.add_argument("--screen", default="", metavar="화면", help="화면번호나 화면명의 일부")
+    p.add_argument("--screen", default="", metavar="화면", help="화면번호나 화면명의 일부. 띄어쓰기와 순서는 보지 않는다")
     p.add_argument("--text", nargs="+", action="extend", default=[], metavar="검색어", help="이름·설명·화면명·테이블·컬럼·인자에서 찾을 말")
     p.add_argument("--arg", nargs="+", action="extend", default=[], metavar="인자", help="이 인자 이름이나 형식을 받는 쿼리")
     p.add_argument("--detail", nargs="+", action="extend", type=int, default=[], metavar="id", help="SQL 을 뺀 상세")
