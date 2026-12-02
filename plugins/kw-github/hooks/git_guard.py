@@ -6,7 +6,8 @@
 main·master 의 이전 commit 기록을 지우는 push 와 branch·태그 삭제는 origin 이 회사 GitHub(KiwoomAX)인 모든
 레포에서 거부한다. 그 밖의 branch 는 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다
 (사용자 결정 2026-12-02). 이 형태가 아닌 강제 push 는 모두 거부한다. 기능 레포와 공유 대시보드 레포에서는
-이 형태도 saving-work 로 한다. 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다.
+이 형태도 saving-work 로 한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이
+내 이메일과 다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다.
 사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와 공유 대시보드 레포에만 설치된다.
 """
 import json
@@ -22,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 SAVE_REASON = "commit과 push는 saving-work 로 한다."
 # scripts/history_guard.py 와 같은 문장이다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
 HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
+OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
 FORCE_REASON = ("main·master 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
                 "덮어쓸 수 있다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않는다. "
@@ -128,7 +130,11 @@ def _push_target(spec):
 
 
 def _push_reason(args):
-    """git push 의 인자를 본다. 막을 이유가 없으면 None 이다.
+    return _push_check(args)[0]
+
+
+def _push_check(args):
+    """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch) 목록) 이다.
 
     기록을 지우는 옵션, 삭제, main·master·태그 덮어쓰기는 HISTORY_REASON 이다. 그 밖의 강제 push 는
     `--force-with-lease origin <branch 이름>` 형태만 통과하고, 나머지는 FORCE_REASON 이다.
@@ -141,7 +147,7 @@ def _push_reason(args):
             index += 2
             continue
         if word.startswith(PUSH_HISTORY_OPTS) or word.lstrip("+").startswith(":"):
-            return HISTORY_REASON
+            return HISTORY_REASON, []
         if word.startswith("--force-with-lease"):
             lease = True
         elif word.startswith(("--force-if-includes", "--no-force-if-includes")):
@@ -152,7 +158,7 @@ def _push_reason(args):
             tags = True
         elif word.startswith("-") and not word.startswith("--") and len(word) > 1:
             if "d" in word[1:]:
-                return HISTORY_REASON
+                return HISTORY_REASON, []
             hard = hard or "f" in word[1:]
         elif not word.startswith("-"):
             positional.append(word)
@@ -160,14 +166,30 @@ def _push_reason(args):
     refspecs = positional[1:]
     hard = hard or any(spec.startswith("+") for spec in refspecs)  # refspec 앞의 + 도 lease 검사를 끈다
     if not (lease or hard or force):
-        return None
+        return None, []
     targets = [_push_target(spec) for spec in refspecs]
     if tags or any(target in PROTECTED_BRANCHES or target.startswith(("refs/", "heads/", "tags/"))
                    for target in targets):
-        return HISTORY_REASON
+        return HISTORY_REASON, []
     if lease and not hard and targets and all(SHORT_BRANCH.match(target) for target in targets):
-        return None
-    return FORCE_REASON
+        return None, [(positional[0], spec.split(":", 1)[0], target) for spec, target in zip(refspecs, targets)]
+    return FORCE_REASON, []
+
+
+def _lease_reason(top, pushes):
+    """lease push 가 태그를 덮어쓰거나 남의 commit 을 지우면 그 이유다. 명령 글자만으로는 알 수 없어 git 에 묻는다."""
+    import gitcmd
+
+    me = gitcmd.git_try(top, "config", "user.email")[1].strip().lower()
+    for remote, source, target in pushes:
+        if gitcmd.git_try(top, "show-ref", "-q", "--verify", f"refs/tags/{target}")[0] == 0:
+            return HISTORY_REASON
+        # PC 가 아는 GitHub 의 끝에는 있고 보낼 commit 에는 없는 commit 이 지워진다.
+        code, out, _ = gitcmd.git_try(top, "log", "--format=%ae", f"refs/remotes/{remote}/{target}",
+                                      "--not", source, "--")
+        if code == 0 and any(line.strip().lower() != me for line in out.splitlines()):
+            return OTHERS_REASON
+    return None
 
 
 def _history_git_reason(words):
@@ -323,9 +345,9 @@ def anywhere_reason(command):
     return None
 
 
-def blocked_commands(command, cwd):
-    """기능 레포에서 막을 명령마다 (막을 이유, 그 명령이 실행되는 폴더) 를 돌려준다. git 을 부르지 않는다."""
-    found, here = [], Path(cwd)
+def _commands(command, cwd):
+    """명령 조각마다 (낱말, 실행되는 폴더) 를 돌려준다. cd 로 바뀌는 폴더를 따라간다."""
+    here = Path(cwd)
     for words in segments(command):
         words = _strip_assignments(words)
         if not words:
@@ -334,6 +356,31 @@ def blocked_commands(command, cwd):
         if target is not None:
             here = _resolve(here, target)
             continue
+        yield words, here
+
+
+def lease_pushes(command, cwd):
+    """통과시킬 lease push 마다 (실행되는 폴더, (원격, 보낼 ref, 덮어쓸 branch) 목록) 을 돌려준다."""
+    found = []
+    for words, here in _commands(command, cwd):
+        if _program(words[0]) != "git":
+            continue
+        index = 1
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in GIT_VALUE_OPTS else 1
+        if words[index:index + 1] != ["push"]:
+            continue
+        pushes = _push_check(words[index + 1:])[1]
+        workdir = _git_reason(words)[1]
+        if pushes:
+            found.append((_resolve(here, workdir) if workdir else here, pushes))
+    return found
+
+
+def blocked_commands(command, cwd):
+    """기능 레포에서 막을 명령마다 (막을 이유, 그 명령이 실행되는 폴더) 를 돌려준다. git 을 부르지 않는다."""
+    found = []
+    for words, here in _commands(command, cwd):
         program = _program(words[0])
         if program == "git":
             reason, workdir = _git_reason(words)
@@ -383,7 +430,8 @@ def main():
             _deny(anywhere)
             return 0
         found = blocked_commands(command, payload.get("cwd") or os.getcwd())
-        if not found:
+        leases = lease_pushes(command, payload.get("cwd") or os.getcwd())
+        if not found and not leases:
             return 0
         import gitcmd
         import save_work
@@ -404,6 +452,15 @@ def main():
                 reason = SAVE_REASON  # 이 레포에서는 lease 형태도 saving-work 로만 올린다
             if (reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top)) or \
                     saving_only:
+                _deny(reason)
+                return 0
+        for where, pushes in leases:
+            try:
+                top = save_work.locate(where)
+            except gitcmd.ToolMissing:
+                return 0
+            reason = top and shared_repo.is_kiwoomax(top) and _lease_reason(top, pushes)
+            if reason:
                 _deny(reason)
                 return 0
     except Exception as exc:  # noqa: BLE001 — 판단하지 못하면 통과시키지 않는다
