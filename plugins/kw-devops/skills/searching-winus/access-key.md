@@ -14,7 +14,7 @@
 
    ```
    접근 키 발급:
-   http://192.7.9.45:3000/#access-key
+   http://192.7.9.45/ax/access-key
 
    초기 비밀번호 안내(처음 로그인할 때만):
    https://app.notion.com/p/WINUS-FAS-OMS-IIS-402c141487b880cf90f7d5a9fe425952
