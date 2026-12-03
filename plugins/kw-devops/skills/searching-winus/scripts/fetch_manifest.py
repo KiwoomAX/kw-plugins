@@ -36,7 +36,7 @@ from pathlib import Path
 
 GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
 KEY_ENV = "KIWOOM_ACCESS_KEY"
-KEY_PAGE = "http://192.7.9.45:3000/#access-key"
+KEY_PAGE = "http://192.7.9.45/ax/access-key"
 # 발급 · 등록 순서. managing-sandbox 도 이 종료 문구를 쓰므로 어느 스킬의 문서인지 경로로 알린다.
 KEY_STEPS = Path(__file__).resolve().parent.parent / "access-key.md"
 # 모든 쿼리의 상세를 한 번에 주는 전체 매니페스트다(Kiwoom-DBgateway ADR-0083).

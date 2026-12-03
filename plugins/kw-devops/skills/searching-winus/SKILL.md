@@ -190,7 +190,7 @@ import time
 import httpx
 
 GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
-KEY_PAGE = "http://192.7.9.45:3000/#access-key"
+KEY_PAGE = "http://192.7.9.45/ax/access-key"
 # 키 원문은 코드에 적지 않고 환경 변수로만 받는다. 앞뒤 공백·줄바꿈이 섞이면 헤더가 깨지므로 제거한다.
 ACCESS_KEY = os.environ.get("KIWOOM_ACCESS_KEY", "").strip()
 if not ACCESS_KEY:
