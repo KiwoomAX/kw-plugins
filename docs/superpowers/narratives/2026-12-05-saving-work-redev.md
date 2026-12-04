@@ -21,7 +21,7 @@
 
 출발점 브랜치 기준으로 확인했다.
 
-1. **대상이 개발자다.** 두 스킬 설명(`saving-work`, `starting-feature-repo`)과 `plugin.json`·`marketplace.json` 의 kw-github 설명이 「사내 개발자」를 대상으로 적혀 있다. 세션 시작 안내(`hooks/session_start.py` 의 `START_NOTE`)와 사내 공통 지침 원본(`plugins/kw-control-tower/templates/claude-md-ko.md`, 각 PC 의 `~/.claude/kw-ax/claude-md-ko.md` 로 복사됨)은 「기능·앱·화면·스크립트 코드」를 만들 때만 등록을 권한다.
+1. **대상이 개발자다.** 두 스킬 설명(`saving-work`, `starting-feature-repo`)과 `plugin.json`·`marketplace.json` 의 kw-github 설명이 「사내 개발자」를 대상으로 적혀 있다. 세션 시작 안내(`hooks/session_start.py` 의 `START_NOTE`)와 사내 공통 지침 원본(`plugins/kw-control-tower/templates/claude-md-ko.md`, 각 PC 의 `~/.claude/kw-ax/claude-md-ko.md` 로 복사됨)도 「개발자」·「회사 기능」 표현을 쓴다. 등록 대상(기능·앱·화면·스크립트 코드)은 그대로 둔다.
 2. **유도가 아니라 강제다.** Claude 훅(`hooks/git_guard.py`)이 기능 레포와 공유 대시보드 레포에서 직접 `git commit`·`git push` 와 `gh` 의 push 를 거부한다. 사용자 기준(「saving-work 가 모든 시나리오를 처리할 수 있으면 막아도 되고, 그렇지 않다면, 막지는 말아야」)에 따르면 거부할 수 없다. 저장 스크립트가 처리하지 못하는 시나리오가 확인됐기 때문이다.
    - 별도 작업 공간(git worktree) 두 곳 이상: 둘째 작업 공간의 commit 이 다른 작업 공간의 브랜치로 옮기다 「already used by worktree」로 실패한다(2026-12-04 재현). 수정 commit 은 가져왔고 시험으로 확인해야 한다.
    - 브랜치 합치기: 스킬이 `git merge` 로 합치지 말라고 안내하고 저장 스크립트에 합치기 명령이 없다.
@@ -33,7 +33,7 @@
 
 saving-work 를 **비개발자의 작업을 KiwoomAX 저장소에 자연스럽게 남기는 도우미**로 다시 정의한다.
 
-- 등록: 비개발자가 무언가를 만들기 시작하면(코드·스크립트·자동화 파일과 그 설명 문서) 세션 시작 안내와 사내 공통 지침이 작업 폴더 등록을 먼저 하게 한다. 데이터 파일·비밀값은 지금처럼 저장 스크립트가 빼고 올린다.
+- 등록: 비개발자가 코드(기능·앱·화면·스크립트)를 만들기 시작하면 세션 시작 안내와 사내 공통 지침이 작업 폴더 등록을 먼저 하게 한다. 등록 대상은 지금처럼 코드로 둔다(사용자 원문, 2026-12-05: 「아냐 그래도 등록 대상은 코드로 하자」). 데이터 파일·비밀값은 지금처럼 저장 스크립트가 빼고 올린다.
 - commit: 지금처럼 작업 단위가 끝나면 묻지 않고 한다.
 - 업로드: 출발점 브랜치의 방식(한 줄 안내, 요청 시 검토 화면, 확인 뒤 업로드)을 유지한다.
 - 강제 해제: 직접 `git commit`·`git push` 거부를 없애고, 회사 저장소의 기록을 지우는 push·남의 commit 덮어쓰기·태그 삭제 차단과 `gh pr merge` 판정은 남긴다. 저장 스크립트는 권장 경로로 안내한다.
@@ -56,5 +56,5 @@ saving-work 를 **비개발자의 작업을 KiwoomAX 저장소에 자연스럽�
 - **worktree**(B): 저장 스크립트가 연결된 작업 공간에서 자기 브랜치만 후보로 삼아, 작업 공간 둘 이상이 각자 commit 한다. 가져온 수정 commit 을 시험으로 확인하고 부족하면 고친다. 파일: `plugins/kw-github/scripts/save_work.py`, `tests/test_github.ps1#작업 공간`.
 - **guard**(B): Claude 훅에서 직접 commit·push 거부를 없애고 기록 삭제·덮어쓰기·태그 삭제 차단과 `gh pr merge` 판정은 남긴다. 세션 시작 훅이 거부를 전제로 한 문장이 있으면 함께 고친다. 파일: `plugins/kw-github/hooks/git_guard.py`, `plugins/kw-github/hooks/session_start.py`, `tests/test_github.ps1#가드`.
 - **docs**(C): 스킬·설명·용어 문서를 도우미 정체성(대상 비개발자 사무직, 목적 KiwoomAX 등록과 자연스러운 업로드)에 맞추고, 직접 commit·push 거부 문장을 권장 경로 문장으로 바꾸고, 개발자용 절차를 참조 문서로 옮긴다. 파일: `plugins/kw-github/skills/saving-work/SKILL.md`, `plugins/kw-github/skills/saving-work/references/*`, `plugins/kw-github/skills/starting-feature-repo/SKILL.md`, `plugins/kw-github/git_terms.md`, `plugins/kw-github/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json#kw-github 설명`.
-- **tower**(C): 사내 공통 지침 원본의 kw-github 문장을 새 정체성에 맞춘다. 파일: `plugins/kw-control-tower/templates/claude-md-ko.md`.
+- **tower**(C): 사내 공통 지침 원본의 kw-github 문장을 새 정체성(비개발자 대상, 코드 등록, 묻지 않는 commit, 검토 화면 확인 뒤 업로드)에 맞춘다. 파일: `plugins/kw-control-tower/templates/claude-md-ko.md`.
 - **integrate**(C, 메인 세션): 구간 결과를 이 작업 브랜치에 모으고 `tests/test_github.ps1`·`tests/test_control_tower.ps1` 전체 실행, 업로드(PR). 병합은 사용자가 한다. 파일: 없음(구간 결과 합치기의 충돌 해결만).
