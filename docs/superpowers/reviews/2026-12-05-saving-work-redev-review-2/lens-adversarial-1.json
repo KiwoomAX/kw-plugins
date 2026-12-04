@@ -1,0 +1,36 @@
+{
+ "lens": "lens-adversarial",
+ "target": "docs/superpowers/plans/2026-12-05-saving-work-redev-code.md",
+ "issues": [
+  {
+   "claim": "일반 push 거부 전달 방법 없음"
+  },
+  {
+   "claim": "회사 밖 origin 기능 레포 lease push 의 남의 commit 검사 없음"
+  },
+  {
+   "claim": "GH_WRITE_REASON 범위 확대"
+  },
+  {
+   "claim": "FORCE·lease 단언 없음"
+  },
+  {
+   "claim": "spec 오류 처리와 기존 시험 상충"
+  },
+  {
+   "claim": "--branch 무시 조건 모호"
+  },
+  {
+   "claim": "두 해시 표기"
+  },
+  {
+   "claim": "Task 2·3 git add 없음"
+  },
+  {
+   "claim": "세션 시작 안내가 가리키는 파일 존재 시험 없음"
+  },
+  {
+   "claim": "두 계획이 test_github.ps1 을 함께 고침"
+  }
+ ]
+}

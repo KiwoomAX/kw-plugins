@@ -1,0 +1,27 @@
+{
+ "lens": "lens-adversarial",
+ "target": "docs/superpowers/plans/2026-12-05-saving-work-redev-docs.md",
+ "issues": [
+  {
+   "claim": "옮긴 파일 사이 위/아래 참조 끊김"
+  },
+  {
+   "claim": "issues.md·pull-request.md Read 조건 없음"
+  },
+  {
+   "claim": "검색어가 하위 절·명령 의존을 놓침"
+  },
+  {
+   "claim": "pull-request.md·issues.md 절 제목 단언 없음"
+  },
+  {
+   "claim": "시험 파일 소유 규칙 상충"
+  },
+  {
+   "claim": "Task 2 바꿀 원문이 대상 파일에 없음"
+  },
+  {
+   "claim": "작업 단위·기능 단위 이름 상충"
+  }
+ ]
+}

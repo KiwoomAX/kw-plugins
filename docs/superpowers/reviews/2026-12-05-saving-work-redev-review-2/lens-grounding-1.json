@@ -1,0 +1,18 @@
+{
+ "lens": "lens-grounding",
+ "target": "docs/superpowers/plans/2026-12-05-saving-work-redev-code.md",
+ "issues": [
+  {
+   "claim": "일반 push 가 found 에 들어가지 않아 _push_blocked_here 판정에 닿지 못함"
+  },
+  {
+   "claim": "GH_WRITE_REASON 범위를 KiwoomAX 전체로 넓힘(지금은 saving_only 만)"
+  },
+  {
+   "claim": "회사 밖 origin 기능 레포 gh pr merge 단언 없음"
+  },
+  {
+   "claim": "FORCE_REASON 을 내는 명령 단언 없음"
+  }
+ ]
+}

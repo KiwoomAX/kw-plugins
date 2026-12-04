@@ -50,7 +50,7 @@
 - `hooks/git_guard.py` 에서 `SAVE_REASON` 을 내는 판정 중 `git commit`·`git push`(236행 부근)와 저장 전용 레포에서 강제 push 를 `SAVE_REASON` 으로 바꾸는 처리(456행 부근)를 없앤다. 강제 push 는 KiwoomAX 레포와 같은 `FORCE_REASON`·lease 규칙을 받는다.
 - 남기는 판정: `gh repo create --push`, `gh api repos/...` 쓰기(이슈 제외). 회사 밖 계정에 레포를 만들어 올리거나 공개 설정을 바꾸는 요청은 되돌릴 수 없어 저장 스크립트의 회사 밖 업로드 동의(`other-owner`) 절차로만 한다. 거부 문구는 「GitHub 저장소 만들기와 설정 변경은 saving-work 로 한다.」처럼 commit·push 를 말하지 않게 바꾼다.
 - 남기는 판정: `HISTORY_REASON`(기록 삭제·main/master·태그 덮어쓰기·ref 삭제), `OTHERS_REASON`(남의 commit 덮어쓰기), `FORCE_REASON`(lease 형태가 아닌 강제 push), `PR_MERGE_REASON`(`gh pr merge`·merge API). 지금처럼 KiwoomAX 레포와 저장 전용 레포(기능 레포·지원 구조 공유 대시보드, origin 이 KiwoomAX 밖이어도)에 적용한다.
-- 지원 구조 공유 대시보드 레포의 직접 `git push`: **사용자 결정 대기.** 권장안은 공유 대시보드에서는 직접 push 거부를 유지하고 commit 만 푸는 것이다. 직접 push 가 셀프 리뷰·import 확인·검토 화면을 거치지 않고 공유 main 에 반영되어 다른 사람의 기능을 깨뜨릴 수 있기 때문이다. 답이 오기 전에는 권장안으로 설계하고 시니어에게 이 판정을 한 곳(함수 하나)에 두게 한다.
+- 지원 구조 공유 대시보드 레포에서는 직접 `git push` 거부를 유지하고 직접 commit 만 허용한다(사용자 결정 2026-12-05, 원문 「권장안대로」). 직접 push 가 셀프 리뷰·import 확인·검토 화면을 거치지 않고 공유 main 에 반영되어 다른 사람의 기능을 깨뜨릴 수 있기 때문이다. 이 판정은 함수 하나에 둔다.
 - 모듈 설명(파일 첫 docstring)을 새 판정에 맞게 고친다.
 - `hooks/session_start.py`: 거부를 전제로 한 문장은 없다(근거 대조 확인). 대신 docs 구간이 옮기는 절을 이름으로 가리키는 문장(`SHARED_UNPUSHED_NOTE` 의 「공유 대시보드 레포」의 「올리기 흐름」, `PR_BRANCH_NOTE` 의 「PR 추가 수정」)을 새 위치로 고친다. 새 위치: 공유 대시보드 절은 `skills/saving-work/references/shared-dashboard.md`, 검토 요청 절은 `skills/saving-work/references/pull-request.md`. 절 이름은 그대로 둔다.
 - 시험: 기능 레포에서 `git commit`·`git push` 통과(기존 단언 「the guard denies a direct git push in a feature folder」는 통과로 뒤집는다), 기록 삭제 push 거부 유지, `gh pr merge` 거부 유지, `gh repo create --push` 거부 유지, 공유 대시보드 직접 push 는 결정대로.
@@ -61,12 +61,12 @@
 - 경로 문장: 「commit 과 push 는 언제나 save_work.py 로 한다 … 가드 훅도 거부한다」 → 「commit 과 업로드는 저장 스크립트로 한다. 저장 스크립트만 비밀값·데이터 파일을 검사하고 검토 화면 확인 여부를 확인하기 때문이다. 저장 스크립트가 처리하지 못하는 상황(사본 작업 폴더의 branch 합치기, 저장 스크립트 오류 등)에서는 git 을 직접 써도 되지만 GitHub 업로드는 언제나 검토 화면 확인 뒤 저장 스크립트로 한다.」 `gh pr merge` 를 저장 가드가 거부한다는 문장은 사실이므로 둔다.
 - 「결과 처리」 절의 「branch 를 `git merge` 로 합치거나 지우지 않는다」는 「개발자 작업 branch 를 임의로 합치거나 지우지 않는다. 사본 작업 폴더의 branch 를 합치는 일처럼 저장 스크립트가 처리하지 못하는 합치기만 git 으로 한다」로 바꾼다.
 - 본문 분리: `SKILL.md` 에 남길 절은 소개, commit, 결과 처리, commit 명의, 업로드 전 검토, push 절차, 기본 branch 맞추기, AX팀 변경 반영, 작업 이슈(push 절차 3·4단계가 필요로 함), 남은 임시 보관(세션 시작 훅이 가리킴). 옮길 절은 기능 이슈에 남기는 기록(→ `references/issues.md`), 검토 요청·검토 요청 반영·PR 추가 수정(→ `references/pull-request.md`, 기존 `references/pr-edit.md` 는 그대로 두고 새 파일에서 가리킴), 공유 대시보드 레포 전체(→ `references/shared-dashboard.md`). 세션 시작 훅이 가리키는 절 이름은 바꾸지 않는다(새 위치는 guard 구간이 훅 문장에 반영). 남는 본문에서 옮긴 절을 가리키는 곳은 「`${CLAUDE_PLUGIN_ROOT}/skills/saving-work/references/<파일>` 를 Read 해 따른다」로 잇는다. 공유 대시보드 레포에서 작업할 때는 본문 첫머리에서 그 참조 문서를 먼저 읽게 한다.
-- 문장 내용은 옮기기만 하고 바꾸지 않는다(정체성 문장, 경로 문장, `git merge` 문장 제외). `tests/test_github.ps1` 이 스킬 문서 문장을 검사하면 그 시험이 가리키는 파일을 새 위치로 고친다(시험 파일은 docs 구간 소유가 아니므로 필요하면 메인 세션에 알린다).
+- 문장 내용은 옮기기만 하고 바꾸지 않는다(정체성 문장, 경로 문장, `git merge` 문장, 절을 옮겨 파일이 갈라진 「위/아래 「…」」 참조 제외). 옮긴 절은 본문의 조건 문장(버그·이슈 기록, 검토 요청, 공유 대시보드)에서 Read 로 잇는다. `tests/test_github.ps1` 은 구간마다 고칠 절을 나눠 소유한다: docs 는 「--- skills ---」 절, guard 는 「--- guard ---」·「--- shared dashboard repo ---」 절, worktree 는 「--- subagent work folders ---」 절.
 - `starting-feature-repo/SKILL.md`·`git_terms.md`·`plugin.json`·`marketplace.json` 의 kw-github 설명도 대상 표현을 맞춘다. 저장소 `docs/style-guide.md` 를 따른다.
 
 ### tower — 사내 공통 지침
 
-- `plugins/kw-control-tower/templates/claude-md-ko.md` 의 kw-github 문단을 바꾼다: 코드를 새로 만들거나 고칠 때 `starting-feature-repo` 로 작업 폴더를 등록하고, 작업 단위마다 `saving-work` 로 묻지 않고 commit 하고, 업로드는 사용자가 올려 달라고 할 때 검토 화면으로 확인받은 뒤 한다.
+- `plugins/kw-control-tower/templates/claude-md-ko.md` 의 kw-github 문단을 바꾼다: 코드를 새로 만들거나 고칠 때 `starting-feature-repo` 로 작업 폴더를 등록하고, 기능 단위마다 `saving-work` 로 묻지 않고 commit 하고, 업로드는 사용자가 올려 달라고 할 때 검토 화면으로 확인받은 뒤 한다.
 - 이미 다른 저장소에서 작업 중일 때의 문단은 유지한다.
 
 ### integrate — 메인 세션
@@ -78,7 +78,7 @@
 
 - 비밀값: 시험에 실제 토큰을 넣지 않는다. 가짜 값은 실행 때 만든다. 직접 commit·push 는 commit 때 검사를 생략하므로(감수하는 손실), 업로드 전 검사(검토 화면 점검, `upload` 검사, pre-push 훅)는 그대로 두고 스킬은 업로드를 저장 스크립트로 하라고 적는다.
 - 권한·승인: 저장소 밖으로 나가는 행동은 integrate 의 push·PR 뿐이고 사용자 승인을 받는다.
-- 오류 처리: Claude 훅은 판단하지 못하면 거부하는 지금 규칙(`저장 가드가 판단하지 못해 막았다`)을 유지한다. 사본 작업 폴더 수정 뒤에도 저장 스크립트는 기존 결과 형식(`status`·`message`·`detail`)만 쓴다. 다른 폴더가 쓰는 branch 만 남아 고를 branch 가 없으면 새 작업 branch 를 만들고, 만들 수 없으면 `failed` 와 그 이유를 `detail` 에 낸다.
+- 오류 처리: Claude 훅은 판단하지 못하면 거부하는 지금 규칙(`저장 가드가 판단하지 못해 막았다`)을 유지한다. 사본 작업 폴더 수정 뒤에도 저장 스크립트는 기존 결과 형식(`status`·`message`·`detail`)만 쓴다. 사본 작업 폴더가 이미 작업 branch 에 있으면 `--branch` 를 무시하고 그 branch 에 commit 하고, `worktree-agent-` branch 에 있으면 `--branch` 이름으로 새 작업 branch 를 만든다. 그 이름을 다른 폴더가 쓰고 있으면 `failed` 와 이유를 `detail` 에 낸다(기존 시험이 정한 동작).
 - 성능·자원: 훅 판정이 줄어들 뿐 추가 git 실행은 없다.
 - 되돌리기: 모든 변경은 이 작업 브랜치의 commit 이고 병합 전까지 사내 PC 에 영향이 없다.
 - 사용자 결정 아닌 제약: Windows PowerShell 5·7 전제(저장소 `CLAUDE.md`), 저장소 문구 규칙(`docs/style-guide.md`), 플러그인 버전 번호 없음(`plugin.json`), 시니어 2명·시니어당 워커 1명(MCP 기본값).
@@ -87,6 +87,6 @@
 
 - 작업 공간 실패 2건의 원인과 고치는 방법.
 
-리뷰 기록은 `docs/superpowers/reviews/2026-12-05-saving-work-redev-review.md` 에 있다. 반영한 지적은 범위를 줄이거나(회사 밖 레포 생성 거부 유지) 문장·절 위치를 정한 것이라 설계를 다시 틀리게 만들 지적이 남지 않아, 다시 리뷰하지 않는다. 공유 대시보드 직접 push 는 사용자 결정을 기다린다.
+리뷰 기록은 `docs/superpowers/reviews/2026-12-05-saving-work-redev-review.md` 에 있다. 반영한 지적은 범위를 줄이거나(회사 밖 레포 생성 거부 유지) 문장·절 위치를 정한 것이라 설계를 다시 틀리게 만들 지적이 남지 않아, 다시 리뷰하지 않는다. 공유 대시보드 직접 push 는 사용자가 거부 유지로 정했다(2026-12-05).
 
-<!-- spec-review: escalated -->
+<!-- spec-review: passed -->
