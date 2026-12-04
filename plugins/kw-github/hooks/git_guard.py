@@ -6,11 +6,13 @@
 레포에서만 직접 push 를 거부하고(사용자 결정 2026-12-05), 직접 commit 은 거기서도 허용한다.
 main·master 의 이전 commit 기록을 지우는 push 와 branch·태그 삭제는 origin 이 회사 GitHub(KiwoomAX)인 모든
 레포에서 거부한다. 그 밖의 branch 는 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다
-(사용자 결정 2026-12-02). 이 형태가 아닌 강제 push 는 모두 거부한다. 기능 레포와 공유 대시보드 레포에서는
-이 형태도 saving-work 로 한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이
-내 이메일과 다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 회사 GitHub 의 ref 를 지우거나 바꾸는 gh
-명령은 폴더와 무관하게 거부한다. 사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와 공유 대시보드 레포에만
-설치된다.
+(사용자 결정 2026-12-02). 이 형태가 아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고,
+공유 대시보드 레포에서는 다른 push 와 같이 거부한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질
+commit 중 작성자 이메일이 내 이메일과 다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 기록 삭제·강제
+push·검토 요청 merge 거부는 origin 이 회사 GitHub 가 아니어도 저장 전용 레포(기능 레포와 지원 구조의 공유
+대시보드 레포)에 적용한다. gh 로 저장소를 만들거나 설정을 바꾸는 명령도 저장 전용 레포에서 거부한다.
+회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 사람의 터미널은 pre-push 훅이
+맡고, 그 훅은 기능 레포와 공유 대시보드 레포에만 설치된다.
 """
 import json
 import os
@@ -282,7 +284,7 @@ def _gh_api_call(words):
 
 
 def _gh_reason(words):
-    """gh 명령 한 조각을 본다. 기능 레포에서 막을 이유를 돌려준다."""
+    """gh 명령 한 조각을 본다. 저장 전용 레포에서 막을 이유를 돌려준다."""
     if _pr_merge_repo(words) == "":
         return PR_MERGE_REASON  # 레포를 적지 않으면 지금 폴더의 레포를 merge 한다
     if len(words) > 1 and words[1] == "api":
@@ -478,7 +480,8 @@ def main():
                     _deny(reason)
                     return 0
                 continue
-            if (reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top)) or                     _saving_only(top):
+            if ((reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top))
+                    or _saving_only(top)):
                 _deny(reason)
                 return 0
         for where, pushes in leases:
