@@ -76,10 +76,10 @@
 
 ## 공통 사항
 
-- 비밀값: 시험에 실제 토큰을 넣지 않는다. 가짜 값은 실행 때 만든다. 직접 commit·push 는 commit 때 검사를 생략하므로(감수하는 손실), 업로드 전 검사(검토 화면 점검, `upload` 검사, pre-push 훅)는 그대로 두고 스킬은 업로드를 저장 스크립트로 하라고 적는다.
+- 비밀값: 시험에 실제 토큰을 넣지 않는다. 가짜 값은 실행 때 만든다. 직접 commit·push 는 commit 때 검사를 생략하므로(감수하는 손실), 업로드 전 검사(검토 화면 점검, `upload` 검사, pre-push 훅)는 그대로 두고 스킬은 업로드를 저장 스크립트로 하라고 적는다. 직접 commit 한 내용도 업로드 때 검사되는지는 기존 시험 「a secret in the upload is found and warned in the conclusion」(검토 화면 점검)과 `upload` 검사 시험이 그대로 통과하는지로 확인한다.
 - 권한·승인: 저장소 밖으로 나가는 행동은 integrate 의 push·PR 뿐이고 사용자 승인을 받는다.
 - 오류 처리: Claude 훅은 판단하지 못하면 거부하는 지금 규칙(`저장 가드가 판단하지 못해 막았다`)을 유지한다. 사본 작업 폴더 수정 뒤에도 저장 스크립트는 기존 결과 형식(`status`·`message`·`detail`)만 쓴다. 사본 작업 폴더가 이미 작업 branch 에 있으면 `--branch` 를 무시하고 그 branch 에 commit 하고, `worktree-agent-` branch 에 있으면 `--branch` 이름으로 새 작업 branch 를 만든다. 그 이름을 다른 폴더가 쓰고 있으면 `failed` 와 이유를 `detail` 에 낸다(기존 시험이 정한 동작).
-- 성능·자원: 훅 판정이 줄어들 뿐 추가 git 실행은 없다.
+- 성능·자원: commit·일반 push 판정에서 git 실행이 줄어든다. 늘어나는 곳은 origin 이 KiwoomAX 밖인 저장 전용 레포의 lease push(남의 commit 검사로 로컬 git 몇 번)와 push 마다 공유 대시보드 여부 확인(`shared_repo.repo_kind`·`supported`, 지금도 저장 전용 판정에 쓰는 호출)이다. 지금도 같은 레포 판정을 하므로 감수한다.
 - 되돌리기: 모든 변경은 이 작업 브랜치의 commit 이고 병합 전까지 사내 PC 에 영향이 없다.
 - 사용자 결정 아닌 제약: Windows PowerShell 5·7 전제(저장소 `CLAUDE.md`), 저장소 문구 규칙(`docs/style-guide.md`), 플러그인 버전 번호 없음(`plugin.json`), 시니어 2명·시니어당 워커 1명(MCP 기본값).
 
