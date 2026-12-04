@@ -26,7 +26,7 @@ description: 사내 개발자용 기능 레포(최상위 폴더에 .kiwoom-featu
    python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" commit --repo "<작업 폴더>" --message "<한 줄 설명>" --branch <종류>/<영문 요약>
    ```
 
-   `--branch` 는 새 작업 branch가 필요할 때 쓰는 이름이고, 형식은 저장 스크립트가 검사해 틀리면 알려 준다. 이미 이어 쓸 작업 branch가 있으면 스크립트가 그 branch를 쓰고 `--branch` 는 무시한다. 첫 commit 은 `main` 에 들어간다.
+   `--branch` 는 새 작업 branch가 필요할 때 쓰는 이름이고, 형식은 저장 스크립트가 검사해 틀리면 알려 준다. 이미 이어 쓸 작업 branch가 있으면 스크립트가 그 branch를 쓰고 `--branch` 는 무시한다. 첫 commit 은 `main` 에 들어간다. 서브에이전트의 사본 작업 폴더(branch 이름이 `worktree-agent-` 로 시작)에서는 그 폴더의 branch 만 이어 쓰고, 처음 commit 할 때 `--branch` 이름으로 새 작업 branch 를 만든다. 다른 작업 폴더가 쓰는 이름은 쓸 수 없으므로 서브에이전트마다 다른 이름을 넘긴다.
 
 4. 결과를 「결과 처리」 절에 따라 처리한다. 결과의 `unpushed` 가 참이어도 올릴지 묻지 않는다. 올리기 전 확인은 개발자가 올려 달라고 할 때 「업로드 전 검토」 절대로 한 번 한다.
 

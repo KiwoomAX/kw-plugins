@@ -315,6 +315,62 @@ try {
     Assert 'the other work branch stays on this PC' ((Invoke-Git $repo2 @('branch', '--list')) -match 'feat/b')
 } finally { Remove-Item -LiteralPath $work2 -Recurse -Force -ErrorAction SilentlyContinue }
 
+Write-Host '--- subagent work folders ---'
+# Claude Code subagents work in linked work folders on a worktree-agent-<id> branch. commit there makes the
+# work branch in place and looks only at that folder's branch (reported 2026-12-04).
+$work6   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$repo6   = Join-Path $work6 'repo'
+$remote6 = Join-Path $work6 'remote.git'
+New-Item -ItemType Directory -Path $repo6 | Out-Null
+try {
+    $null = Invoke-Git $work6 @('init', '-q', '--bare', '-b', 'main', $remote6)
+    $null = Invoke-Git $repo6 @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo6 (@('config') + $kv) }
+    $url6 = 'https://github.com/KiwoomAX/kwgh-agent.git'
+    $null = Invoke-Git $repo6 @('remote', 'add', 'origin', $url6)
+    $null = Invoke-Git $repo6 @('config', "url.$($remote6.Replace('\', '/')).insteadOf", $url6)
+    [IO.File]::WriteAllText((Join-Path $repo6 '.kiwoom-feature'), "name=kwgh-agent`ntitle=시험`nissue=1`n")
+    [IO.File]::WriteAllText((Join-Path $repo6 'a.py'), "x = 1`n")
+    $null = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo6, '--message', '작업 폴더 준비')
+    $null = Invoke-Git $repo6 @('push', '-q', '-u', 'origin', 'main')
+    $main6 = (Invoke-Git $repo6 @('rev-parse', 'main')).Trim()
+
+    $wtA = Join-Path $work6 'wtA'; $wtB = Join-Path $work6 'wtB'; $wtC = Join-Path $work6 'wtC'
+    $null = Invoke-Git $repo6 @('worktree', 'add', '-q', '-b', 'worktree-agent-a', $wtA)
+    $null = Invoke-Git $repo6 @('worktree', 'add', '-q', '-b', 'worktree-agent-b', $wtB)
+    $null = Invoke-Git $repo6 @('worktree', 'add', '-q', '-b', 'worktree-agent-c', $wtC)
+    [IO.File]::WriteAllText((Join-Path $wtA 'fa.py'), "a = 1`n")
+    $ca = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $wtA, '--message', 'a 작업', '--branch', 'fix/a') | ConvertFrom-Json
+    Assert 'a subagent work folder commits on a new work branch' (
+        $ca.status -eq 'committed' -and $ca.branch -eq 'fix/a' -and (Invoke-Git $wtA @('branch', '--show-current')).Trim() -eq 'fix/a')
+    [IO.File]::WriteAllText((Join-Path $wtB 'fb.py'), "b = 1`n")
+    $cb6 = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $wtB, '--message', 'b 작업', '--branch', 'fix/b') | ConvertFrom-Json
+    Assert 'a second subagent work folder commits while fix/a also has unpushed commits' (
+        $cb6.status -eq 'committed' -and $cb6.branch -eq 'fix/b' -and (Invoke-Git $wtB @('log', '-1', '--format=%s')).Trim() -eq 'b 작업')
+    [IO.File]::WriteAllText((Join-Path $wtA 'fa2.py'), "a = 2`n")
+    $ca2 = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $wtA, '--message', 'a 이어서', '--branch', 'fix/other') | ConvertFrom-Json
+    Assert 'a later commit in that folder stays on its own work branch' ($ca2.status -eq 'committed' -and $ca2.branch -eq 'fix/a')
+    [IO.File]::WriteAllText((Join-Path $wtC 'fc.py'), "c = 1`n")
+    $cc = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $wtC, '--message', 'c 작업', '--branch', 'fix/a') | ConvertFrom-Json
+    Assert 'a subagent work folder does not take a branch another folder uses' (
+        $cc.status -eq 'failed' -and (Invoke-Git $repo6 @('log', '-1', '--format=%s', 'fix/a')).Trim() -eq 'a 이어서')
+    Assert 'subagent commits never move main' ((Invoke-Git $repo6 @('rev-parse', 'main')).Trim() -eq $main6)
+
+    [IO.File]::WriteAllText((Join-Path $repo6 'm.py'), "m = 1`n")
+    $multi = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo6, '--message', 'm', '--branch', 'fix/m') | ConvertFrom-Json
+    Assert 'the main work folder still stops when several work branches have unpushed commits' (
+        $multi.status -eq 'failed' -and $multi.detail -match 'fix/a' -and $multi.detail -match 'fix/b')
+    foreach ($b in @('worktree-agent-z', 'local-history')) {
+        $null = Invoke-Git $repo6 @('switch', '-q', '-c', $b)
+        $own = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'commit', '--repo', $repo6, '--message', 'm', '--branch', 'fix/m') | ConvertFrom-Json
+        Assert "the main work folder still refuses to commit on $b" ($own.status -eq 'failed' -and $own.detail -match [regex]::Escape($b))
+        $null = Invoke-Git $repo6 @('switch', '-q', 'main')
+    }
+} finally {
+    foreach ($wt in @('wtA', 'wtB', 'wtC')) { & git -C $repo6 worktree remove --force (Join-Path $work6 $wt) 2>$null }
+    Remove-Item -LiteralPath $work6 -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host '--- sync-main ---'
 # AX팀이 GitHub main 에 올린 변경을 개발자의 작업 branch 에 반영한다(decided 2026-11-03).
 $work3 = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-" + [guid]::NewGuid().ToString('N').Substring(0, 8))

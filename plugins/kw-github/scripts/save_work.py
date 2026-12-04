@@ -56,6 +56,8 @@ EXCLUDE_NOTES = {
 # 작업 브랜치 후보 접두어다. local-history 처럼 그 밖의 브랜치는 후보가 아니다.
 WORK_PREFIXES = ("feat/", "fix/", "refactor/", "docs/")
 SESSION_BRANCH = "feat/session-{stamp}"
+# Claude Code 서브에이전트가 사본 작업 폴더(linked worktree)를 만들 때 붙이는 branch 이름의 앞부분이다.
+AGENT_PREFIX = "worktree-agent-"
 UPLOAD_STASH = "kiwoom-upload"
 REMOTE_URL = "https://github.com/{full}.git"
 TEMPLATE_API = "repos/KiwoomAX/.github/contents/.github/ISSUE_TEMPLATE/03_feature_request.md"
@@ -484,9 +486,20 @@ def relocate_main(top, deadline=None):
     gitcmd.git(top, "branch", "-f", BRANCH, base, deadline=deadline)
 
 
-def check_head(top, deadline=None):
-    """HEAD 가 main 이나 작업 브랜치가 아니면 멈춘다. 예전 기록 위에 작업 브랜치가 생기지 않게 하기 위해서다."""
+def _linked(top, deadline=None):
+    """사본 작업 폴더(git worktree add 로 만든 폴더)이면 참이다."""
+    own, common = _git_dirs(top, deadline)
+    return own != common
+
+
+def check_head(top, deadline=None, agent=False):
+    """HEAD 가 main 이나 작업 브랜치가 아니면 멈춘다. 예전 기록 위에 작업 브랜치가 생기지 않게 하기 위해서다.
+
+    agent 가 참이면 서브에이전트 사본 작업 폴더의 worktree-agent-* branch 도 받는다. 원래 작업 폴더에서는 받지 않는다.
+    """
     current = current_branch(top, deadline)
+    if agent and (current or "").startswith(AGENT_PREFIX) and _linked(top, deadline):
+        return
     if current != BRANCH and not (current or "").startswith(WORK_PREFIXES):
         raise BranchChoiceError(
             f"지금 브랜치가 {current or '분리된 HEAD(detached)'} 다. local-history 같은 예전 기록 위에서는 commit 과 "
@@ -495,10 +508,16 @@ def check_head(top, deadline=None):
 
 def choose_branch(top, wanted, catch_up, deadline=None):
     """spec 「작업 브랜치 정하기」대로 커밋할 브랜치로 옮기고 그 이름을 돌려준다."""
-    check_head(top, deadline)
-    if not _ref_exists(top, f"refs/heads/{BRANCH}", deadline):
+    check_head(top, deadline, agent=True)
+    linked = _linked(top, deadline)
+    if not linked and not _ref_exists(top, f"refs/heads/{BRANCH}", deadline):
         return BRANCH  # 첫 커밋은 main 에 둔다
-    candidates = [name for name in work_branches(top, deadline) if _ahead(top, name, deadline)]
+    if linked:
+        # 사본 작업 폴더에서는 이 폴더의 branch 만 이어 쓴다. 다른 폴더의 작업 branch 는 세지도, 옮겨 가지도 않는다.
+        current = current_branch(top, deadline) or ""
+        candidates = [current] if current.startswith(WORK_PREFIXES) and _ahead(top, current, deadline) else []
+    else:
+        candidates = [name for name in work_branches(top, deadline) if _ahead(top, name, deadline)]
     if len(candidates) > 1:
         raise BranchChoiceError(
             f"미반영 commit 이 있는 작업 branch 가 둘 이상이다: {', '.join(candidates)}. 개발자에게 어느 작업을 "
@@ -518,9 +537,18 @@ def choose_branch(top, wanted, catch_up, deadline=None):
                 "이름을 --branch 로 넘겨 다시 실행하라.")
         if not target.startswith(WORK_PREFIXES):
             raise BranchChoiceError(f"--branch {target} 는 feat/·fix/·refactor/·docs/ 로 시작해야 한다.")
+        if linked and _ref_exists(top, f"refs/heads/{target}", deadline) and (
+                _checked_out(top, target, deadline) or _ahead(top, target, deadline)):
+            # 사본 작업 폴더에서는 다른 branch 의 미반영 commit 을 세지 않았으므로 같은 이름을 다시 만들면 그 commit 을 잃는다.
+            raise BranchChoiceError(
+                f"--branch {target} 는 다른 작업 폴더에서 쓰고 있거나 아직 올리지 않은 commit 이 있다. "
+                "겹치지 않는 새 이름을 --branch 로 넘겨 다시 실행하라.")
         # 같은 이름이 남아 있어도 미반영 커밋이 없는 브랜치이므로 지금 위치에서 다시 만든다.
         gitcmd.git(top, "switch", "-q", "-C", target, deadline=deadline)
-    relocate_main(top, deadline)
+    if not linked:
+        # 사본 작업 폴더에서는 main 을 옮기지 않는다. main 의 commit 은 원래 작업 폴더의 작업일 수 있고,
+        # main 이 다른 폴더에 체크아웃되어 있으면 git 이 옮기기를 거부한다.
+        relocate_main(top, deadline)
     return target
 
 
