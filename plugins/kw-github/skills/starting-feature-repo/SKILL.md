@@ -1,6 +1,6 @@
 ---
 name: starting-feature-repo
-description: 사내 개발자가 새 기능·앱·화면·스크립트를 만들기 시작할 때 작업 폴더를 회사 GitHub(KiwoomAX)에 올릴 기능 레포로 준비한다. 표식과 첫 commit 을 대신하므로 개발자는 GitHub를 몰라도 된다. 브레인스토밍이나 Artifact 게시보다 먼저 쓴다. 코드는 Artifact 나 임시 폴더가 아니라 작업 폴더에 만든다. 질문만 하거나 이미 있는 코드를 읽기만 하는 세션에서는 쓰지 않는다.
+description: git·GitHub 를 모르는 사무직 직원이 새 기능·앱·화면·스크립트를 만들기 시작할 때 작업 폴더를 회사 GitHub(KiwoomAX)에 올릴 기능 레포로 준비한다. 표식과 첫 commit 을 대신하므로 개발자는 GitHub를 몰라도 된다. 브레인스토밍이나 Artifact 게시보다 먼저 쓴다. 코드는 Artifact 나 임시 폴더가 아니라 작업 폴더에 만든다. 질문만 하거나 이미 있는 코드를 읽기만 하는 세션에서는 쓰지 않는다.
 ---
 
 # 기능 레포 준비

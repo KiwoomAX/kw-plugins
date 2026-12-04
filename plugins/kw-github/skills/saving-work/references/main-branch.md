@@ -1,6 +1,6 @@
 # 기본 branch 맞추기
 
-이 파일은 `saving-work` 스킬의 참고 파일이다. 본문이 이 파일을 읽으라고 한 상황에서만 읽는다. 「결과 처리」·「검토 요청 반영」 같은 절 이름은 `saving-work` 본문의 절이다.
+이 파일은 `saving-work` 스킬의 참고 파일이다. 본문이 이 파일을 읽으라고 한 상황에서만 읽는다. 「결과 처리」 같은 절 이름은 `saving-work` 본문의 절이고, 「검토 요청 반영」은 `references/pull-request.md` 의 절이다.
 
 기본 branch 가 `main` 이 아닌 레포(예: `master`)를 맞출 때 Claude 가 할 일이다. Claude 는 아래 상황에서만 할 일이 있다. 이 절의 결과는 `prepare-upload` 결과의 `main_branch` 칸이나 아래 명령의 결과다.
 

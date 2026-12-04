@@ -196,6 +196,26 @@ foreach ($cmd in @('review-page', 'fold-unpushed')) {
     Assert "saving-work runs $cmd" ($saving -match ('save_work\.py" ' + $cmd + ' '))
 }
 Assert 'saving-work passes --reviewed to the upload' ($saving -match 'upload --repo "[^"]+"[^\r\n]*--reviewed')
+Assert 'saving-work has the section the hook names for work issues' ($saving -match '(?m)^## 작업 이슈\s*$')
+Assert 'saving-work has the section the hook names for leftover stashes' ($saving -match '(?m)^## 남은 임시 보관\s*$')
+$refDir = Join-Path $PluginDir 'skills/saving-work/references'
+$sharedRef = Read-TextOrEmpty (Join-Path $refDir 'shared-dashboard.md')
+$prRef = Read-TextOrEmpty (Join-Path $refDir 'pull-request.md')
+$issuesRef = Read-TextOrEmpty (Join-Path $refDir 'issues.md')
+Assert 'saving-work moved the shared dashboard steps to a reference' (
+    -not ($saving -match '(?m)^## 공유 대시보드 레포') -and ($sharedRef -match '(?m)^## 공유 대시보드 레포') -and ($sharedRef -match '(?m)^### 올리기 흐름'))
+Assert 'saving-work moved the pull request steps to a reference' (
+    -not ($saving -match '(?m)^## 검토 요청\s*$') -and ($prRef -match '(?m)^## 검토 요청\s*$') -and ($prRef -match '(?m)^### 검토 요청 반영') -and ($prRef -match '(?m)^## PR 추가 수정'))
+Assert 'saving-work moved the feature issue record to a reference' (
+    ($issuesRef -match '(?m)^## 기능 이슈에 남기는 기록') -and -not ($saving -match '(?m)^## 기능 이슈에 남기는 기록'))
+Assert 'saving-work points to each moved reference' (
+    $saving.Contains('references/issues.md') -and $saving.Contains('references/pull-request.md') -and $saving.Contains('references/shared-dashboard.md'))
+# The session start hook names these two sections; the files that hold them must ship.
+Assert 'the session start hook points to reference files that ship' (
+    ($sharedRef -match '(?m)^### 올리기 흐름') -and ($prRef -match '(?m)^## PR 추가 수정'))
+$savingDescription = ([regex]::Match($saving, '(?m)^description:\s*(.+)$')).Groups[1].Value
+Assert 'saving-work is written for office staff who do not know git' (-not $savingDescription.Contains('사내 개발자'))
+Assert 'saving-work no longer says the guard refuses direct commit and push' (-not $saving.Contains('가드 훅도 그 명령을 거부한다'))
 $oldSection = @(Get-ChildItem -LiteralPath (Join-Path $PluginDir 'skills'), (Join-Path $PluginDir 'agents'), (Join-Path $Repo 'plugins/kw-dashboard/skills') -Recurse -Filter *.md |
     Where-Object { (Read-TextOrEmpty $_.FullName).Contains('push 질문') })
 Assert "no skill, reference or agent refers to the removed push question section: $($oldSection.Name -join ', ')" ($oldSection.Count -eq 0)
