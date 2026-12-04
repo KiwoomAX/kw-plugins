@@ -22,7 +22,7 @@ SKILL.md 의 「기능 레포를 대시보드로 옮길 때」에서 연다.
 
 스크립트는 한글을 UTF-8 로 출력한다. 한국어 Windows 의 PowerShell 은 출력을 cp949 로 읽으므로, 결과를 변수에 담거나 `ConvertFrom-Json` 으로 넘기면 한글 경로가 깨진다. 그래서 PowerShell 에서는 스크립트를 실행하는 명령마다 앞에 `[Console]::OutputEncoding = [Text.Encoding]::UTF8;` 을 붙여라(예: `[Console]::OutputEncoding = [Text.Encoding]::UTF8; python "${CLAUDE_SKILL_DIR}/scripts/check_central.py" ...`).
 
-kw-github 명령(저장 명령, 기능 전환 명령, 경계 검사, 업로드 명령, 이력 검사)은 Skill 도구로 kw-github 의 `saving-work` 스킬을 연 뒤, 그 스킬이 보여 주는 `save_work.py`·`scan_history.py` 경로와 인자 형식으로 실행하라. 이 문서에는 kw-github 의 경로를 적지 않는다.
+kw-github 명령(저장 명령, 기능 전환 명령, 경계 검사, 업로드 명령, 이력 검사)은 Skill 도구로 kw-github 의 `saving-work` 스킬을 연 뒤, 그 스킬과 그 `references/shared-dashboard.md` 가 보여 주는 `save_work.py`·`scan_history.py` 경로와 인자 형식으로 실행하라. 이 문서에는 kw-github 의 경로를 적지 않는다.
 
 이전 branch 의 commit 은 모두 저장 명령에 `--intake` 를 붙여 만들어라. 중앙 레포에서는 kw-github 가드가 직접 `git commit`·`git push` 를 거부한다. `git merge` 를 직접 실행할 때는 늘 `--no-commit` 을 붙여라. 가드는 merge 를 거부하지 않으므로 `--no-commit` 이 없으면 저장 명령의 검사 없이 commit 이 생긴다.
 
@@ -344,7 +344,7 @@ Remove-Item -Recurse -Force "$env:TEMP\kw-intake-chrome" -ErrorAction SilentlyCo
 
 1. 중앙 레포에 commit 하지 않은 변경이 없는지 확인하라. 있으면 그 변경을 다룬 단계로 돌아가 commit 하라. 이어서 중앙 레포를 fetch 하라. 이전 branch 를 만든 뒤 `main` 에 새 commit 이 있으면 `git merge --no-commit origin/main` 으로 합치고 저장 명령 `--intake` 로 끝내라. 충돌이 나면 AX팀 문의로 멈춰라.
 2. 최신 `main` 을 합쳤으면 `uv lock --check` 와 `src/frontend` 의 `npm ci` 로 잠금 파일이 맞는지 확인하라. 맞지 않으면 멈춰라.
-3. kw-github `saving-work` 의 공유 레포 「올리기 흐름」에 따라 작업 이슈 제목을 정하고, `check-boundary --intake` 를 실행하고, 셀프 리뷰를 서브에이전트로 실행하고, 지적을 개발자와 논의하라. 셀프 리뷰어가 `docker-compose.yml`·`Jenkinsfile` 의 허용되지 않은 줄을 지적하고 개발자가 되돌리기로 하면, 그 줄만 중앙 레포 `main` 의 내용으로 고쳐 저장 명령 `--intake` 로 commit 하라. 기능 이전 중에는 kw-github 의 `revert-paths` 와 `open-pr` 를 쓰지 마라. 경계 검사나 셀프 리뷰가 지적하면 이 절차의 처분만 써라. 구조 파일이 「템플릿과 다르다」로 나오면 「시작 전: 다시 실행 판정」 3행대로 이전 branch 를 지우고 1단계부터 다시 하라. `docker-compose.yml`·`Jenkinsfile` 의 줄 지적은 위처럼 그 줄만 되돌려라. 그 밖의 경계 위반은 AX팀 문의로 멈춰라.
+3. kw-github `saving-work` 스킬의 `references/shared-dashboard.md` 의 「올리기 흐름」에 따라 작업 이슈 제목을 정하고, `check-boundary --intake` 를 실행하고, 셀프 리뷰를 서브에이전트로 실행하고, 지적을 개발자와 논의하라. 셀프 리뷰어가 `docker-compose.yml`·`Jenkinsfile` 의 허용되지 않은 줄을 지적하고 개발자가 되돌리기로 하면, 그 줄만 중앙 레포 `main` 의 내용으로 고쳐 저장 명령 `--intake` 로 commit 하라. 기능 이전 중에는 kw-github 의 `revert-paths` 와 `open-pr` 를 쓰지 마라. 경계 검사나 셀프 리뷰가 지적하면 이 절차의 처분만 써라. 구조 파일이 「템플릿과 다르다」로 나오면 「시작 전: 다시 실행 판정」 3행대로 이전 branch 를 지우고 1단계부터 다시 하라. `docker-compose.yml`·`Jenkinsfile` 의 줄 지적은 위처럼 그 줄만 되돌려라. 그 밖의 경계 위반은 AX팀 문의로 멈춰라.
 4. 1번에서 `main` 을 합쳤거나 3번에서 코드가 바뀌었으면 8단계를 다시 하라. 9단계는 다시 하지 마라. 8단계가 4~7단계로 돌려보내면 고친 뒤 3번부터 다시 하라.
 5. 개발자에게 「공유 코드에 반영할까요?」라고 묻고, 동의할 때만 업로드 명령에 `--intake` 를 넘겨 실행하라. kw-github 는 기능 이전 업로드에서 승인을 따로 묻지 않으므로 이 질문이 승인이다. 동의하지 않으면 반영하지 말고 멈춰라. 허용 경로는 넘기지 마라.
 6. 반영되면 `review-upload --intake` 를 실행하라. 로컬 이전 branch 는 업로드 명령이 지운다.
