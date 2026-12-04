@@ -251,10 +251,30 @@ try {
         -not ((Invoke-Git $remote @('branch', '--list')) -match 'feat/x') -and -not ((Invoke-Git $repoDir @('branch', '--list')) -match 'feat/x'))
 
     Write-Host '--- guard ---'
-    $deny = Invoke-Py @((Join-Path $Hooks 'git_guard.py')) (@{ tool_name = 'Bash'; cwd = $repoDir; session_id = 'kwgh-test'; tool_input = @{ command = 'git push origin main' } } | ConvertTo-Json -Compress)
-    Assert 'the guard denies a direct git push in a feature folder' ($deny -match '"deny"')
-    $allow = Invoke-Py @((Join-Path $Hooks 'git_guard.py')) (@{ tool_name = 'Bash'; cwd = $repoDir; session_id = 'kwgh-test'; tool_input = @{ command = 'git switch -c feat/y' } } | ConvertTo-Json -Compress)
+    function Invoke-Guard($cwd, $command) {
+        Invoke-Py @((Join-Path $Hooks 'git_guard.py')) (@{ tool_name = 'Bash'; cwd = $cwd; session_id = 'kwgh-test'; tool_input = @{ command = $command } } | ConvertTo-Json -Compress)
+    }
+    Assert 'the guard lets a direct git push through in a feature folder' (-not (Invoke-Guard $repoDir 'git push origin main').Trim())
+    Assert 'the guard lets a direct git commit through in a feature folder' (-not (Invoke-Guard $repoDir 'git commit -m x').Trim())
+    Assert 'the guard lets a lease push through in a feature folder' (-not (Invoke-Guard $repoDir 'git push --force-with-lease origin feat/y').Trim())
+    $force = Invoke-Guard $repoDir 'git push --force origin feat/y'
+    Assert 'the guard denies a non-lease force push of a work branch in a feature folder' ($force -match '"deny"' -and $force.Contains('--force-with-lease'))
+    Assert 'the guard still denies a history-erasing push in a feature folder' ((Invoke-Guard $repoDir 'git push --force origin main') -match '"deny"')
+    Assert 'the guard still denies gh pr merge in a feature folder' ((Invoke-Guard $repoDir 'gh pr merge 1') -match '"deny"')
+    Assert 'the guard still denies gh repo create --push in a feature folder' ((Invoke-Guard $repoDir 'gh repo create x --private --source . --push') -match '"deny"')
+    $allow = Invoke-Guard $repoDir 'git switch -c feat/y'
     Assert 'the guard lets branch commands through' (-not $allow.Trim())
+    # origin 이 회사 GitHub 밖인 기능 레포도 같은 저장 전용 레포다.
+    $outside = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $outside | Out-Null
+    try {
+        $null = Invoke-Git $outside @('init', '-q', '-b', 'main')
+        $null = Invoke-Git $outside @('remote', 'add', 'origin', 'https://github.com/someone/x.git')
+        [IO.File]::WriteAllText((Join-Path $outside '.kiwoom-feature'), "name=x`ntitle=t`nissue=1`n")
+        Assert 'the guard denies a history-erasing push in a feature folder outside the company origin' ((Invoke-Guard $outside 'git push --force origin main') -match '"deny"')
+        Assert 'the guard denies gh pr merge in a feature folder outside the company origin' ((Invoke-Guard $outside 'gh pr merge 1') -match '"deny"')
+        Assert 'the guard lets a direct git push through in a feature folder outside the company origin' (-not (Invoke-Guard $outside 'git push origin main').Trim())
+    } finally { Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction SilentlyContinue }
 
     Write-Host '--- session start ---'
     $before = (Invoke-Git $remote @('rev-parse', 'main')).Trim()
@@ -490,6 +510,12 @@ try {
     $cb3 = (Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'check-boundary', '--repo', $repo3, '--feature', 'fund')) | ConvertFrom-Json
     Assert 'a deploy setting change is not stopped' ($cb3.status -eq 'inside')
     Assert 'check-boundary lists the deploy setting' (@($cb3.deploy) -contains 'docker-compose.yml')
+    function Invoke-Guard3($command) {
+        Invoke-Py @((Join-Path $Hooks 'git_guard.py')) (@{ tool_name = 'Bash'; cwd = $repo3; session_id = 'kwgh-test'; tool_input = @{ command = $command } } | ConvertTo-Json -Compress)
+    }
+    Assert 'the guard still denies a direct git push in a shared dashboard repo' ((Invoke-Guard3 'git push origin main') -match '"deny"')
+    Assert 'the guard denies a lease push in a shared dashboard repo' ((Invoke-Guard3 'git push --force-with-lease origin feat/fund-tester-list') -match '"deny"')
+    Assert 'the guard lets a direct git commit through in a shared dashboard repo' (-not (Invoke-Guard3 'git commit -m x').Trim())
 } finally { Remove-Item -LiteralPath $work3 -Recurse -Force -ErrorAction SilentlyContinue }
 $help = Invoke-Py @((Join-Path $Scripts 'save_work.py'), 'upload', '--help')
 Assert 'upload --help lists --intake' ($help -match '--intake')

@@ -1,8 +1,9 @@
-"""기능 레포에서 saving-work 를 건너뛰는 직접 commit·push 를 거부한다.
+"""기록을 지우거나 남의 작업을 덮어쓰는 명령, 공유 대시보드의 직접 push 를 거부한다.
 
 명령 문자열을 먼저 보고, 살펴볼 명령이 없으면 git 을 부르지 않고 통과시킨다. 이 훅은 보안 경계가
-아니다. Claude 가 실수로 저장 스크립트의 검사를 건너뛰지 않게 하는 장치다. 로컬 브랜치 작업과 merge 는
-거부하지 않는다. 직접 commit·push 는 기능 레포와, 기능별 폴더 구조를 갖춘 공유 대시보드 레포에서만 거부한다.
+아니다. Claude 가 실수로 위험한 명령을 실행하지 않게 하는 장치다. 로컬 브랜치 작업, merge, 직접 commit 은
+거부하지 않는다. 기능 레포(1인 레포)의 직접 push 도 거부하지 않는다. 기능별 폴더 구조를 갖춘 공유 대시보드
+레포에서만 직접 push 를 거부하고(사용자 결정 2026-12-05), 직접 commit 은 거기서도 허용한다.
 main·master 의 이전 commit 기록을 지우는 push 와 branch·태그 삭제는 origin 이 회사 GitHub(KiwoomAX)인 모든
 레포에서 거부한다. 그 밖의 branch 는 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다
 (사용자 결정 2026-12-02). 이 형태가 아닌 강제 push 는 모두 거부한다. 기능 레포와 공유 대시보드 레포에서는
@@ -21,7 +22,8 @@ from pathlib import Path, PureWindowsPath
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-SAVE_REASON = "commit과 push는 saving-work 로 한다."
+GH_WRITE_REASON = "GitHub 저장소 만들기와 설정 변경은 saving-work 로 한다."
+PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올린다."
 # 아래 두 문장은 scripts/history_guard.py 와 같다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
 HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
@@ -215,6 +217,20 @@ def _history_git_reason(words):
     return None
 
 
+def _push_blocked_here(top):
+    """직접 git push 를 거부할 레포인가. 기능별 폴더 구조를 갖춘 공유 대시보드만 거부한다."""
+    import shared_repo
+
+    return shared_repo.repo_kind(top) == "shared" and shared_repo.supported(top)
+
+
+def _saving_only(top):
+    """기능 레포이거나 지원 구조 공유 대시보드인가. origin 이 회사 GitHub 밖이어도 해당한다."""
+    import save_work
+
+    return save_work.is_feature_repo(top) or _push_blocked_here(top)
+
+
 def _git_subcommand(words):
     """git 명령 한 조각의 (하위 명령의 위치, -C 로 준 폴더) 를 돌려준다."""
     index, workdir = 1, None
@@ -229,11 +245,13 @@ def _git_subcommand(words):
 
 
 def _git_reason(words):
-    """git 명령 한 조각을 본다. (기능 레포에서 막을 이유, -C 로 준 폴더) 를 돌려준다."""
+    """git 명령 한 조각을 본다. (저장 전용 레포에서 막을 이유, -C 로 준 폴더) 를 돌려준다. commit 은 이유가 없다."""
     index, workdir = _git_subcommand(words)
     if index >= len(words):
         return None, workdir
-    reason = _history_git_reason(words) or (SAVE_REASON if words[index] in ("commit", "push") else None)
+    reason = _history_git_reason(words)
+    if reason is None and words[index] == "push":
+        reason = PUSH_REASON  # 기록 삭제·강제 push 가 아닌 일반 push 다. 공유 대시보드에서만 거부된다
     return reason, workdir
 
 
@@ -272,7 +290,7 @@ def _gh_reason(words):
         if method in WRITE_METHODS and PR_MERGE_API.match(target):
             return PR_MERGE_REASON  # {owner} 를 쓰면 지금 폴더의 레포를 merge 한다
     if words[1:3] == ["repo", "create"]:
-        return SAVE_REASON if "--push" in words else None
+        return GH_WRITE_REASON if "--push" in words else None
     if len(words) < 2 or words[1] != "api":
         return None
     method, target = _gh_api_call(words)
@@ -283,7 +301,7 @@ def _gh_reason(words):
     parts = target.lstrip("/").split("/")
     # 이슈 요청은 코드를 올리지 않는다. 작업 이슈와 기능 이슈의 Issue Type 설정이 이 요청을 쓴다.
     is_issue = parts[0] == "repos" and len(parts) > 3 and parts[3] == "issues"
-    return SAVE_REASON if parts[0] == "repos" and not is_issue else None
+    return GH_WRITE_REASON if parts[0] == "repos" and not is_issue else None
 
 
 def _gh_pr_parts(words):
@@ -382,7 +400,11 @@ def lease_pushes(command, cwd):
 
 
 def blocked_commands(command, cwd):
-    """기능 레포에서 막을 명령마다 (막을 이유, 그 명령이 실행되는 폴더) 를 돌려준다. git 을 부르지 않는다."""
+    """레포에 따라 막을 수 있는 명령마다 (이유, 그 명령이 실행되는 폴더) 를 돌려준다. git 을 부르지 않는다.
+
+    PUSH_REASON 은 공유 대시보드에서만, GH_WRITE_REASON 은 저장 전용 레포에서만, 나머지는 회사 GitHub 레포나
+    저장 전용 레포에서 거부된다. 어느 레포인지는 main() 이 판정한다.
+    """
     found = []
     for words, here in _commands(command, cwd):
         program = _program(words[0])
@@ -450,12 +472,13 @@ def main():
                 continue  # 레포가 아닌 폴더에서는 git push 가 실행되지 않는다
             # 지원 구조가 아닌 대시보드의 일반 push 는 막지 않는다(사용자 결정 2026-10-21). 기록 삭제만 막는다.
             # 기록 삭제는 KiwoomAX 의 모든 레포에서 막는다(사용자 결정 2026-11-10). 검토 요청 merge 도 같다(2026-11-12).
-            saving_only = save_work.is_feature_repo(top) or (
-                shared_repo.repo_kind(top) == "shared" and shared_repo.supported(top))
-            if saving_only and reason == FORCE_REASON:
-                reason = SAVE_REASON  # 이 레포에서는 lease 형태도 saving-work 로만 올린다
-            if (reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top)) or \
-                    saving_only:
+            # 기능 레포의 직접 commit·push 는 막지 않고, 공유 대시보드의 직접 push 는 막는다(사용자 결정 2026-12-05).
+            if reason == PUSH_REASON:
+                if _push_blocked_here(top):
+                    _deny(reason)
+                    return 0
+                continue
+            if (reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top)) or                     _saving_only(top):
                 _deny(reason)
                 return 0
         for where, pushes in leases:
@@ -463,7 +486,7 @@ def main():
                 top = save_work.locate(where)
             except gitcmd.ToolMissing:
                 return 0
-            if top is None or not shared_repo.is_kiwoomax(top):
+            if top is None or not (shared_repo.is_kiwoomax(top) or _saving_only(top)):
                 continue
             reason = _lease_reason(top, pushes)
             if reason:
