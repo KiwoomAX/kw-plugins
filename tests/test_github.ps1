@@ -322,7 +322,10 @@ $work6   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-" + [guid]::NewGuid().ToS
 $repo6   = Join-Path $work6 'repo'
 $remote6 = Join-Path $work6 'remote.git'
 New-Item -ItemType Directory -Path $repo6 | Out-Null
+# git 출력의 한글 commit 제목을 그대로 읽는다. 콘솔 인코딩이 cp949 이면 같은 제목도 달라 보인다.
+$savedEncoding6 = [Console]::OutputEncoding
 try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $null = Invoke-Git $work6 @('init', '-q', '--bare', '-b', 'main', $remote6)
     $null = Invoke-Git $repo6 @('init', '-q', '-b', 'main')
     foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $repo6 (@('config') + $kv) }
@@ -367,6 +370,7 @@ try {
         $null = Invoke-Git $repo6 @('switch', '-q', 'main')
     }
 } finally {
+    [Console]::OutputEncoding = $savedEncoding6
     foreach ($wt in @('wtA', 'wtB', 'wtC')) { & git -C $repo6 worktree remove --force (Join-Path $work6 $wt) 2>$null }
     Remove-Item -LiteralPath $work6 -Recurse -Force -ErrorAction SilentlyContinue
 }
