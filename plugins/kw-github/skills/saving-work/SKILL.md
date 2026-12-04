@@ -7,7 +7,7 @@ description: git·GitHub 를 모르는 사무직 직원이 Claude Code 로 만�
 
 이 스킬은 git·GitHub 를 모르는 사무직 직원이 Claude Code 로 만드는 기능 레포의 작업을 회사 GitHub(KiwoomAX)에 자연스럽게 남기게 돕는다. 작업을 이 PC 에 commit 하고, 검토 화면으로 개발자가 확인한 작업만 회사 GitHub 에 push 한다. commit 과 업로드는 저장 스크립트로 한다. 저장 스크립트만 비밀값·데이터 파일을 검사하고 검토 화면 확인 여부를 확인하기 때문이다. 저장 스크립트가 처리하지 못하는 상황(사본 작업 폴더의 branch 합치기, 저장 스크립트 오류 등)에서는 git 을 직접 써도 되지만 GitHub 업로드는 언제나 검토 화면 확인 뒤 저장 스크립트로 한다.
 
-공유 대시보드 레포(origin 이 `KiwoomAX/<이름>` 이고 이름이 `dashboard` 로 끝나는 레포)에서는 이 본문 대신 먼저 `${CLAUDE_PLUGIN_ROOT}/skills/saving-work/references/shared-dashboard.md` 를 Read 해 따른다.
+공유 대시보드 레포(origin 이 `KiwoomAX/<이름>` 이고 이름이 `dashboard` 로 끝나는 레포)에서는 먼저 `${CLAUDE_PLUGIN_ROOT}/skills/saving-work/references/shared-dashboard.md` 를 Read 하고, 이 본문의 commit·push 절차 대신 그 문서를 따른다. 그 문서가 가리키는 본문 절은 그대로 쓴다.
 
 개발자는 git 과 GitHub 에 익숙하지 않다고 본다. 개발자에게 하는 말은 `${CLAUDE_PLUGIN_ROOT}/git_terms.md` 를 Read 해 따른다.
 

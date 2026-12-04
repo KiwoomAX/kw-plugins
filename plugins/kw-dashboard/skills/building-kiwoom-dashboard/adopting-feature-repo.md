@@ -24,7 +24,7 @@ SKILL.md 의 「기능 레포를 대시보드로 옮길 때」에서 연다.
 
 kw-github 명령(저장 명령, 기능 전환 명령, 경계 검사, 업로드 명령, 이력 검사)은 Skill 도구로 kw-github 의 `saving-work` 스킬을 연 뒤, 그 스킬과 그 `references/shared-dashboard.md` 가 보여 주는 `save_work.py`·`scan_history.py` 경로와 인자 형식으로 실행하라. 이 문서에는 kw-github 의 경로를 적지 않는다.
 
-이전 branch 의 commit 은 모두 저장 명령에 `--intake` 를 붙여 만들어라. 중앙 레포에서는 kw-github 가드가 직접 `git commit`·`git push` 를 거부한다. `git merge` 를 직접 실행할 때는 늘 `--no-commit` 을 붙여라. 가드는 merge 를 거부하지 않으므로 `--no-commit` 이 없으면 저장 명령의 검사 없이 commit 이 생긴다.
+이전 branch 의 commit 은 모두 저장 명령에 `--intake` 를 붙여 만들어라. 중앙 레포에서는 kw-github 가드가 직접 `git push` 를 거부한다. 직접 `git commit` 은 거부하지 않지만 저장 명령의 검사를 생략하게 되므로 쓰지 마라. `git merge` 를 직접 실행할 때는 늘 `--no-commit` 을 붙여라. 가드는 merge 를 거부하지 않으므로 `--no-commit` 이 없으면 저장 명령의 검사 없이 commit 이 생긴다.
 
 스킬은 기능 레포의 파일과 git 이력을 고치지 마라. 기능 레포에 필요한 일(저장, branch 합치기)은 개발자가 kw-github 로 하게 안내하라. 예외는 하나다. 2단계에서 PC 의 기본 branch 가 GitHub 보다 뒤처지기만 했으면, 개발자 동의를 받아 fast-forward 로 GitHub 위치에 맞춘다. 이력은 바뀌지 않는다.
 
