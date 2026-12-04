@@ -23,6 +23,8 @@ import shared_repo  # noqa: E402
 
 CODE_RULES_PATH = PLUGIN_ROOT / "feature_code_rules.md"
 GIT_TERMS_PATH = PLUGIN_ROOT / "git_terms.md"
+# 세션 시작 안내가 Read 하라고 가리키는 saving-work 참조 문서 폴더(실제 경로)
+SAVING_REFS = (PLUGIN_ROOT / "skills" / "saving-work" / "references").as_posix()
 REMINDER = (
     "이 폴더는 기능 레포다. 기능 단위가 끝날 때마다 saving-work 스킬로 commit 하라. commit 은 saving-work 로 "
     "하고, push 는 개발자가 승인한 것만 한다. 결과는 message 만 개발자에게 전한다. detail 은 Claude 가 읽고 "
@@ -136,8 +138,8 @@ BEHIND_NOTE = ("[kw-github] 지금 작업 branch 가 공유 코드보다 {count}
 SHARED_UNPUSHED_NOTE = (
     "[kw-github] GitHub 에 올리지 않은 commit 이 있다. 개발자에게 아래 문장을 그대로 한 줄 알리고 묻지 마라: "
     "'회사 GitHub 에 아직 올리지 않은 작업이 있습니다. 올리고 싶으시면 '올려줘'라고 말씀해 주세요. 올리기 전에 바뀐 내용을 화면으로 보여 드립니다.' "
-    "개발자가 올려 달라고 하면 saving-work 스킬의 「업로드 전 검토」 절을 따르고, 「공유 대시보드 레포」의 "
-    "「올리기 흐름」을 하라."
+    "개발자가 올려 달라고 하면 saving-work 스킬의 「업로드 전 검토」 절을 따르고, saving-work 의 "
+    f"`{SAVING_REFS}/shared-dashboard.md` 를 Read 해 「올리기 흐름」을 하라."
 )
 INTAKE_BRANCH_NOTE = (
     "[kw-github] 지금 branch 는 kw-dashboard 기능 이전 중인 branch 다. saving-work 의 「업로드 전 검토」를 하지 말고, "
@@ -146,8 +148,8 @@ INTAKE_BRANCH_NOTE = (
 )
 PR_BRANCH_NOTE = (
     "[kw-github] 지금 branch 는 검토 요청 #{number} 을 고치는 리뷰 branch 다. 개발자에게 지금 검토 요청 #{number} 을 고치는 "
-    "중이라고 알려라. 요청이 이 검토 요청과 무관하면 save_work.py pr-leave 로 나온 뒤 진행하라. 이어서 고치면 saving-work 의 "
-    "「PR 추가 수정」 절을 따라라."
+    "중이라고 알려라. 요청이 이 검토 요청과 무관하면 save_work.py pr-leave 로 나온 뒤 진행하라. 이어서 고치면 "
+    "`" + SAVING_REFS + "/pull-request.md` 를 Read 해 「PR 추가 수정」 절을 따라라."
 )
 STASH_NOTE = (
     "[kw-github] 끊긴 올리기가 임시 보관한 수정이 남아 있다(stash: {ref}). saving-work 의 「남은 임시 보관」 절에 "
