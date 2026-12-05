@@ -1,0 +1,21 @@
+{
+ "lens": "lens-grounding",
+ "target": "docs/superpowers/plans/2026-12-05-saving-work-redev-docs.md",
+ "issues": [
+  {
+   "claim": "기존 절 단언이 이미 PASS 인데 FAIL 기대"
+  },
+  {
+   "claim": "issues.md·pull-request.md 를 가리킬 본문 위치 없음"
+  },
+  {
+   "claim": "git_terms.md 에 사내 개발자 없음"
+  },
+  {
+   "claim": "json description 문구가 계획과 다름"
+  },
+  {
+   "claim": "두 description 같아야 하는 시험 조건 누락"
+  }
+ ]
+}

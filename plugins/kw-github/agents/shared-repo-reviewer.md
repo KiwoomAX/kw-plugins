@@ -23,6 +23,8 @@ tools: Read, Grep, Glob, Bash, Edit, Skill
 
 `git diff origin/main...HEAD` 와 아직 commit 하지 않은 변경을 읽어라. 본 대화가 최신 GitHub main 을 이미 합쳤으므로 이 diff 는 최신 main 에 대한 이번 작업의 변경이다. 다른 기능에 미치는 영향은 최신 main 의 다른 기능 코드를 열어 확인하라.
 
+업무 데이터와 개인정보는 누적 diff 만으로 찾지 못한다. 중간 commit 에서 넣었다가 나중 commit 에서 지운 값은 누적 diff 에 보이지 않지만 올리면 이전 기록에 함께 올라간다. 그래서 `git log -p --no-merges origin/main..HEAD` 로 올리지 않은 commit 마다 바뀐 내용과 commit 설명도 읽어라. 리뷰 branch 이면 범위는 `HEAD ^origin/<검토 요청의 branch> ^origin/main` 이다. 이 기록 읽기는 `security` 의 업무 데이터·개인정보 항목에만 쓴다.
+
 ## 검토 기준
 
 아래 다섯 가지만 찾아라.
@@ -42,6 +44,8 @@ tools: Read, Grep, Glob, Bash, Edit, Skill
 
 ## 고치는 범위
 
+- 업무 데이터와 개인정보(`data_security_checklist.md` 의 해당 항목)는 기능 이전이어도 직접 고치지 말고 `security` 지적으로 `findings` 에 내라. 지울지는 본 대화가 개발자에게 묻는다. 파일과 줄 번호, 어떤 종류의 값인지만 적고 값 자체는 적지 마라.
+- 지금 파일에는 없고 이전 commit 이나 commit 설명에만 남은 값도 `security` 지적으로 내고 `history` 를 참으로 적어라. 이 값은 파일을 고쳐서 지울 수 없다. 본 대화가 개발자에게 묻고 이전 기록 정리(`fold-unpushed`)를 한다. `file` 에는 그 값이 있던 파일(commit 설명이면 "commit 설명"), `line` 에는 0, `problem` 에는 commit 번호 앞 7자리와 값의 종류를 적어라.
 - 기능 이전이 아니면 diff 전체에서 고칠 수 있는 `breaking`·`broken`·`security`·`structure` 를 직접 고쳐라. 다른 기능 폴더는 그 기능의 동작을 바꾸지 않는 수정(바뀐 이름·경로 따라가기)만 하라. 다른 기능의 동작을 바꾸는 수정은 그 기능 작성자가 정한다.
 - 고친 뒤 고친 파일만 아래 명령으로 같은 작업 branch 에 commit 하라. 개발자가 다른 기능 폴더에서 아직 끝내지 않은 작업을 commit 에 넣지 않기 위해서다.
 
@@ -89,11 +93,12 @@ JSON 하나만 출력하라. 다른 글은 쓰지 마라.
 {
   "fixed": [{"file": "<경로>", "summary": "<고친 내용 한 줄>"}],
   "findings": [{"file": "<경로>", "line": 0, "problem": "<문제>", "recommendation": "<권장안>",
-                "kind": "breaking | broken | security | structure | unneeded | outside | question"}],
+                "kind": "breaking | broken | security | structure | unneeded | outside | question",
+                "history": false}],
   "verdict": "ok | findings"
 }
 ```
 
 - `fixed` 는 네가 고쳐 commit 한 항목이다. 다른 기능 폴더를 고쳤으면 `summary` 에 그 기능 이름을 적어라.
-- `findings` 는 본 대화로 보내는 지적이다. `kind` 는 「검토 기준」의 다섯 종류다. `unneeded` 는 `line` 에 범위의 첫 줄을 적고 `problem` 에 끝 줄까지의 범위를 적어라. `outside`·`question` 은 기능 이전일 때만 쓴다.
+- `findings` 는 본 대화로 보내는 지적이다. `kind` 는 「검토 기준」의 다섯 종류다. `unneeded` 는 `line` 에 범위의 첫 줄을 적고 `problem` 에 끝 줄까지의 범위를 적어라. `outside`·`question` 은 기능 이전일 때만 쓴다. `history` 는 이전 commit 에만 남은 업무 데이터·개인정보 지적일 때만 참이다.
 - `verdict` 는 `findings` 가 비어 있으면 `ok`, 있으면 `findings` 다.

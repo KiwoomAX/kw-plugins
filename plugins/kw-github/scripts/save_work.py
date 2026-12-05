@@ -56,6 +56,8 @@ EXCLUDE_NOTES = {
 # 작업 브랜치 후보 접두어다. local-history 처럼 그 밖의 브랜치는 후보가 아니다.
 WORK_PREFIXES = ("feat/", "fix/", "refactor/", "docs/")
 SESSION_BRANCH = "feat/session-{stamp}"
+# Claude Code 서브에이전트가 사본 작업 폴더(linked worktree)를 만들 때 붙이는 branch 이름의 앞부분이다.
+AGENT_PREFIX = "worktree-agent-"
 UPLOAD_STASH = "kiwoom-upload"
 REMOTE_URL = "https://github.com/{full}.git"
 TEMPLATE_API = "repos/KiwoomAX/.github/contents/.github/ISSUE_TEMPLATE/03_feature_request.md"
@@ -484,9 +486,20 @@ def relocate_main(top, deadline=None):
     gitcmd.git(top, "branch", "-f", BRANCH, base, deadline=deadline)
 
 
-def check_head(top, deadline=None):
-    """HEAD 가 main 이나 작업 브랜치가 아니면 멈춘다. 예전 기록 위에 작업 브랜치가 생기지 않게 하기 위해서다."""
+def _linked(top, deadline=None):
+    """사본 작업 폴더(git worktree add 로 만든 폴더)이면 참이다."""
+    own, common = _git_dirs(top, deadline)
+    return own != common
+
+
+def check_head(top, deadline=None, agent=False):
+    """HEAD 가 main 이나 작업 브랜치가 아니면 멈춘다. 예전 기록 위에 작업 브랜치가 생기지 않게 하기 위해서다.
+
+    agent 가 참이면 서브에이전트 사본 작업 폴더의 worktree-agent-* branch 도 받는다. 원래 작업 폴더에서는 받지 않는다.
+    """
     current = current_branch(top, deadline)
+    if agent and (current or "").startswith(AGENT_PREFIX) and _linked(top, deadline):
+        return
     if current != BRANCH and not (current or "").startswith(WORK_PREFIXES):
         raise BranchChoiceError(
             f"지금 브랜치가 {current or '분리된 HEAD(detached)'} 다. local-history 같은 예전 기록 위에서는 commit 과 "
@@ -495,10 +508,16 @@ def check_head(top, deadline=None):
 
 def choose_branch(top, wanted, catch_up, deadline=None):
     """spec 「작업 브랜치 정하기」대로 커밋할 브랜치로 옮기고 그 이름을 돌려준다."""
-    check_head(top, deadline)
-    if not _ref_exists(top, f"refs/heads/{BRANCH}", deadline):
+    check_head(top, deadline, agent=True)
+    linked = _linked(top, deadline)
+    if not linked and not _ref_exists(top, f"refs/heads/{BRANCH}", deadline):
         return BRANCH  # 첫 커밋은 main 에 둔다
-    candidates = [name for name in work_branches(top, deadline) if _ahead(top, name, deadline)]
+    if linked:
+        # 사본 작업 폴더에서는 이 폴더의 branch 만 이어 쓴다. 다른 폴더의 작업 branch 는 세지도, 옮겨 가지도 않는다.
+        current = current_branch(top, deadline) or ""
+        candidates = [current] if current.startswith(WORK_PREFIXES) and _ahead(top, current, deadline) else []
+    else:
+        candidates = [name for name in work_branches(top, deadline) if _ahead(top, name, deadline)]
     if len(candidates) > 1:
         raise BranchChoiceError(
             f"미반영 commit 이 있는 작업 branch 가 둘 이상이다: {', '.join(candidates)}. 개발자에게 어느 작업을 "
@@ -518,9 +537,18 @@ def choose_branch(top, wanted, catch_up, deadline=None):
                 "이름을 --branch 로 넘겨 다시 실행하라.")
         if not target.startswith(WORK_PREFIXES):
             raise BranchChoiceError(f"--branch {target} 는 feat/·fix/·refactor/·docs/ 로 시작해야 한다.")
+        if linked and _ref_exists(top, f"refs/heads/{target}", deadline) and (
+                _checked_out(top, target, deadline) or _ahead(top, target, deadline)):
+            # 사본 작업 폴더에서는 다른 branch 의 미반영 commit 을 세지 않았으므로 같은 이름을 다시 만들면 그 commit 을 잃는다.
+            raise BranchChoiceError(
+                f"--branch {target} 는 다른 작업 폴더에서 쓰고 있거나 아직 올리지 않은 commit 이 있다. "
+                "겹치지 않는 새 이름을 --branch 로 넘겨 다시 실행하라.")
         # 같은 이름이 남아 있어도 미반영 커밋이 없는 브랜치이므로 지금 위치에서 다시 만든다.
         gitcmd.git(top, "switch", "-q", "-C", target, deadline=deadline)
-    relocate_main(top, deadline)
+    if not linked:
+        # 사본 작업 폴더에서는 main 을 옮기지 않는다. main 의 commit 은 원래 작업 폴더의 작업일 수 있고,
+        # main 이 다른 폴더에 체크아웃되어 있으면 git 이 옮기기를 거부한다.
+        relocate_main(top, deadline)
     return target
 
 
@@ -1799,9 +1827,16 @@ def _resume(top, full, state, deadline, progress):
             raise UploadStop(f"충돌 표시 줄이 남은 파일이 있다: {', '.join(marked)}. 풀고 git add 한 뒤 다시 실행하라.")
         ensure_author(top, deadline)
         gitcmd.git(top, "commit", "-q", "--no-edit", deadline=deadline)
+        stop = _resume_unreviewed(top, branch, state, deadline)
+        if stop is not None:
+            return _review_stopped(top, stop, deadline, progress)
         return _after_pc_merge(top, full, branch, state, deadline, progress)
     if current_branch(top, deadline) != branch:
         gitcmd.git(top, "switch", "-q", branch, deadline=deadline)
+    # 멈춘 뒤 새로 저장한 commit 이 검토 없이 함께 올라가지 않게 한다.
+    stop = _resume_unreviewed(top, branch, state, deadline)
+    if stop is not None:
+        return _review_stopped(top, stop, deadline, progress)
     local = gitcmd.git(top, "rev-parse", branch, deadline=deadline).strip()
     if _remote_tip(top, branch, deadline) == local:
         state["pushed_sha"] = local
@@ -1819,17 +1854,23 @@ def _resume(top, full, state, deadline, progress):
 
 
 def upload(repo, task=None, title=None, close=(), resume=False, allow_other_owner=False, feature=None,
-           intake=False):
-    """승인받은 작업을 GitHub 공유 코드에 올린다. 예외를 failed 로 바꾸는 곳은 여기 하나다."""
+           intake=False, reviewed=None):
+    """승인받은 작업을 GitHub 공유 코드에 올린다. 예외를 failed 로 바꾸는 곳은 여기 하나다.
+
+    reviewed 는 review-page 가 돌려준 확인값이다. 기능 이전(intake)은 확인하지 않는다. --continue 는 확인값 대신
+    첫 실행이 확인을 통과할 때 상태 파일에 적어 둔 commit 목록과 대조한다.
+    """
     deadline = gitcmd.Deadline(INTAKE_UPLOAD_SECONDS if intake else SAVE_SECONDS)
     progress = {"top": None, "stashed": False, "merge_started": False, "pushed": False, "excluded": []}
     try:
         top = locate(Path(repo))
         if top is not None and shared_repo.repo_kind(top) == "shared":
             progress["shared"] = True
-            payload = _upload_shared(top, task, title, list(close), resume, feature, intake, deadline, progress)
+            payload = _upload_shared(top, task, title, list(close), resume, feature, intake, deadline, progress,
+                                     reviewed)
         else:
-            payload = _upload(Path(repo), task, title, list(close), resume, deadline, progress, allow_other_owner)
+            payload = _upload(Path(repo), task, title, list(close), resume, deadline, progress, allow_other_owner,
+                              reviewed)
     except UploadStop as exc:
         payload = _upload_result("failed", MSG_FAILED, str(exc), progress)
     except AuthorMissing:
@@ -1897,12 +1938,61 @@ def _restore_after_upload(progress, uploaded):
         return f"{UPLOAD_STASH} stash 를 되돌리지 못했다. git stash list 로 확인하라. {exc}"
 
 
+def unreviewed(top, feature, reviewed, deadline, branch=None):
+    """올릴 내용이 검토 화면에 보인 내용과 다르면 멈출 결과를, 같으면 None 을 돌려준다. 첫 push 바로 앞에서 실행한다."""
+    import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+
+    status = review_page.check_reviewed(top, feature, reviewed, deadline, branch=branch)
+    return None if status is None else review_page.review_stop(status)
+
+
+def _review_snapshot(top, branch, deadline):
+    """검토 확인을 통과한 지금 올릴 commit 과 branch 끝의 파일 내용(tree)이다.
+
+    GitHub 의 코드를 들여온 합치기 commit 만 뺀다(review_page.reviewable_commits 와 같은 규칙).
+    상태 파일에 적어 두고 upload --continue 가 push 하기 전에 대조한다.
+    """
+    import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+
+    main = [REMOTE_REF] if _ref_exists(top, REMOTE_REF, deadline) else []
+    return {"commits": review_page.review_shas(top, branch, main, deadline),
+            "tree": gitcmd.git(top, "rev-parse", f"{branch}^{{tree}}", deadline=deadline).strip()}
+
+
+def _resume_unreviewed(top, branch, state, deadline):
+    """upload --continue 가 올릴 내용이 검토 확인을 통과한 때와 같은지 본다. 같으면 None, 다르면 멈출 결과다.
+
+    지금 올릴 commit 이 모두 그때 올릴 commit 이면 같다. GitHub 최신 코드를 합치거나 충돌을 풀며 생긴 합치기 commit
+    (GitHub 쪽 이름에서 닿는 부모가 있는 합치기 commit)과 GitHub main 에 이미 있는 commit 은 범위에서 빠진다. 파일 내용이 그때와 같거나 표식 파일만 다른 것도 같다고 본다
+    (check_reviewed 와 같은 규칙). 기능 이전은 이전 절차의 확인 질문으로 승인을 받으므로 보지 않는다.
+    """
+    import review_page  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+
+    if state.get("intake"):
+        return None
+    snapshot = state.get("reviewed")
+    if not isinstance(snapshot, dict):
+        return review_page.review_stop("needs-review")
+    now = _review_snapshot(top, branch, deadline)
+    if set(now["commits"]) <= set(snapshot.get("commits") or []):
+        return None
+    if now["tree"] == snapshot.get("tree") or review_page._marker_only(top, snapshot.get("tree"), now["tree"], deadline):
+        return None
+    return review_page.review_stop("review-stale")
+
+
+def _review_stopped(top, stop, deadline, progress):
+    """upload 가 검토 확인에서 멈춘 결과다. 이어서 할 업로드가 아니므로 상태 파일을 지운다."""
+    _state_path(top, deadline).unlink(missing_ok=True)
+    return _upload_result(stop["status"], stop["message"], stop["detail"], progress)
+
+
 def _full_name(top):
     owner, name = parse_remote(origin_url(top) or "") or ("", "")
     return f"{owner}/{name}"
 
 
-def _upload(repo, task, title, close, resume, deadline, progress, allow_other_owner):
+def _upload(repo, task, title, close, resume, deadline, progress, allow_other_owner, reviewed=None):
     top = locate(repo)
     if top is None or not is_feature_repo(top):
         return _upload_result("failed", MSG_NOT_FEATURE, "표식 파일이 없는 폴더다.", progress)
@@ -1944,6 +2034,11 @@ def _upload(repo, task, title, close, resume, deadline, progress, allow_other_ow
     if not unpushed(top, deadline):
         state_path.unlink()
         return _upload_result("nothing", with_notes(MSG_NO_UPLOAD, excluded), "", progress)
+    # 남은 변경을 commit 한 뒤에 확인한다. 그 commit 도 함께 올라가기 때문이다.
+    stop = unreviewed(top, None, reviewed, deadline)
+    if stop is not None:
+        return _review_stopped(top, stop, deadline, progress)
+    state["reviewed"] = _review_snapshot(top, branch or "HEAD", deadline)
     _stash_leftovers(top, deadline, progress)
     state["branch"] = progress["branch"] = branch
     _save_state(top, state, deadline)
@@ -1958,7 +2053,7 @@ def _upload(repo, task, title, close, resume, deadline, progress, allow_other_ow
     return _github_merge(top, full, branch, state, deadline, progress)
 
 
-def _upload_shared(top, task, title, close, resume, feature, intake, deadline, progress):
+def _upload_shared(top, task, title, close, resume, feature, intake, deadline, progress, reviewed=None):
     """공유 레포 upload 다. 그 기능의 작업 branch 를 「GitHub 에서 merge」로 올린다."""
     progress["top"] = top
     full = _full_name(top)
@@ -2012,6 +2107,12 @@ def _upload_shared(top, task, title, close, resume, feature, intake, deadline, p
         raise UploadStop(f"{feature} 기능의 작업 branch 가 없어 올릴 commit 이 없다.")
     if not _count(top, f"{REMOTE_REF}..{branch}", deadline):
         return _upload_result("nothing", with_notes(MSG_NO_UPLOAD, progress["excluded"]), "", progress)
+    # 기능 이전은 이전 절차의 확인 질문으로 승인을 받으므로 확인하지 않는다.
+    stop = None if intake else unreviewed(top, feature, reviewed, deadline, branch=branch)
+    if stop is not None:
+        return _review_stopped(top, stop, deadline, progress)
+    if not intake:
+        state["reviewed"] = _review_snapshot(top, branch, deadline)
     _stash_leftovers(top, deadline, progress)
     if current_branch(top, deadline) != branch:
         gitcmd.git(top, "switch", "-q", branch, deadline=deadline)
@@ -2163,8 +2264,11 @@ def _after_feature_pr(top, branch, deadline, notes):
         notes.append(f"main 으로 옮겨 {branch} 를 지우지 못했다. 다음 작업 전에 처리하라. {(err or out).strip()}")
 
 
-def open_pr(repo, feature, title, body_file, allow_other_owner=False):
-    """개발자가 요청한 작업을 검토 요청(PR)으로 올린다. main 에는 merge 하지 않는다."""
+def open_pr(repo, feature, title, body_file, allow_other_owner=False, reviewed=None):
+    """개발자가 요청한 작업을 검토 요청(PR)으로 올린다. main 에는 merge 하지 않는다.
+
+    reviewed 는 review-page 가 돌려준 확인값이다. 검토한 내용과 다르면 push 하지 않는다.
+    """
     deadline = gitcmd.Deadline(SAVE_SECONDS)
     try:
         top = locate(Path(repo))
@@ -2188,6 +2292,9 @@ def open_pr(repo, feature, title, body_file, allow_other_owner=False):
         if hits:
             return _shared_failed(MSG_FAILED, f"올릴 commit 에 비밀값·데이터 파일이 있어 push 하지 않았다: {', '.join(hits)}. "
                                               "그 파일을 고치는 commit 을 저장 스크립트로 만든 뒤 다시 실행하라.")
+        stop = unreviewed(top, feature if shared else None, reviewed, deadline, branch=branch)
+        if stop is not None:
+            return stop
         if shared:
             _enter_shared_pr_branch(top, branch, deadline, notes)
         gitcmd.git(top, "push", "-q", "origin", branch, deadline=deadline)
@@ -2521,6 +2628,183 @@ def ensure_history_guard(repo):
         print(history_guard.INSTALL_FAILED_NOTE, file=sys.stderr)
 
 
+# 합친 commit 설명의 첫 줄이다. review_page 가 이 줄로 합친 commit 을 알아본다.
+FOLD_SUBJECT = "올리기 전에 저장 기록을 하나로 합침"
+FOLD_REDACTED = "(삭제됨)"
+FOLD_BACKUP = "refs/kw-fold-backup"
+MSG_FOLDED = "아직 올리지 않은 commit {count}개를 하나로 합쳤습니다. 중간에 지운 값은 이전 저장 기록에도 남지 않습니다."
+MSG_FOLD_NOTHING = "하나로 합칠 저장 기록이 없습니다."
+MSG_FOLD_FAILED = "저장 기록을 합치지 못했습니다. 원인을 확인해 이어서 처리합니다."
+MSG_FOLD_REFUSED = {
+    "merge-in-progress": "앞서 하던 반영이 끝나지 않아 저장 기록을 합치지 않았습니다.",
+    "detached": "지금 작업 중인 branch 가 없어 저장 기록을 합치지 않았습니다.",
+    "on-github": "이미 GitHub 에 올라간 commit 이 있어 저장 기록을 합치지 않았습니다.",
+    "main-only": ("지금 작업과 따로 이 PC 에만 저장해 둔 작업이 있습니다. 합치면 그 작업을 잃을 수 있어 저장 기록을 "
+                  "합치지 않았습니다."),
+    "merged-main": ("검토 요청 작업에 팀이 함께 보는 main 의 최신 코드를 반영해 두었습니다. 합치면 다른 사람이 올린 내용까지 "
+                    "이 작업에 섞이므로 저장 기록을 합치지 않았습니다."),
+    "fetch-failed": "GitHub 에 이미 올라간 내용을 확인하지 못해 저장 기록을 합치지 않았습니다.",
+}
+FOLD_REFUSED_DETAIL = {
+    "merge-in-progress": "MERGE_HEAD 가 있다. 진행 중인 merge 를 끝내거나 취소한 뒤 다시 실행하라.",
+    "detached": "HEAD 가 분리되어 있다(detached). 작업 branch 로 옮긴 뒤 다시 실행하라.",
+    "on-github": "합칠 범위의 commit 중 원격 branch 에 이미 있는 commit 이 있다: {shas}. 이미 올린 commit 은 다시 만들지 않는다.",
+    "main-only": "로컬 main 에만 있는 commit 이 있다: {shas}. 합치면 main 을 옮기며 이 commit 을 잃으므로 합치지 않았다.",
+    "merged-main": ("리뷰 branch 의 합칠 범위에 merge commit 이 있다: {shas}. 합치면 최신 main 의 변경이 내 commit 으로 섞이므로 "
+                    "아무것도 옮기지 않았다."),
+    "fetch-failed": "합치기 전에 GitHub 의 최신 상태를 받아 오지 못해 아무것도 옮기지 않았다. 잠시 뒤 한 번만 다시 실행하라. {why}",
+}
+
+
+def fold_lines(message):
+    """합친 commit 의 설명이면 둘째 줄부터의 '<시간> <원래 첫 줄>' 목록을, 아니면 None 을 돌려준다."""
+    lines = message.splitlines()
+    if not lines or lines[0].strip() != FOLD_SUBJECT:
+        return None
+    return [line.strip() for line in lines[1:] if line.strip()]
+
+
+def _fold_result(status, message, detail="", reason="", **extra):
+    return {"status": status, "reason": reason, "message": message, "detail": detail, **extra}
+
+
+def _fold_refused(reason, shas=(), why=""):
+    detail = FOLD_REFUSED_DETAIL[reason].format(shas=", ".join(sha[:7] for sha in shas), why=why).strip()
+    return _fold_result("refused", MSG_FOLD_REFUSED[reason], detail, reason)
+
+
+def _rev_list(top, *args, deadline):
+    return gitcmd.git(top, "rev-list", *args, deadline=deadline).split()
+
+
+def _redact(text, redact):
+    for word in redact:
+        if word:
+            text = text.replace(word, FOLD_REDACTED)
+    return text
+
+
+def _fold_message(top, spec, redact, deadline):
+    """(합친 commit 의 설명, 줄 수, 가린 글자가 있었는지) 다. 앞서 합친 commit 은 그 안의 목록을 그대로 이어 쓴다.
+
+    가리기는 원래 첫 줄에만 적용한다. 고정 첫 줄과 시간까지 바꾸면 review_page 가 합친 commit 으로 알아보지 못한다.
+    """
+    out = gitcmd.git(top, "log", "--reverse", "--no-merges", "--format=%cI%x1f%B%x1e", spec, "--", deadline=deadline)
+    entries = []
+    for record in out.split("\x1e"):
+        if not record.strip():
+            continue
+        when, body = record.strip("\n").split("\x1f", 1)
+        earlier = fold_lines(body)
+        if earlier is None:
+            entries.append((when, body.splitlines()[0].strip() if body.strip() else ""))
+        else:
+            entries += [tuple(line.split(" ", 1)) if " " in line else (line, "") for line in earlier]
+    lines = [f"{when} {_redact(subject, redact)}" for when, subject in entries]
+    # 합친 설명에는 둘째 줄부터의 본문이 없으므로, 범위 안 어느 commit 의 설명 전체(합치기 commit 포함)에든 가릴 글자가
+    # 있으면 다시 만들어야 그 값이 이력에서 빠진다.
+    words = [word for word in redact if word]
+    full = gitcmd.git(top, "log", "--format=%B", spec, "--", deadline=deadline) if words else ""
+    changed = any(word in full for word in words)
+    return "\n".join([FOLD_SUBJECT, "", *lines]) + "\n", len(lines), changed
+
+
+def _fold_moves(top, branch, tip, review, deadline):
+    """(옮길 ref, 옮기기 전 위치, 옮길 곳) 목록과 main 에만 있는 commit 목록이다. 옮길 곳 None 은 합친 commit 이다."""
+    moves = [(f"refs/heads/{branch}", tip, None)]
+    main_ref = f"refs/heads/{BRANCH}"
+    if review or shared_repo.repo_kind(top) == "shared" or branch == BRANCH or not _ref_exists(top, main_ref, deadline):
+        return moves, []  # 공유 저장소와 리뷰 branch 에서는 로컬 main 을 건드리지 않는다
+    main_tip = gitcmd.git(top, "rev-parse", main_ref, deadline=deadline).strip()
+    remote = _ref_exists(top, REMOTE_REF, deadline)
+    only_main = _rev_list(top, main_tip, f"^{tip}", *([f"^{REMOTE_REF}"] if remote else []), deadline=deadline)
+    if only_main:
+        return moves, only_main
+    target = gitcmd.git(top, "rev-parse", REMOTE_REF, deadline=deadline).strip() if remote else None
+    return moves + [(main_ref, main_tip, target)], []
+
+
+def _fold(top, feature, redact, deadline):
+    import pr_review  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
+    import review_page
+
+    if (git_dir(top, deadline) / "MERGE_HEAD").exists():
+        return _fold_refused("merge-in-progress")
+    current = current_branch(top, deadline)
+    if current is None:
+        return _fold_refused("detached")
+    if origin_url(top):
+        # 이미 GitHub 에 올라간 commit 을 다시 만들지 않도록, 판단 직전에 GitHub 의 최신 상태를 받아 온다.
+        try:
+            code, out, err = gitcmd.git_try(top, "fetch", "-q", "origin", deadline=deadline)
+        except gitcmd.CommandTimeout as exc:
+            code, out, err = 1, "", str(exc)
+        if code != 0:
+            return _fold_refused("fetch-failed", why=(err or out).strip())
+    ref, bases = review_page.upload_range(top, feature, deadline)
+    branch = current if ref == "HEAD" else ref
+    tip = gitcmd.git(top, "rev-parse", f"refs/heads/{branch}", deadline=deadline).strip()
+    review = pr_review.review_number(branch) is not None
+    # GitHub main 이 앞으로 나가 있어도 그 변경을 되돌리지 않도록 갈라진 지점을 기준으로 쓴다. 리뷰 branch 는 검토 요청의
+    # branch 가 첫 기준이다.
+    base = gitcmd.git(top, "merge-base", tip, bases[0], deadline=deadline).strip() if bases else None
+    spec = f"{base}..{tip}" if base else tip
+    merges = _rev_list(top, "--merges", spec, deadline=deadline) if review else []
+    if merges:
+        return _fold_refused("merged-main", merges)
+    commits = _rev_list(top, spec, deadline=deadline)
+    unpushed_commits = set(_rev_list(top, spec, "--not", "--remotes", deadline=deadline))
+    on_github = [sha for sha in commits if sha not in unpushed_commits]
+    if on_github:
+        return _fold_refused("on-github", on_github)
+    moves, only_main = _fold_moves(top, branch, tip, review, deadline)
+    if only_main:
+        return _fold_refused("main-only", only_main)
+    message, count, changed = _fold_message(top, spec, redact, deadline)
+    # 합치기(merge) commit 은 세지 않는다. 한 개뿐이면 가릴 글자가 있을 때만 다시 만든다.
+    if count == 0 or (count == 1 and not changed):
+        return _fold_result("nothing", MSG_FOLD_NOTHING)
+    ensure_author(top, deadline)
+    author = gitcmd.git(top, "log", "-1", "--no-merges", "--format=%an%x1f%ae%x1f%aI", tip, deadline=deadline)
+    name, email, when = author.strip().split("\x1f") if author.strip() else ("", "", "")
+    env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": when} if name else None
+    tree = gitcmd.git(top, "rev-parse", f"{tip}^{{tree}}", deadline=deadline).strip()
+    parents = ["-p", base] if base else []
+    folded = gitcmd.git(top, "commit-tree", tree, *parents, "-F", "-", deadline=deadline,
+                        stdin=message.encode("utf-8"), env=env).strip()
+    # 작업 폴더와 index 는 건드리지 않는다. 합친 commit 의 tree 가 옮기기 전과 같다.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    lines, backups = [], []
+    for name_ref, old, target in moves:
+        new = target or folded
+        if new == old:
+            continue
+        backup = f"{FOLD_BACKUP}/{stamp}/{name_ref[len('refs/heads/'):]}"
+        lines += [f"create {backup} {old}", f"update {name_ref} {new} {old}"]
+        backups.append(backup)
+    # 한 번에 옮긴다. 확인한 뒤 어느 ref 든 바뀌었으면 아무 ref 도 옮기지 않는다.
+    gitcmd.git(top, "update-ref", "--stdin", deadline=deadline, stdin=("\n".join(lines) + "\n").encode("utf-8"))
+    return _fold_result("folded", MSG_FOLDED.format(count=count), commit=folded, branch=branch, backups=backups)
+
+
+def fold_unpushed(repo, feature=None, redact=()):
+    """아직 올리지 않은 commit 을 하나로 합친다. 이미 원격에 있는 commit 은 다시 만들지 않는다."""
+    deadline = gitcmd.Deadline(SAVE_SECONDS)
+    try:
+        top = locate(Path(repo))
+        if top is None or not (is_feature_repo(top) or shared_repo.repo_kind(top) == "shared"):
+            return _fold_result("failed", MSG_NOT_FEATURE, "기능 레포나 공유 레포가 아니다.")
+        return _fold(top, feature, list(redact or ()), deadline)
+    except AuthorMissing:
+        return _fold_result("failed", MSG_NEEDS_AUTHOR, AUTHOR_DETAIL)
+    except BranchChoiceError as exc:
+        return _fold_result("failed", MSG_FOLD_FAILED, str(exc))
+    except gitcmd.CommandTimeout as exc:
+        return _fold_result("failed", MSG_FOLD_FAILED, f"제한 시간을 넘겨 멈췄다. 한 번만 다시 실행하라. {exc}")
+    except Exception as exc:  # noqa: BLE001 — 스킬은 어떤 경우에도 JSON 을 받아야 한다
+        return _fold_result("failed", MSG_FOLD_FAILED, COMMAND_DETAIL.format(exc=exc))
+
+
 def _print(payload):
     # ASCII 로만 내보낸다. cp949 로 설정된 PowerShell 이 출력을 담아도 한글이 깨지지 않는다.
     print(json.dumps(payload))
@@ -2571,6 +2855,7 @@ def main(argv=None):
     upload_cmd.add_argument("--allow-other-owner", action="store_true")
     upload_cmd.add_argument("--feature", help="공유 대시보드 레포에서 올릴 기능 이름")
     upload_cmd.add_argument("--intake", action="store_true", help="kw-dashboard 기능 이전 업로드")
+    upload_cmd.add_argument("--reviewed", help="review-page 가 돌려준 확인값")
     review_cmd = sub.add_parser("review-upload", help="업로드 뒤 점검에 쓸 사실을 모은다")
     review_cmd.add_argument("--repo", required=True)
     review_cmd.add_argument("--feature", help="공유 대시보드 레포에서 올린 기능 이름")
@@ -2596,12 +2881,14 @@ def main(argv=None):
     pr_cmd.add_argument("--title", required=True)
     pr_cmd.add_argument("--body-file", required=True)
     pr_cmd.add_argument("--allow-other-owner", action="store_true")
+    pr_cmd.add_argument("--reviewed", help="review-page 가 돌려준 확인값")
     start_cmd = sub.add_parser("pr-start", help="열린 검토 요청의 branch 를 받아 옮긴다")
     start_cmd.add_argument("--repo", required=True)
     start_cmd.add_argument("--number", type=int, required=True)
     push_cmd = sub.add_parser("pr-push", help="리뷰 branch 의 commit 을 검토 요청에 올린다")
     push_cmd.add_argument("--allow-other-owner", action="store_true")
     push_cmd.add_argument("--repo", required=True)
+    push_cmd.add_argument("--reviewed", help="review-page 가 돌려준 확인값")
     merge_cmd = sub.add_parser("pr-merge", help="열린 검토 요청을 확인한 뒤 반영한다")
     merge_cmd.add_argument("--repo", required=True)
     merge_cmd.add_argument("--number", type=int, required=True)
@@ -2625,6 +2912,16 @@ def main(argv=None):
     sync_mode = sync_cmd.add_mutually_exclusive_group()
     sync_mode.add_argument("--continue", dest="sync_mode", action="store_const", const="continue")
     sync_mode.add_argument("--abort", dest="sync_mode", action="store_const", const="abort")
+    page_cmd = sub.add_parser("review-page", help="올리기 전 검토 화면을 만들어 브라우저로 연다")
+    page_cmd.add_argument("--repo", required=True)
+    page_cmd.add_argument("--feature", help="공유 대시보드 레포에서 올릴 기능 이름")
+    page_cmd.add_argument("--input", required=True, help="Claude 가 쓴 화면 내용 JSON 파일")
+    page_cmd.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)
+    page_cmd.add_argument("--reviews-dir", help=argparse.SUPPRESS)
+    fold_cmd = sub.add_parser("fold-unpushed", help="아직 올리지 않은 commit 을 하나로 합친다")
+    fold_cmd.add_argument("--repo", required=True)
+    fold_cmd.add_argument("--feature", help="공유 대시보드 레포에서 합칠 기능 이름")
+    fold_cmd.add_argument("--redact", nargs="+", default=[], help="합친 commit 설명에서 (삭제됨) 으로 바꿀 글자")
     args = parser.parse_args(argv)
     ensure_history_guard(args.repo)
     import pr_review  # 맨 위에서 불러오면 두 파일이 서로를 기다린다
@@ -2635,18 +2932,25 @@ def main(argv=None):
     if args.command == "pr-start":
         return _print(pr_review.pr_start(args.repo, args.number))
     if args.command == "pr-push":
-        return _print(pr_review.pr_push(args.repo, allow_other_owner=args.allow_other_owner))
+        return _print(pr_review.pr_push(args.repo, allow_other_owner=args.allow_other_owner, reviewed=args.reviewed))
     if args.command == "pr-merge":
         return _print(pr_review.pr_merge(args.repo, args.number, task=args.task, close=tuple(args.close)))
     if args.command == "pr-leave":
         return _print(pr_review.pr_leave(args.repo, discard=args.discard, number=args.number))
+    if args.command == "review-page":
+        import review_page
+
+        return _print(review_page.build(args.repo, args.input, feature=args.feature, open_browser=not args.no_open,
+                                        reviews_dir=args.reviews_dir))
+    if args.command == "fold-unpushed":
+        return _print(fold_unpushed(args.repo, feature=args.feature, redact=args.redact))
     if args.command == "sync-main":
         return _print(sync_main(args.repo, mode=args.sync_mode))
     if args.command == "normalize-main":
         return _print(normalize_main(args.repo, merge_old=args.merge_old, discard_old=args.discard_old))
     if args.command == "open-pr":
         return _print(open_pr(args.repo, args.feature, args.title, args.body_file,
-                              allow_other_owner=args.allow_other_owner))
+                              allow_other_owner=args.allow_other_owner, reviewed=args.reviewed))
     if args.command == "add-copy":
         return _print(add_copy(args.repo, args.feature, args.summary))
     if args.command == "check-imports":
@@ -2661,7 +2965,8 @@ def main(argv=None):
         return _print(review_upload(args.repo, feature=args.feature, intake=args.intake))
     if args.command == "upload":
         return _print(upload(args.repo, task=args.task, title=args.title, close=args.close, resume=args.resume,
-                             allow_other_owner=args.allow_other_owner, feature=args.feature, intake=args.intake))
+                             allow_other_owner=args.allow_other_owner, feature=args.feature, intake=args.intake,
+                             reviewed=args.reviewed))
     if args.command == "commit":
         return _print(commit_work(args.repo, args.message, branch=args.branch, catch_up=args.catch_up,
                                   feature=args.feature, intake=args.intake, include_others=args.include_others,

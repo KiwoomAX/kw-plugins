@@ -1,0 +1,15 @@
+{
+  "lens": "lens-grounding",
+  "target": "docs/superpowers/specs/2026-12-01-upload-review-page-design.md",
+  "issues": [
+    {"where": "목적 12행, 바꿀 파일 104행", "type": "omission", "claim": "기존 「commit」 1단계는 commit 때마다 점검표로 검토하고 묻지 않고 고친다. 바꿀 파일 목록은 4단계만 바꾼다.", "counterpart_file": "plugins/kw-github/skills/saving-work/SKILL.md", "counterpart": "해당하는 것이 있으면 commit 하기 전에 고친다. ... 고친 내용을 개발자에게 한 줄로 알린다.", "consequence": "commit 때 지적이 묻지 않고 고쳐져 업로드 전 점검에서 물을 지적이 남지 않을 수 있다."},
+    {"where": "공유 대시보드 코드 저장소 59행, 바꿀 파일 104행", "type": "omission", "claim": "셀프 리뷰어가 security 지적을 직접 고치는 동작과 스킬 5단계 '묻지 않는다' 규칙 변경이 바꿀 파일 목록에 없다.", "counterpart_file": "plugins/kw-github/agents/shared-repo-reviewer.md", "counterpart": "기능 이전이 아니면 diff 전체에서 고칠 수 있는 `breaking`·`broken`·`security`·`structure` 를 직접 고쳐라.", "consequence": "공유 저장소에서는 조용히 고치지 않는다는 결정이 지켜지지 않는다."},
+    {"where": "비목표 28행과 승인의 유효 범위 63행", "type": "contradiction", "claim": "기능 저장소 upload 의 충돌 처리는 merge commit 을 만들므로 'commit 이 늘지 않았으면 다시 묻지 않는다'가 성립하지 않는다.", "counterpart_file": "plugins/kw-github/scripts/save_work.py", "counterpart": "gitcmd.git(top, \"commit\", \"-q\", \"--no-edit\", deadline=deadline)", "consequence": "충돌을 풀고 이어 올릴 때마다 승인이 무효가 된다."},
+    {"where": "검토 화면 70행", "type": "unsupported", "claim": "스크립트가 만드는 commit 설명은 한국어 한 줄이 아니다(세션 시작 commit 고정 문구, revert-paths 파일 경로, merge 기본 영문).", "counterpart_file": "plugins/kw-github/scripts/save_work.py", "counterpart": "CATCH_UP_TEMPLATE = \"이전 세션에서 저장하지 못한 변경 ({stamp})\"", "consequence": "바뀐 점 목록에 파일 경로·영문 merge 문구가 나온다."},
+    {"where": "바꿀 파일 102-107행", "type": "omission", "claim": "starting-feature-repo, references/intake.md 5행, kw-dashboard adopting-feature-repo.md 47행이 「push 질문」을 가리킨다.", "counterpart_file": "plugins/kw-github/skills/starting-feature-repo/SKILL.md", "counterpart": "commit 결과의 `unpushed` 가 참이면 같은 스킬의 「push 질문」 절에 따라 선택 창을 열어 묻는다.", "consequence": "첫 세션에서 업로드 질문이 계속 나오고 없어진 절을 가리키는 지시가 남는다."},
+    {"where": "바꿀 파일 105행", "type": "omission", "claim": "session_start.py 의 ASK_NOTE, OTHER_OWNER_NOTE, INTAKE_BRANCH_NOTE 도 push 질문을 전제로 한다.", "counterpart_file": "plugins/kw-github/hooks/session_start.py", "counterpart": "이 context 에 push 질문 안내가 있으면 push 질문을 먼저 하라.", "consequence": "AX팀 변경 반영 질문 순서와 회사 밖 주소 확인 시점이 정해지지 않는다."},
+    {"where": "흐름 7단계 54행과 화면 문구 기준 82-83행", "type": "contradiction", "claim": "확인 질문과 점검 지적 선택지를 두 곳에서 다르게 정했다.", "counterpart_file": "docs/superpowers/specs/2026-12-01-upload-review-page-design.md", "counterpart": "확인 질문 예: \"화면에서 바뀐 내용을 확인하셨나요?\"", "consequence": "구현자가 어느 문구를 쓸지 정할 수 없다."},
+    {"where": "검토 화면 69행과 화면 문구 기준 80행", "type": "contradiction", "claim": "요약 줄 예시가 금지한 말(지적, 업무 데이터)을 쓴다.", "counterpart_file": "docs/superpowers/specs/2026-12-01-upload-review-page-design.md", "counterpart": "\"지적\", \"점검표 항목\", \"업무 데이터\" 같은 말 대신", "consequence": "화면 맨 위 요약이 금지한 말로 나온다."}
+  ],
+  "notes": "지적하지 않은 우려: '시간 순서대로'를 사용자 결정으로 표시함, 세션이 바뀌면 다시 묻는 규칙 유지 여부 미기재, 첫 업로드 전 저장 위치의 저장소 이름 미정, 공유 저장소 review-page 의 commit 범위(합친 다른 개발자 commit, 여러 기능) 미기재, style-guide 의 '클로드' 표기와 '지우다' 표현."
+}

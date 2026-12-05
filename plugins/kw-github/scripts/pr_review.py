@@ -14,7 +14,7 @@ import shared_repo
 
 PREFIX = "pr-review/"
 ALLOWED_COMMANDS = ("commit", "pr-start", "pr-push", "pr-leave", "sync-main", "check-imports", "pr-merge",
-                    "revert-paths")
+                    "revert-paths", "review-page", "fold-unpushed")
 MSG_PR_CHECK = "검토 요청을 확인하지 못했습니다. AX팀에 확인을 요청해 주세요."
 MSG_PR_CLOSED = "이 검토 요청은 이미 닫혔습니다. AX팀에 확인을 요청해 주세요."
 MSG_PR_MOVED = "다른 사람이 같은 검토 요청을 먼저 수정했습니다. AX팀에 확인을 요청해 주세요."
@@ -286,7 +286,7 @@ def _finish_push(top, branch, deadline):
         return f"리뷰 branch 를 정리하지 못했다. pr-leave 로 나와라. {exc}"
 
 
-def _pr_push(repo, allow_other_owner, deadline):
+def _pr_push(repo, allow_other_owner, deadline, reviewed=None):
     top, branch, stop = _on_review(repo, deadline)
     stop = stop or _plain_stop(top, deadline)
     if stop is not None:
@@ -313,7 +313,7 @@ def _pr_push(repo, allow_other_owner, deadline):
                        "만든 뒤 다시 실행하라.")
     status, message = "nothing", MSG_PR_NOTHING
     if save_work._count(top, f"{remote_ref}..HEAD", deadline):
-        stop = _push(top, head, deadline)
+        stop = save_work.unreviewed(top, None, reviewed, deadline) or _push(top, head, deadline)
         if stop is not None:
             return stop
         status, message = "pushed", MSG_PR_PUSHED
@@ -371,10 +371,13 @@ def _guarded(run):
         return _failed(f"{exc.__class__.__name__}: {exc}")
 
 
-def pr_push(repo, allow_other_owner=False):
-    """리뷰 branch 의 commit 을 PR 에 올리고 돌아간다. 개발자가 동의한 뒤에만 실행한다."""
+def pr_push(repo, allow_other_owner=False, reviewed=None):
+    """리뷰 branch 의 commit 을 PR 에 올리고 돌아간다. 개발자가 검토 화면을 보고 동의한 뒤에만 실행한다.
+
+    reviewed 는 review-page 가 돌려준 확인값이다. 검토한 내용과 다르면 push 하지 않는다.
+    """
     deadline = gitcmd.Deadline(save_work.SAVE_SECONDS)
-    return _guarded(lambda: _pr_push(repo, allow_other_owner, deadline))
+    return _guarded(lambda: _pr_push(repo, allow_other_owner, deadline, reviewed))
 
 
 def _is_ax_member(login, deadline=None):

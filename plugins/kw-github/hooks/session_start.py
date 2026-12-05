@@ -1,4 +1,4 @@
-"""세션을 새로 열 때 남은 변경을 로컬 commit 으로 만들고 Claude 에게 결과와 push 질문 지시를 넣는다.
+"""세션을 새로 열 때 남은 변경을 로컬 commit 으로 만들고 Claude 에게 결과와 올리지 않은 작업 안내를 넣는다.
 
 기능 레포인지 가장 먼저 본다. commit 은 save_work.commit_work 를 같은 프로세스에서 실행해 45초 안에 끝낸다.
 이 훅은 push 와 로그인 확인을 하지 않는다. push 는 개발자가 승인한 뒤 saving-work 가 한다.
@@ -23,18 +23,21 @@ import shared_repo  # noqa: E402
 
 CODE_RULES_PATH = PLUGIN_ROOT / "feature_code_rules.md"
 GIT_TERMS_PATH = PLUGIN_ROOT / "git_terms.md"
+# 세션 시작 안내가 Read 하라고 가리키는 saving-work 참조 문서 폴더(실제 경로)
+SAVING_REFS = (PLUGIN_ROOT / "skills" / "saving-work" / "references").as_posix()
 REMINDER = (
     "이 폴더는 기능 레포다. 기능 단위가 끝날 때마다 saving-work 스킬로 commit 하라. commit 은 saving-work 로 "
     "하고, push 는 개발자가 승인한 것만 한다. 결과는 message 만 개발자에게 전한다. detail 은 Claude 가 읽고 "
     "처리한다."
 )
 UNPUSHED_NOTE = (
-    "GitHub 에 올리지 않은 commit 이 있다. 개발자에게 '업로드되지 않은 작업이 있습니다.' 라고 한 줄 알린 뒤 "
-    "saving-work 스킬의 「push 질문」 절에 따라 묻고, 동의하면 「push 절차」 절을 하라. 아래 first_push 와 "
-    "history_reset 은 그 절의 덧붙임 문장을 정하는 값이다. '나중에'라고 하면 이 세션에서는 다시 묻지 않는다."
+    "GitHub 에 올리지 않은 commit 이 있다. 개발자에게 아래 문장을 그대로 한 줄 알리고 묻지 마라: "
+    "'회사 GitHub 에 아직 올리지 않은 작업이 있습니다. 올리고 싶으시면 '올려줘'라고 말씀해 주세요. 올리기 전에 바뀐 내용을 화면으로 보여 드립니다.' "
+    "개발자가 올려 달라고 하면 saving-work 스킬의 「업로드 전 검토」 절을 따른다. 아래 first_push 와 "
+    "history_reset 은 그 절에서 확인 질문을 할 때 덧붙일 문장을 정하는 값이다."
 )
 OTHER_OWNER_NOTE = (
-    "이 폴더의 origin 은 회사 GitHub(KiwoomAX) 밖이다. 올릴지 물을 때 그 주소를 함께 알리고, 회사 GitHub 이 아닌 "
+    "이 폴더의 origin 은 회사 GitHub(KiwoomAX) 밖이다. 확인 질문을 할 때 그 주소를 함께 알리고, 회사 GitHub 이 아닌 "
     "곳에 올려도 되는지 확인하라."
 )
 NEEDS_AUTHOR_NOTE = (
@@ -133,18 +136,20 @@ SHARED_DIRTY_NOTE = (
 BEHIND_NOTE = ("[kw-github] 지금 작업 branch 가 공유 코드보다 {count}개 commit 뒤처져 있다. 작업 branch 에 main 을 "
                "자동으로 합치지 않았다.")
 SHARED_UNPUSHED_NOTE = (
-    "[kw-github] GitHub 에 올리지 않은 commit 이 있다. 개발자에게 '업로드되지 않은 작업이 있습니다.' 라고 한 줄 알린 뒤 "
-    "saving-work 스킬의 「push 질문」 절에 따라 묻고, 동의하면 「공유 대시보드 레포」의 「올리기 흐름」을 하라."
+    "[kw-github] GitHub 에 올리지 않은 commit 이 있다. 개발자에게 아래 문장을 그대로 한 줄 알리고 묻지 마라: "
+    "'회사 GitHub 에 아직 올리지 않은 작업이 있습니다. 올리고 싶으시면 '올려줘'라고 말씀해 주세요. 올리기 전에 바뀐 내용을 화면으로 보여 드립니다.' "
+    "개발자가 올려 달라고 하면 saving-work 스킬의 「업로드 전 검토」 절을 따르고, saving-work 의 "
+    f"`{SAVING_REFS}/shared-dashboard.md` 를 Read 해 「올리기 흐름」을 하라."
 )
 INTAKE_BRANCH_NOTE = (
-    "[kw-github] 지금 branch 는 kw-dashboard 기능 이전 중인 branch 다. saving-work 의 「push 질문」을 하지 말고, "
+    "[kw-github] 지금 branch 는 kw-dashboard 기능 이전 중인 branch 다. saving-work 의 「업로드 전 검토」를 하지 말고, "
     "commit 하지 않은 변경도 기능별로 commit 하지 마라. kw-dashboard 기능 이전 절차의 「다시 실행 판정」부터 이어 가고, "
     "업로드 승인은 그 절차가 공유 코드 반영 직전에 하는 질문으로 받아라."
 )
 PR_BRANCH_NOTE = (
     "[kw-github] 지금 branch 는 검토 요청 #{number} 을 고치는 리뷰 branch 다. 개발자에게 지금 검토 요청 #{number} 을 고치는 "
-    "중이라고 알려라. 요청이 이 검토 요청과 무관하면 save_work.py pr-leave 로 나온 뒤 진행하라. 이어서 고치면 saving-work 의 "
-    "「PR 추가 수정」 절을 따라라."
+    "중이라고 알려라. 요청이 이 검토 요청과 무관하면 save_work.py pr-leave 로 나온 뒤 진행하라. 이어서 고치면 "
+    "`" + SAVING_REFS + "/pull-request.md` 를 Read 해 「PR 추가 수정」 절을 따라라."
 )
 STASH_NOTE = (
     "[kw-github] 끊긴 올리기가 임시 보관한 수정이 남아 있다(stash: {ref}). saving-work 의 「남은 임시 보관」 절에 "
@@ -171,9 +176,9 @@ AUTO_NOTE = (
     "받아온 변경을 알려라."
 )
 ASK_NOTE = (
-    "[kw-github] GitHub main 에 지금 작업 branch 에 없는 변경(AX팀 수정 등)이 있다. 이 context 에 push 질문 안내가 "
-    "있으면 push 질문을 먼저 하라. 올리기가 그 변경을 함께 반영한다. 개발자가 올리기를 미루었거나 push 질문이 없으면 "
-    "아래 변경 목록을 요약해 알린 뒤 선택 창으로 '지금 작업에 반영할까요?' 라고 물어라. 동의하면 "
+    "[kw-github] GitHub main 에 지금 작업 branch 에 없는 변경(AX팀 수정 등)이 있다. 올리지 않은 작업이 있어도 "
+    "반영 질문만 하라. 올릴 때 업로드가 그 변경을 함께 반영한다. 아래 변경 목록을 요약해 알린 뒤 선택 창으로 "
+    "'지금 작업에 반영할까요?' 라고 물어라. 동의하면 "
     "saving-work 의 「AX팀 변경 반영」 절대로 하고, 미루면 이 세션에서 다시 묻지 마라."
 )
 # 근거 측정이 없는 설계자 판단이다. 안내문이 길어지지 않게 commit 과 파일을 이 개수까지만 적는다.
@@ -327,7 +332,7 @@ def _dirty_groups(top):
 
 
 def _unpushed_quietly(top):
-    """세션 시작의 업로드 질문 판정이다. GitHub 확인(PR 상태)만 fetch 와 같은 상한 안에서 한다."""
+    """세션 시작의 올리지 않은 작업 안내를 넣을지 판정한다. GitHub 확인(PR 상태)만 fetch 와 같은 상한 안에서 한다."""
     try:
         pending = save_work.pending_filter(top, gitcmd.Deadline(SYNC_FETCH_SECONDS), strict=True, record=False)
     except save_work.GH_ERRORS:
@@ -338,7 +343,24 @@ def _unpushed_quietly(top):
         return False  # 다음 commit 결과가 다시 알린다
 
 
-def shared_context(top, session_id=None):
+def _forget_review(top, session_id=None):
+    """지난 세션의 업로드 전 검토 기록(<git 폴더>/kw-review.json)을 지운다. 없거나 지울 수 없어도 훅은 계속한다.
+
+    새로 시작한 세션(startup)에서만 부른다. 이어서 연 세션(resume)은 같은 대화라 그 대화에서 받은 검토가 유효하다.
+    같은 폴더에서 다른 세션이 작업 중이면 지우지 않는다. 그 세션이 방금 받은 승인이 needs-review 로 멈추기 때문이다.
+    이 세션 표시(session_mark.touch)보다 먼저 불러야 한다.
+    """
+    try:
+        if session_id and session_mark.others_active(top, session_id):
+            return
+        (save_work.git_dir(top) / "kw-review.json").unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 — 기록 삭제는 부가 단계다. 세션 시작 안내를 잃지 않는다
+        pass
+
+
+def shared_context(top, session_id=None, source="startup"):
+    if source == "startup":
+        _forget_review(top, session_id)
     # 다른 세션 확인(sync_shared)을 이 세션 표시보다 먼저 한다.
     notes = sync_shared(top, session_id)
     if session_id:
@@ -402,12 +424,14 @@ def _context_for(cwd, session_id=None, source="startup"):
     try:
         top = save_work.locate(cwd)
         if top is not None and shared_repo.repo_kind(top) == "shared":
-            return shared_context(top, session_id)
+            return shared_context(top, session_id, source)
         top = feature_top(cwd)
     except gitcmd.ToolMissing:
         return _with_rules(INSTALL_HELP.format(tool="git")) if marker_above(cwd) else None
     if top is None:
         return _guidance_for(cwd)
+    if source == "startup":
+        _forget_review(top, session_id)
     if session_id:
         # 다른 세션이 작업 중이면 그 세션의 미완성 코드를 commit 하지 않도록 저장을 건너뛴다.
         busy = session_mark.others_active(top, session_id)

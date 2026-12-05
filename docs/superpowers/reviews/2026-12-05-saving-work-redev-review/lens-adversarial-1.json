@@ -1,0 +1,10 @@
+{"lens": "lens-adversarial", "target": "docs/superpowers/specs/2026-12-05-saving-work-redev-design.md", "issues": [
+{"id": 1, "type": "contradiction", "where": "guard 첫 항목, 방법 비교", "claim": "내러티브가 든 미처리 시나리오는 모두 commit·로컬 합치기인데 push 거부까지 푼다. commit 만 푸는 안이 방법 비교에 없다."},
+{"id": 2, "type": "failure-mode", "where": "guard 둘째 항목, docs 경로 문장", "claim": "거부를 풀면 직접 git push 가 검토 화면 확인(--reviewed) 없이 올라간다. 선행 설계는 스킬 문장만으로는 지키지 못한다고 보고 스크립트 확인을 두었다."},
+{"id": 3, "type": "contradiction", "where": "guard 둘째 항목 끝 문장, 비목표 셋째", "claim": "지원 구조 공유 대시보드의 push 거부를 풀면 git push origin main 이 셀프 리뷰·import 확인·검토 화면 없이 공유 main 에 반영된다. 공유 대시보드 동작을 바꾸지 않는다는 비목표와 충돌."},
+{"id": 4, "type": "risk", "where": "guard 첫 항목 gh repo create --push, gh api repos 쓰기", "claim": "회사 밖 계정에 레포를 만들어 올리거나 PATCH 로 공개 설정을 바꾸는 요청이 통과한다. 되돌릴 수 없고 감수 범위에 없다."},
+{"id": 5, "type": "contradiction", "where": "docs 본문 분리(작업 이슈 이동)", "claim": "push 절차 3·4단계가 작업 이슈 절과 --task 를 필요로 해 본문만으로 기본 흐름이 끝나지 않는다. 공유 대시보드 검토 화면 단계도 첫머리 지시를 놓치면 생략된다."},
+{"id": 6, "type": "contradiction", "where": "docs 경로 문장과 문장 유지 규칙", "claim": "결과 처리 절의 「branch 를 git merge 로 합치거나 지우지 않는다」가 새 경로 문장과 반대로 남는다."},
+{"id": 7, "type": "gap", "where": "guard 시험", "claim": "test_github.ps1 254-255줄 'the guard denies a direct git push in a feature folder' 단언을 뒤집는 작업이 없다."},
+{"id": 8, "type": "drift", "where": "목표 둘째, worktree 구간", "claim": "spec 은 별도·연결된 작업 공간, 스킬은 사본 작업 폴더라고 부른다."}
+], "notes": "GitHub main 보호 규칙(branch protection) 유무는 확인하지 못했다. worktree 실패 원인은 판정하지 않았다."}

@@ -1,0 +1,23 @@
+{
+  "lens": "lens-adversarial",
+  "target": "docs/superpowers/specs/2026-12-01-upload-review-page-design.md",
+  "issues": [
+    {"where": "1인 흐름 4단계 51행", "type": "failure-mode", "claim": "고치기는 새 commit 만 만들어 이전 commit 의 값이 함께 올라간다. 점검 대상이 최종 파일이라 중간 commit 의 값은 찾지 못한다.", "consequence": "GM 사례가 재발한다."},
+    {"where": "공유 흐름 59행", "type": "contradiction", "claim": "셀프 리뷰어가 security 를 직접 고쳐 묻지 않는다. shared-repo-reviewer.md 와 5단계 문장이 바꿀 파일에 없다.", "counterpart": "기능 이전이 아니면 diff 전체에서 고칠 수 있는 `breaking`·`broken`·`security`·`structure` 를 직접 고쳐라."},
+    {"where": "바꿀 파일 104행", "type": "contradiction", "claim": "「commit」 1단계가 묻지 않고 고친다.", "counterpart": "해당하는 것이 있으면 commit 하기 전에 고친다."},
+    {"where": "1인 흐름 3단계 50행", "type": "drift", "claim": "'기능 하나가 끝났다'의 정의가 없고, 훅이 묻지 않으면 업로드가 계속 미뤄질 수 있다."},
+    {"where": "검토 화면 70행", "type": "failure-mode", "claim": "commit 설명이 모두 한국어 한 줄이라는 전제가 틀렸다(자동 저장 문구, merge 영문, revert-paths 경로).", "counterpart": "CATCH_UP_TEMPLATE = \"이전 세션에서 저장하지 못한 변경 ({stamp})\""},
+    {"where": "검토 화면 요약 69행", "type": "contradiction", "claim": "요약 예시가 금지한 말을 쓴다."},
+    {"where": "51·54행과 82·83행", "type": "drift", "claim": "질문과 선택지 문장이 두 곳에서 다르다."},
+    {"where": "승인의 유효 범위 63행, head 99행", "type": "gap", "claim": "충돌 해결 merge commit 으로 head 가 바뀌면 다시 물을지 판정할 수 없다. 두 branch 를 올리는 문제."},
+    {"where": "비목표 28행", "type": "gap", "claim": "검토 요청(PR) 경로는 점검 없이 올라간다."},
+    {"where": "바꿀 파일 104·105행", "type": "gap", "claim": "「push 질문」을 가리키는 곳(SHARED_UNPUSHED_NOTE, INTAKE_BRANCH_NOTE, 올리기 흐름 승인 규칙 문장, frontmatter, OTHER_OWNER_NOTE)이 남는다."},
+    {"where": "55·63행", "type": "risk", "claim": "'올려줘'를 승인으로 보던 습관대로 실행하면 검토 화면 없이 올라간다. upload 가 head 를 확인하지 않는다."},
+    {"where": "5단계 52행, 저장 위치 98행", "type": "risk", "claim": "결과 표와 지적 문구에 업무 데이터가 남고 HTML 이 기한 없이 쌓인다."},
+    {"where": "목표 22행, 이전 검토 73행", "type": "over-engineering", "claim": "이전 검토 목록은 요구되지 않았고 보관 위험을 키운다.", "counterpart": "다만 개발자 용으로 복잡하게 만들지 말고, 그 변화를 쉽게 추적할 수 있도록 해야해"},
+    {"where": "5단계 52행", "type": "gap", "claim": "화면 캡처 수단이 정해지지 않았다."},
+    {"where": "공유 흐름 59행", "type": "risk", "claim": "승인 전에 합치기·셀프 리뷰를 하면 '나중에'를 고를 때 비용이 버려지고 작업 branch 가 바뀐다."},
+    {"where": "4단계 51행", "type": "risk", "claim": "파일이 많으면 일부만 점검하고 다 점검한 것처럼 보일 수 있다."}
+  ],
+  "notes": "plan 이 없어 plan 대응 공백은 판정하지 않음. 첫 업로드 history_reset 이 commit 번호를 바꿔 승인 head 와 달라지는지는 확인하지 못함(prepare-upload 의 history-reset 처리부 확인 필요)."
+}
