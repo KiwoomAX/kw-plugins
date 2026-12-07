@@ -100,7 +100,7 @@ JSON 파일의 모양은 다음과 같다. `//` 줄은 설명이라 파일에 �
 {"schema": "BS", "table": "리테일_월별판매", "name": "ix_상품코드", "columns": ["상품코드"]}
 ```
 
-컬럼 타입은 `text`·`varchar`(`length` 필수)·`integer`·`bigint`·`numeric`·`boolean`·`date`·`timestamptz`·`jsonb`·`uuid` 다. 이름은 한글·영문·숫자·`_` 만 쓰고 숫자로 시작하지 않는다. 소수와 날짜는 조회 결과에 문자열로 온다. 한 칸에 여러 값을 넣는 목록 타입은 없다. 목록의 값을 하나씩 조회하거나 고치면 다른 테이블로 나눠 외래키로 잇고, 목록을 통째로만 다루면 `jsonb` 에 넣는다.
+컬럼 타입은 `text`·`varchar`(`length` 필수)·`integer`·`bigint`·`numeric`·`boolean`·`date`·`timestamptz`·`jsonb`·`uuid` 다. 이름은 한글·영문·숫자·`_` 만 쓰고 숫자로 시작하지 않는다. 소수와 날짜는 조회 결과에 문자열로 온다. 한 칸에 여러 값을 넣는 목록 타입은 없다(목록을 담는 방법은 modeling.md).
 
 외래키는 이렇게 고른다.
 - 삭제 동작은 `no_action`(기본값)과 `cascade` 2가지다. 실수로 지우는 것을 막으려면 `no_action` 을 쓴다. 가리키는 행이 남아 있으면 가리켜지는 행을 지울 수 없다. 가리키는 행이 가리켜지는 행 없이는 뜻이 없으면(예: 계약과 그 계약의 첨부 파일 기록) `cascade` 를 쓴다.
