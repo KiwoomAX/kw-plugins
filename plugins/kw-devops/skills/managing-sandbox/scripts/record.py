@@ -1,4 +1,4 @@
-"""내 테이블 기록. 이 PC 의 사용자가 클로드 코드로 만든 샌드박스 테이블을 적어 둔다.
+"""내 테이블 목록. 이 PC 의 사용자가 클로드 코드로 만든 샌드박스 테이블을 적어 둔다.
 
 DBGateway 는 누가 테이블을 만들었는지 모른다. 그래서 "내가 만든 테이블인지"와 자세한 용도는 여기에만 있는 원본이다.
 다시 받을 수 있는 복사본이 아니므로 cache 밖에 두고, 읽지 못하는 파일은 덮어쓰지 않는다.
@@ -17,7 +17,7 @@ RECORD = CONFIG_DIR / "managing-sandbox" / "tables.json"
 
 
 def entries() -> list[dict]:
-    """기록의 테이블 목록. 파일이 없으면 빈 목록이고, 읽지 못하면 덮어쓰지 않도록 멈춘다."""
+    """목록의 테이블들. 파일이 없으면 빈 목록이고, 읽지 못하면 덮어쓰지 않도록 멈춘다."""
     try:
         saved = json.loads(RECORD.read_text(encoding="utf-8-sig"))  # PowerShell 5.1 로 고치면 BOM 이 붙는다
     except FileNotFoundError:
@@ -25,7 +25,7 @@ def entries() -> list[dict]:
     except ValueError:
         saved = None
     if not isinstance(saved, dict) or not isinstance(saved.get("tables"), list):
-        raise SystemExit(f"내 테이블 기록을 읽지 못함: {RECORD}. 파일을 덮어쓰지 않음"
+        raise SystemExit(f"내 테이블 목록을 읽지 못함: {RECORD}. 파일을 덮어쓰지 않음"
                          "\n- 조치: 파일을 열어 고치거나 다른 이름으로 옮긴 뒤 다시 실행")
     return saved["tables"]
 
@@ -53,7 +53,7 @@ def has(schema: str, table: str) -> bool:
 
 
 def add(schema: str, table: str, purpose: str) -> None:
-    """테이블을 기록한다. 이미 있으면 용도만 바꾼다."""
+    """테이블을 목록에 추가한다. 이미 있으면 용도만 바꾼다."""
     tables = entries()
     for t in tables:
         if _same(t, schema, table):
@@ -91,7 +91,7 @@ def _selfcheck() -> None:
     root = Path(tempfile.mkdtemp())
     RECORD = root / "없는폴더" / "tables.json"
     try:
-        assert entries() == [], "파일이 없으면 빈 기록"
+        assert entries() == [], "파일이 없으면 빈 목록"
         add("BS", "투자후보", "리테일 대시보드 월별 집계")
         assert has("BS", "투자후보") and entries()[0]["purpose"] == "리테일 대시보드 월별 집계"
         assert set(entries()[0]) == {"schema", "table", "purpose", "created"}, "항목은 넷뿐"
@@ -107,10 +107,10 @@ def _selfcheck() -> None:
         except SystemExit as e:
             assert "덮어쓰지 않음" in str(e)
         else:
-            raise AssertionError("깨진 기록은 덮어쓰지 않고 멈춘다")
+            raise AssertionError("깨진 목록은 덮어쓰지 않고 멈춘다")
         assert RECORD.read_text(encoding="utf-8") == "{깨짐", "깨진 파일은 그대로 남는다"
         RECORD.write_bytes('﻿{"tables": []}'.encode("utf-8"))  # PowerShell 5.1 로 고친 파일
-        assert entries() == [], "BOM 이 붙은 기록도 읽는다"
+        assert entries() == [], "BOM 이 붙은 목록도 읽는다"
     finally:
         shutil.rmtree(root, ignore_errors=True)
         RECORD = saved
