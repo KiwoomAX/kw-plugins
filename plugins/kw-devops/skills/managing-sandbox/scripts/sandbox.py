@@ -229,7 +229,10 @@ def preview(action: str, body: dict) -> tuple[str, list[str]]:
     if action == "upsert":
         lines.append(f"보낼 행: {len(body['rows'])}. 같은 primary key 의 행은 보낸 컬럼만 수정됨")
         return str(len(body["rows"])), lines
+    if action in ("drop", "truncate"):
+        _stop_if_pointed(schema, table)
     if action == "overwrite":
+        _stop_if_range_pointed(body, lines)
         lines.append(f"보낼 행: {len(body['rows'])}. 범위의 행을 모두 지우고 이 행들을 넣음")
         sent = set(body["rows"][0])  # DBGateway 는 행마다 컬럼이 다르면 거절한다
         empty = [c["name"] for c in _describe(schema, table)["columns"] if c["name"] not in sent]
@@ -252,9 +255,59 @@ def preview(action: str, body: dict) -> tuple[str, list[str]]:
     return str(estimated), lines
 
 
+def _pointing(schema: str, table: str, blocking_only: bool = False) -> list[dict]:
+    """이 테이블을 가리키는 다른 테이블의 외래키. 자기 자신을 가리키는 외래키는 테이블과 함께 사라지므로 뺀다."""
+    keys = [k for k in _describe(schema, table)["referenced_by"] if k["referencing"]["table"] != table]
+    return [k for k in keys if k["on_delete"] != "cascade"] if blocking_only else keys
+
+
+def _named(keys: list[dict]) -> str:
+    return ", ".join(f"{k['referencing']['schema']}.{k['referencing']['table']}({k['name']})" for k in keys)
+
+
+def _stop_if_pointed(schema: str, table: str) -> None:
+    """다른 테이블이 가리키는 테이블은 DBGateway 가 삭제 · 비우기를 거절하므로 묻기 전에 멈춘다."""
+    keys = _pointing(schema, table)
+    if keys:
+        raise SystemExit(f"다른 테이블이 이 테이블을 외래키로 가리켜 삭제 · 비우기 불가: {_named(keys)}\n"
+                         "- 조치: 가리키는 테이블에서 alter 의 drop_foreign_key 로 먼저 떼거나, 가리키는 테이블을 먼저 삭제")
+
+
+def _stop_if_range_pointed(body: dict, lines: list[str]) -> None:
+    """범위 교체가 지울 행을 다른 테이블이 가리키면 DBGateway 가 거절하므로 묻기 전에 멈춘다. 다시 넣어도 함께 삭제된 행은
+    돌아오지 않기 때문이다. 범위가 전부(`all`)면 행마다 셀 수 없어 가리키는 테이블만 알린다."""
+    if body.get("all"):
+        keys = _pointing(body["schema"], body["table"])
+        if keys:
+            lines.append(f"다른 테이블이 이 테이블을 외래키로 가리킴: {_named(keys)}. 가리켜지는 행이 있으면 DBGateway 가 거절함")
+        return
+    scope = {"schema": body["schema"], "table": body["table"], "where": body["where"]}
+    try:
+        cascaded = call("POST", "/sandbox/rows/delete/preview", scope).get("cascaded") or []
+    except Refused as r:
+        if r.code != "sandbox_constraint_violated":
+            raise
+        cascaded = [{"schema": k["referencing"]["schema"], "table": k["referencing"]["table"]}
+                    for k in _pointing(body["schema"], body["table"], blocking_only=True)]
+    if cascaded:
+        named = ", ".join(f"{t['schema']}.{t['table']}" + (f" {t['rows']}행" if "rows" in t else "") for t in cascaded)
+        raise SystemExit(f"다른 테이블이 이 범위의 행을 가리켜 범위 교체 불가: {named}\n"
+                         "- 조치: 바뀐 행만 고치려면 insert 의 upsert")
+
+
 def _deletion_preview(body: dict, lines: list[str]) -> tuple[str, list[str]]:
-    """삭제 결과 미리보기로 지워질 행과 함께 삭제될 행을 센다. 함께 삭제될 행이 있으면 확인값은 `1+5` 꼴이다."""
-    seen = call("POST", "/sandbox/rows/delete/preview", body)
+    """삭제 결과 미리보기로 지워질 행과 함께 삭제될 행을 센다. 함께 삭제될 행이 있으면 확인값은 `1+5` 꼴이다.
+
+    삭제를 막는 외래키(`no_action`)에 걸리면 DBGateway 의 영어 원문 대신 가리키는 테이블을 알리고 멈춘다."""
+    try:
+        seen = call("POST", "/sandbox/rows/delete/preview", body)
+    except Refused as r:
+        if r.code != "sandbox_constraint_violated":
+            raise
+        keys = _pointing(body["schema"], body["table"], blocking_only=True)
+        raise SystemExit(f"다른 테이블의 행이 이 행을 가리켜 지울 수 없음: {_named(keys)}\n"
+                         "- 조치: 가리키는 테이블에서 그 행을 먼저 지우거나 다른 행을 가리키게 고침."
+                         " 함께 지워도 되는 관계면 외래키를 cascade 로 다시 걺") from r
     lines.append(f"조건에 맞는 행: {seen['row_count']}")
     cascaded = seen.get("cascaded") or []
     if not cascaded:
@@ -695,6 +748,9 @@ class Fake:
                     r.update(body["set"])
                 return 200, {"row_count": len(hit)}
             if path.endswith("/delete") or path.endswith("/delete/preview"):
+                if self._blocked(body["table"], hit):
+                    return 400, {"kind": "범위 초과 거절", "code": "sandbox_constraint_violated",
+                                 "detail": "update or delete violates foreign key constraint"}
                 apply = path.endswith("/delete")
                 cascaded = self._cascade(body["table"], hit, apply)
                 if apply:
@@ -741,6 +797,16 @@ class Fake:
             "name": key.get("name") or f"{table}_{'_'.join(key['columns'])}_fkey", "columns": key["columns"],
             "references": {"schema": schema, "table": target, "columns": columns},
             "on_delete": key.get("on_delete", "no_action")})
+
+    def _blocked(self, table: str, gone: list[dict]) -> bool:
+        """`no_action` 외래키로 가리켜지는 행이 있는가. 있으면 데이터베이스가 삭제를 막는다."""
+        for child in self.tables.values():
+            for k in child.get("foreign_keys", []):
+                if k["references"]["table"] == table and k["on_delete"] != "cascade":
+                    keys = {tuple(r.get(c) for c in k["references"]["columns"]) for r in gone}
+                    if any(tuple(r.get(c) for c in k["columns"]) in keys for r in child["rows"]):
+                        return True
+        return False
 
     def _referenced_by(self, table: str) -> list[dict]:
         return [{"name": k["name"], "columns": k["references"]["columns"], "on_delete": k["on_delete"],
@@ -972,11 +1038,29 @@ def _selfcheck_foreign_keys(fake: Fake, json_file, bodies_for) -> None:
     assert code == 0 and "삭제한 행: 1 · 함께 삭제됨: BS.정산 2, BS.파일 4" in out, out
     assert fake.tables["정산"]["rows"] == [] and len(fake.tables["파일"]["rows"]) == 1, fake.tables["파일"]
 
+    overwrites = len(bodies_for("/sandbox/rows/overwrite"))
+    two = json_file({"schema": "BS", "table": "계약", "where": {"번호": 2}, "rows": [{"번호": 2}]})
+    code, out = run_cli(["overwrite", "--request", two])
+    assert code == 1 and "범위 교체 불가" in out and "BS.파일 1" in out and "upsert" in out, out
+    assert "확인값" not in out and len(bodies_for("/sandbox/rows/overwrite")) == overwrites, "거절될 범위 교체는 묻지 않는다"
+    for whole in (["truncate"], ["drop"]):
+        code, out = run_cli([*whole, "--schema", "BS", "--table", "계약"])
+        assert code == 1 and "확인값" not in out and "BS.파일" in out and "drop_foreign_key" in out, (whole, out)
+    assert not bodies_for("/sandbox/table/truncate")[1:] and "계약" in fake.tables, "거절될 통째 삭제는 묻지 않는다"
+    gone = json_file({"schema": "BS", "table": "계약", "all": True, "rows": [{"번호": 3}]})
+    code, out = run_cli(["overwrite", "--request", gone])
+    assert code == 3 and "다른 테이블이 이 테이블을 외래키로 가리킴" in out, "범위가 전부면 묻되 알린다"
+
     key = {"name": "fk_정산_계약", "columns": ["계약"], "references": {"table": "계약"}}
     fake.tables["정산"]["foreign_keys"] = []
     fake.tables["정산"]["indexes"].append({"name": "ix_계약", "columns": ["계약"], "unique": False})
     code, out = run_cli(["alter", "--change", json_file({"schema": "BS", "table": "정산", "add_foreign_key": key})])
     assert code == 0 and "완료" in out and "인덱스 없음" not in out, "걸기는 확인 없이 실행하고, 인덱스가 있으면 알리지 않는다"
+    fake.tables["정산"]["rows"] = [{"번호": 9, "계약": 2}]
+    code, out = run_cli(["delete", "--request", json_file({"schema": "BS", "table": "계약", "where": {"번호": 2}})])
+    assert code == 1 and "가리켜 지울 수 없음" in out and "BS.정산" in out and "확인값" not in out, out
+    assert "violates" not in out, "데이터베이스의 영어 원문 대신 가리키는 테이블을 알린다"
+    fake.tables["정산"]["rows"] = []
     drop_key = json_file({"schema": "BS", "table": "파일", "drop_foreign_key": "파일_계약_fkey"})
     code, out = run_cli(["alter", "--change", drop_key])
     assert code == 3 and "확인값: 파일_계약_fkey" in out and "BS.계약" in out and "함께 삭제" in out, out
