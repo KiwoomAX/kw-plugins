@@ -57,7 +57,8 @@ NEXT_BY_CODE = {
     "sandbox_still_referenced": "describe 의 referenced_by 에 나온 테이블에서 alter 의 drop_foreign_key 로 외래키를 먼저 뗌."
                                 " 뷰가 가리키면 AX팀에 문의",
     "sandbox_index_in_use": "외래키가 쓰는 인덱스면 가리키는 테이블에서 drop_foreign_key 로 먼저 뗌. UNIQUE 제약이면 AX팀에 문의",
-    "no_answer": "쓰기였으면 반영 여부 모름. 같은 요청을 다시 보내지 않고 조회로 확인",
+    "no_answer": "쓰기였으면 반영 여부 모름. 같은 요청을 다시 보내지 않고 조회로 확인."
+                 " primary key 없는 테이블의 append 였으면 조회로도 확인할 수 없으니 다시 보낼지 사용자에게 물음",
 }
 NEXT_BY_KIND = {
     "범위 초과 거절": "detail 대로 요청을 고침",
@@ -222,7 +223,7 @@ def preview(action: str, body: dict) -> tuple[str, list[str]]:
     schema, table = body["schema"], body["table"]
     lines = [f"대상: {schema}.{table}"]
     if not record.has(schema, table):
-        lines.append("내 테이블 기록에 없음: 다른 사람이 만들었을 수 있는 테이블")
+        lines.append("내 테이블 목록에 없음: 다른 사람이 만들었을 수 있는 테이블")
     if action in ("rename_table", "rename_column"):
         lines.append("이 이름을 쓰는 다른 사람의 서비스가 깨질 수 있음")
         return (body["rename_table"] if action == "rename_table" else body["rename_column"]["to"]), lines
@@ -240,9 +241,9 @@ def preview(action: str, body: dict) -> tuple[str, list[str]]:
             lines.append(f"비워질 컬럼: {', '.join(empty)}")
     if action == "drop_foreign_key":
         return _key_to_drop(schema, table, body["drop_foreign_key"], lines)
-    if action == "delete":
+    if action == "delete" and _describe(schema, table)["referenced_by"]:
         return _deletion_preview(body, lines)
-    if action in ("update", "overwrite") and not body.get("all"):
+    if action in ("update", "delete", "overwrite") and not body.get("all"):
         return _count(action, schema, table, body.get("where"), "조건에 맞는 행", lines)
     # 테이블 전체가 대상이면 행을 조회하지 않는다. 데이터가 PC 로 들어오지 않게 추정 행 수를 쓴다.
     entry = _table_entry(schema, table)
@@ -281,6 +282,8 @@ def _stop_if_range_pointed(body: dict, lines: list[str]) -> None:
         if keys:
             lines.append(f"다른 테이블이 이 테이블을 외래키로 가리킴: {_named(keys)}. 가리켜지는 행이 있으면 DBGateway 가 거절함")
         return
+    if not _describe(body["schema"], body["table"])["referenced_by"]:
+        return  # 아무도 가리키지 않는 테이블은 지웠다 되돌리는 미리보기를 하지 않는다
     scope = {"schema": body["schema"], "table": body["table"], "where": body["where"]}
     try:
         cascaded = call("POST", "/sandbox/rows/delete/preview", scope).get("cascaded") or []
@@ -297,6 +300,8 @@ def _stop_if_range_pointed(body: dict, lines: list[str]) -> None:
 
 def _deletion_preview(body: dict, lines: list[str]) -> tuple[str, list[str]]:
     """삭제 결과 미리보기로 지워질 행과 함께 삭제될 행을 센다. 함께 삭제될 행이 있으면 확인값은 `1+5` 꼴이다.
+
+    DBGateway 가 실제로 지웠다가 되돌리므로 쓰기 부담과 잠금이 생긴다. 다른 외래키가 가리키는 테이블에만 쓴다.
 
     삭제를 막는 외래키(`no_action`)에 걸리면 DBGateway 의 영어 원문 대신 가리키는 테이블을 알리고 멈춘다."""
     try:
@@ -328,14 +333,14 @@ def _key_to_drop(schema: str, table: str, name: str, lines: list[str]) -> tuple[
     target = key["references"]
     lines.append(f"뗄 외래키: {name} ({', '.join(key['columns'])} → {target['schema']}.{target['table']}"
                  f" {', '.join(target['columns'])}, 삭제 동작 {key['on_delete']})")
-    lines.append("떼면 가리키는 행이 없는 값도 들어갈 수 있음")
+    lines.append("떼면 가리킬 행이 없는 값도 들어갈 수 있음")
     if key["on_delete"] == "cascade":
         lines.append(f"{target['schema']}.{target['table']} 의 행을 지울 때 이 테이블의 행은 더는 함께 삭제되지 않음")
     return name, lines
 
 
 def _column_to_drop(schema: str, table: str, column: str, lines: list[str]) -> None:
-    """컬럼과 함께 삭제될 인덱스 · 외래키를 보인다. 다른 테이블이 이 컬럼을 가리키면 DBGateway 가 거절하므로 묻지 않고 멈춘다."""
+    """컬럼과 같이 사라질 인덱스 · 외래키를 보인다. 다른 테이블이 이 컬럼을 가리키면 DBGateway 가 거절하므로 묻지 않고 멈춘다."""
     detail = _describe(schema, table)
     pointing = [k for k in detail["referenced_by"] if column in k["columns"]]
     if pointing:
@@ -344,10 +349,10 @@ def _column_to_drop(schema: str, table: str, column: str, lines: list[str]) -> N
                          "- 조치: 가리키는 테이블에서 alter 의 drop_foreign_key 로 먼저 뗀 뒤 다시 요청")
     indexes = [i["name"] for i in detail["indexes"] if column in i["columns"]]
     if indexes:
-        lines.append(f"함께 삭제됨: 인덱스 {', '.join(indexes)}")
+        lines.append(f"같이 사라짐: 인덱스 {', '.join(indexes)}")
     keys = [k["name"] for k in detail["foreign_keys"] if column in k["columns"]]
     if keys:
-        lines.append(f"함께 삭제됨: 외래키 {', '.join(keys)}")
+        lines.append(f"같이 사라짐: 외래키 {', '.join(keys)}")
 
 
 def unindexed_keys(detail: dict) -> list[dict]:
@@ -396,11 +401,11 @@ def guarded(action: str, body: dict, confirm: str | None, send) -> int:
 
 
 def _record(update) -> int:
-    """변경이 반영된 뒤의 기록 갱신. 실패해도 변경을 다시 보내지 않게 그 사실을 함께 알린다."""
+    """변경이 반영된 뒤의 내 테이블 목록 수정. 실패해도 변경을 다시 보내지 않게 그 사실을 함께 알린다."""
     try:
         update()
     except OSError as e:
-        print(f"변경은 반영됨. 내 테이블 기록만 고치지 못함: {e}\n- 조치: 같은 요청을 다시 보내지 않고 record 명령으로 기록 수정")
+        print(f"변경은 반영됨. 내 테이블 목록만 고치지 못함: {e}\n- 조치: 같은 요청을 다시 보내지 않고 record 명령으로 목록 수정")
         return 1
     return 0
 
@@ -434,14 +439,15 @@ def _cmd_target(kind: str):
         body = read_json(args.request)
         whole = body.get("all") and kind != "delete"  # 행 삭제는 all 을 받지 않는다. 테이블을 비우는 일은 truncate 가 맡는다
         if body.get("where") is None and not whole:
-            return _rows(kind, body, None)  # DBGateway 가 조건 없는 요청을 거절한다
+            hint = "모든 행 삭제는 truncate" if kind == "delete" else '전부가 대상이면 where 대신 "all": true'
+            raise SystemExit(f"조건(where) 없음: {kind} 의 대상 행을 정하지 않음\n- 조치: where 로 대상 행을 정함. {hint}")
         return guarded(kind, body, args.confirm, lambda token: _rows(kind, body, token))
     return run
 
 
 def cmd_drop(args) -> int:
     body = {"schema": args.schema, "table": args.table}
-    record.entries()  # 기록이 깨졌으면 변경 요청을 보내기 전에 멈춘다
+    record.entries()  # 목록 파일이 깨졌으면 변경 요청을 보내기 전에 멈춘다
 
     def send(token: str) -> int:
         call("POST", "/sandbox/table/drop", body)
@@ -489,7 +495,7 @@ def cmd_create(args) -> int:
         raise SystemExit("DB 설명(description) 없음: 동료가 알아볼 짧은 요약 필요")
     record.entries()
     detail = call("POST", "/sandbox/table/create", spec)
-    print(f"완료: {spec['schema']}.{spec['table']} 생성, 내 테이블 기록에 추가")
+    print(f"완료: {spec['schema']}.{spec['table']} 생성, 내 테이블 목록에 추가")
     _warn_unindexed(detail)
     return _record(lambda: record.add(spec["schema"], spec["table"], args.purpose))
 
@@ -517,13 +523,13 @@ def cmd_record(args) -> int:
             print(f"{t['schema']}.{t['table']}  {t['created']}  {t['purpose']}{gone}")
         return 0
     if args.action == "add":
-        _table_entry(args.schema, args.table)  # 없는 테이블은 기록하지 않는다
+        _table_entry(args.schema, args.table)  # 없는 테이블은 목록에 추가하지 않는다
         record.add(args.schema, args.table, args.purpose)
-        print(f"기록함: {args.schema}.{args.table}")
+        print(f"목록에 추가함: {args.schema}.{args.table}")
         return 0
     done = (record.remove(args.schema, args.table) if args.action == "remove"
             else record.rename(args.schema, args.table, args.to))
-    print(f"{'기록 수정' if done else '기록에 없음'}: {args.schema}.{args.table}")
+    print(f"{'목록 수정' if done else '목록에 없음'}: {args.schema}.{args.table}")
     return 0 if done else 1
 
 
@@ -546,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_select)
     p = sub.add_parser("create", help="테이블 생성. 스펙은 JSON 파일, description 필수")
     p.add_argument("--spec", required=True, metavar="FILE")
-    p.add_argument("--purpose", required=True, help="내 테이블 기록에 남길 자세한 용도")
+    p.add_argument("--purpose", required=True, help="내 테이블 목록에 남길 자세한 용도")
     p.set_defaults(func=cmd_create)
     for name, func, file_arg, text in (("insert", cmd_insert, "--request", "행 삽입. upsert 는 확인 필요"),
                                        ("update", _cmd_target("update"), "--request", "행 수정. 확인 필요"),
@@ -571,10 +577,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--table", required=True)
     p.add_argument("--name", required=True)
     p.set_defaults(func=cmd_index_drop)
-    p = sub.add_parser("record", help="내 테이블 기록 보기·고치기")
+    p = sub.add_parser("record", help="내 테이블 목록 보기·고치기")
     actions = p.add_subparsers(dest="action", required=True)
-    actions.add_parser("list", help="기록의 테이블과 DBGateway 목록 대조")
-    for name, text in (("add", "DBGateway 에 있는 테이블을 기록에 추가"), ("remove", "기록에서 뺌"), ("rename", "기록의 테이블 이름 수정")):
+    actions.add_parser("list", help="내 테이블 목록과 DBGateway 목록 대조")
+    for name, text in (("add", "DBGateway 에 있는 테이블을 목록에 추가"), ("remove", "목록에서 삭제"), ("rename", "목록의 테이블 이름 수정")):
         a = actions.add_parser(name, help=text)
         a.add_argument("--schema", required=True)
         a.add_argument("--table", required=True)
@@ -867,7 +873,7 @@ def _selfcheck() -> None:
     gw.GATEWAY, gw.OPEN_BROWSER = fake.url, False
     gw.registry_key = lambda: ""  # Windows 에서도 사용자의 실제 HKCU 를 읽지 않는다
     webbrowser.open = lambda url: opened.append(url) or True
-    record.RECORD = tmp / "기록" / "tables.json"
+    record.RECORD = tmp / "목록" / "tables.json"
     os.environ[gw.KEY_ENV] = "kwam_x"
 
     def bodies_for(path: str) -> list[dict]:
@@ -924,14 +930,14 @@ def _selfcheck() -> None:
 
 
 def _selfcheck_writes(fake: Fake, json_file, bodies_for) -> None:
-    """쓰기 명령과 확인 절차. 조회 시험이 남긴 가짜 서버와 내 테이블 기록을 이어받는다."""
+    """쓰기 명령과 확인 절차. 조회 시험이 남긴 가짜 서버와 내 테이블 목록을 이어받는다."""
     del_where = json_file({"schema": "BS", "table": "투자후보", "where": {"단계": "검토"}})
     code, out = run_cli(["delete", "--request", del_where])
     assert code == 3 and "대상: BS.투자후보" in out and "확인값: 3" in out and "--confirm 3" in out, out
-    assert "내 테이블 기록에 없음" in out and not bodies_for("/sandbox/rows/delete"), out
-    preview_body = bodies_for("/sandbox/rows/delete/preview")[-1]
-    assert preview_body == {"schema": "BS", "table": "투자후보", "where": {"단계": "검토"}} and "비밀값" not in out, preview_body
-    assert "함께 삭제됨" not in out, "함께 삭제되는 행이 없으면 지금처럼 행 수만 보인다"
+    assert "내 테이블 목록에 없음" in out and not bodies_for("/sandbox/rows/delete"), out
+    count_body = bodies_for("/sandbox/rows/select")[-1]
+    assert count_body["columns"] == ["코드"] and count_body["limit"] == 30000 and "비밀값" not in out, count_body
+    assert not bodies_for("/sandbox/rows/delete/preview"), "아무도 가리키지 않는 테이블은 지웠다 되돌리지 않는다"
     fake.tables["투자후보"]["rows"].append({"코드": "Z", "단계": "검토"})  # 동료가 행을 추가
     code, out = run_cli(["delete", "--request", del_where, "--confirm", "3"])
     assert code == 1 and "확인값이 지금 값과 다름: 받은 값 3, 지금 4" in out and "미리보기를 다시" in out, out
@@ -952,7 +958,8 @@ def _selfcheck_writes(fake: Fake, json_file, bodies_for) -> None:
     code, out = run_cli(["update", "--request", upd_all])
     assert code == 3 and "확인값: 120" in out and "추정치" in out and not bodies_for("/sandbox/rows/update"), out
     code, out = run_cli(["delete", "--request", json_file({"schema": "BS", "table": "투자후보", "all": True})])
-    assert code == 1 and "확인값" not in out and "invalid_request" in out, "모든 행 삭제는 truncate 가 맡는다"
+    assert code == 1 and "확인값" not in out and "truncate" in out, "모든 행 삭제는 truncate 가 맡는다"
+    assert bodies_for("/sandbox/rows/delete")[-1].get("where"), "조건 없는 요청은 보내지 않는다"
     ow_where = json_file({"schema": "BS", "table": "투자후보", "where": {"코드": "B"},
                           "rows": [{"코드": "B", "단계": "재검토"}, {"코드": "D", "단계": "재검토"}]})
     code, out = run_cli(["overwrite", "--request", ow_where])
@@ -960,6 +967,7 @@ def _selfcheck_writes(fake: Fake, json_file, bodies_for) -> None:
     assert not bodies_for("/sandbox/rows/overwrite"), out
     code, out = run_cli(["overwrite", "--request", ow_where, "--confirm", "1"])
     assert code == 0 and "삭제한 행: 1" in out and "삽입한 행: 2" in out, out
+    assert not bodies_for("/sandbox/rows/delete/preview"), "가리켜지지 않는 테이블의 범위 교체는 미리 지워 보지 않는다"
     ow_all = json_file({"schema": "BS", "table": "투자후보", "all": True, "rows": [{"코드": "E"}]})
     code, out = run_cli(["overwrite", "--request", ow_all])
     assert code == 3 and "확인값: 120" in out and len(bodies_for("/sandbox/rows/overwrite")) == 1, out
@@ -1071,7 +1079,7 @@ def _selfcheck_foreign_keys(fake: Fake, json_file, bodies_for) -> None:
     assert code == 1 and "없는키" in out and len(bodies_for("/sandbox/table/alter")) == alters, "없는 외래키는 묻지 않고 멈춘다"
 
     code, out = run_cli(["alter", "--change", json_file({"schema": "BS", "table": "정산", "drop_column": "계약"})])
-    assert code == 3 and "함께 삭제됨: 외래키 fk_정산_계약" in out and "ix_계약" in out, out
+    assert code == 3 and "같이 사라짐: 외래키 fk_정산_계약" in out and "ix_계약" in out, out
     code, out = run_cli(["alter", "--change", json_file({"schema": "BS", "table": "계약", "drop_column": "번호"})])
     assert code == 1 and "BS.정산" in out and "drop_foreign_key" in out, "가리켜지는 컬럼은 묻지 않고 멈춘다"
     assert len(bodies_for("/sandbox/table/alter")) == alters
@@ -1082,9 +1090,9 @@ def _selfcheck_foreign_keys(fake: Fake, json_file, bodies_for) -> None:
 
 
 def _selfcheck_record() -> None:
-    """내 테이블 기록 명령. 쓰기 시험이 깨뜨려 둔 기록 파일을 지우고 시작한다."""
+    """내 테이블 목록 명령. 쓰기 시험이 깨뜨려 둔 목록 파일을 지우고 시작한다."""
     record.RECORD.unlink(missing_ok=True)
-    assert run_cli(["record", "add", "--schema", "BS", "--table", "투자후보", "--purpose", "동료 테이블 기록"])[0] == 0
+    assert run_cli(["record", "add", "--schema", "BS", "--table", "투자후보", "--purpose", "동료 테이블"])[0] == 0
     assert run_cli(["record", "add", "--schema", "BS", "--table", "없는표", "--purpose", "x"])[0] == 1
     assert not record.has("BS", "없는표")
     record.add("BS", "사라진표", "x")
