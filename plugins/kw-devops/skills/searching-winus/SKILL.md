@@ -14,7 +14,7 @@ description: 사내 운용 데이터(WINUS·위너스와 우리펀드서비스 F
 ## 지킬 규칙
 
 - **한 요청사항에서 쿼리 하나는 50회까지만 호출한다.** 코드는 한 번 실행이 한 요청사항이다. 요청 횟수는 보내기 전에 계산하고, 50회를 넘으면 한 번도 보내지 않는다. 계산은 아래 「요청 횟수와 행 수」에 있다.
-- **여러 번 호출할 때는 순차로 보낸다.** DBGateway는 사람마다 대기 조회 수와 초당 요청 수를 제한하므로, 반복문을 스레드로 늘려 봐야 429만 늘어난다.
+- **여러 번 호출할 때는 순차로 보낸다.** DBGateway는 사람마다 대기 조회 수와 초당 요청 수를 제한하므로, 반복문을 스레드로 늘려 봐야 429만 늘어난다. 같은 쿼리를 짧은 시간에 50번 넘게 이어 부르면 DBGateway가 응답을 조금씩(한 번에 0.5초까지) 늦춰 주는데, 오류가 아니므로 그대로 기다린다.
 - **접근 키 원문을 대화·코드·문서·설정 파일에 적지 않는다.** 키는 이 PC의 환경 변수 `KIWOOM_ACCESS_KEY`에만 둔다. 사용자가 키를 대화에 붙여 넣으려 하면 멈추게 하고, 클로드도 키 값을 출력하는 명령을 실행하지 않는다. `.env`·`settings.json`이나 코드 저장소에도 넣지 않는다.
 - **조회 결과는 사용자에게 답하거나 사용자가 요청한 파일로만 남긴다.** 결과 행이나 CSV를 코드 저장소에 커밋하거나 외부 서비스에 올리지 않는다.
 
@@ -119,7 +119,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/fetch_manifest.py" --names
 2. `묶음 하나의 행 = 값 개수 × 일수 × 하루치 행 수`가 2만을 넘으면, 넘지 않게 값 개수나 일수를 줄여 묶음을 다시 만들고 횟수를 다시 센다. 50회를 넘으면 보내지 않는다.
 3. 설명에 행 수가 없고 50회 이하면 가장 작은 묶음 하나를 먼저 보내 행 수를 세고 2번을 계산한다. 이 요청도 50회에 포함한다. 요청이 1회뿐이면 이 확인 없이 보낸다.
 4. 설명에 행 수가 없고 50회를 넘으면 확인하려고 보내지 않는다. 행 수를 확인하지 못했다고 적는다.
-5. 결과가 3만 행을 넘으면 잘리지 않고 400(`too_many_rows`)으로 거절된다. 잘린 결과는 테이블 쿼리에 `limit`을 줬을 때만 온다([table-query.md](table-query.md)). 이 거절이나 실행 제한 시간 초과(`query_timeout`)를 받으면 같은 요청을 다시 보내지 않는다. 값 개수나 일수 중 줄인 뒤 전체 횟수가 적은 쪽을 절반으로 줄여(같으면 값 개수) 남은 횟수를 다시 세고, 이미 보낸 횟수와 합쳐 50회 이하일 때만 이어서 보낸다.
+5. 결과가 3만 행을 넘으면 잘리지 않고 400(`too_many_rows`)으로 거절된다. 행 수가 3만 이하여도 결과가 너무 커서 한 번에 전할 수 없으면 400(`reply_too_large`)으로 거절된다. 잘린 결과는 테이블 쿼리에 `limit`을 줬을 때만 온다([table-query.md](table-query.md)). 이 두 거절이나 실행 제한 시간 초과(`query_timeout`)를 받으면 같은 요청을 다시 보내지 않는다. 값 개수나 일수 중 줄인 뒤 전체 횟수가 적은 쪽을 절반으로 줄여(같으면 값 개수) 남은 횟수를 다시 세고, 이미 보낸 횟수와 합쳐 50회 이하일 때만 이어서 보낸다.
 
 ## 요청 형식
 
@@ -230,8 +230,8 @@ def wait_before_retry(e: Refused, tries: int) -> float | None:
     """거절 e 를 tries 번째로 받았을 때 다시 보내기 전에 기다릴 초. None 이면 다시 보내지 않고 거절을 그대로 올린다."""
     if e.status == 400 or e.code == "caller_stopped" or tries >= MAX_TRIES:
         return None
-    if e.code == "source_time_exceeded":
-        # 원본 사용 시간이 다시 찰 때까지는 늦춰 보내도 같은 답이다. 오래 걸리면 조용히 기다리지 않는다.
+    if e.code in ("source_time_exceeded", "query_repeated"):
+        # 원본 사용 시간이나 같은 쿼리의 호출 횟수가 다시 찰 때까지는 늦춰 보내도 같은 답이다. 오래 걸리면 조용히 기다리지 않는다.
         return e.retry_after if e.retry_after and e.retry_after <= MAX_WAIT_SECONDS else None
     if e.kind == "판정 불능":
         return 5.0 if tries == 1 else None
@@ -265,7 +265,7 @@ def fetch_batches(query_id: int, bodies: list[dict], sent: int = 0) -> list[dict
         for body in bodies:
             received.append(fetch_retrying(query_id, **body))
     except Exception as e:
-        # 429·503·연결 실패는 원본에서 실행되지 않아 세지 않고, 400(too_many_rows·query_timeout)은 실행됐으므로 센다
+        # 429·503·연결 실패는 원본에서 실행되지 않아 세지 않고, 400(too_many_rows·reply_too_large·query_timeout)은 실행됐으므로 센다
         e.received, e.sent = received, sent + len(received) + (getattr(e, "status", None) == 400)
         raise
     return received
