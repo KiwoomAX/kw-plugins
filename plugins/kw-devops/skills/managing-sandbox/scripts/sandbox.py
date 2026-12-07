@@ -19,6 +19,7 @@ import http.client
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.error
@@ -427,8 +428,41 @@ def _rows(kind: str, body: dict, token: str | None) -> int:
     return 0
 
 
+BULKY_BYTES = 100 * 1024
+"""이보다 큰 값은 파일을 통째로 넣은 것으로 보고 알린다. 알리기만 하고 보내는 것은 막지 않는다."""
+BASE64 = re.compile(r"data:[^;,]*;base64,|[A-Za-z0-9+/]{1000,}")
+"""파일을 글자로 바꾼 base64 값. 이미지 주소 꼴(data:...;base64,)이거나 base64 글자만 1,000자 넘게 이어진다."""
+
+
+def _bulky(rows: list[dict]) -> list[str]:
+    found = []
+    for n, row in enumerate(rows, 1):
+        for column, value in row.items():
+            if isinstance(value, (dict, list)):  # jsonb 값
+                value = json.dumps(value, ensure_ascii=False)
+            if not isinstance(value, str):
+                continue
+            text = value
+            if BASE64.search(text):
+                found.append(f"{n}번째 행의 {column}(base64 로 보임)")
+            elif len(text.encode()) > BULKY_BYTES:
+                found.append(f"{n}번째 행의 {column}({_size(len(text.encode()))})")
+    return found
+
+
+def _warn_bulky(body: dict) -> None:
+    """파일 자체를 넣은 것 같은 값을 알린다. 데이터베이스에는 파일이 있는 곳의 주소를 넣는 것을 권한다."""
+    found = _bulky(list(body.get("rows") or []))
+    if found:
+        more = f" 외 {len(found) - 3}곳" if len(found) > 3 else ""
+        print(f"참고: 파일을 통째로 넣은 것 같은 값 있음: {', '.join(found[:3])}{more}\n"
+              "- 조치: 파일 자체 대신 파일이 있는 곳의 주소(경로나 링크)를 넣는 것을 권함. 파일을 둘 곳은 사용자가 정함."
+              " 이대로 넣어도 됨")
+
+
 def cmd_insert(args) -> int:
     body = read_json(args.request)
+    _warn_bulky(body)
     if body.get("mode") == "upsert":
         return guarded("upsert", body, args.confirm, lambda token: _rows("insert", body, token))
     return _rows("insert", body, None)
@@ -437,6 +471,8 @@ def cmd_insert(args) -> int:
 def _cmd_target(kind: str):
     def run(args) -> int:
         body = read_json(args.request)
+        if kind == "overwrite":
+            _warn_bulky(body)
         whole = body.get("all") and kind != "delete"  # 행 삭제는 all 을 받지 않는다. 테이블을 비우는 일은 truncate 가 맡는다
         if body.get("where") is None and not whole:
             hint = "모든 행 삭제는 truncate" if kind == "delete" else '전부가 대상이면 where 대신 "all": true'
@@ -918,6 +954,7 @@ def _selfcheck() -> None:
         assert code == 0 and "투자후보" in out and "kwam_x" not in out, out
         code, out = run_cli(["tables", "--schema", "빈"])
         assert code == 0 and out.strip() == "테이블 없음", out
+        _selfcheck_bulky_values(fake, json_file, bodies_for)
         _selfcheck_writes(fake, json_file, bodies_for)
     finally:
         fake.close()
@@ -927,6 +964,23 @@ def _selfcheck() -> None:
             os.environ[gw.KEY_ENV] = real_key
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _selfcheck_bulky_values(fake: Fake, json_file, bodies_for) -> None:
+    """파일을 통째로 넣은 것 같은 값은 알리기만 하고 그대로 보낸다. 파일을 둘 곳이 아직 따로 없다."""
+    sent = len(bodies_for("/sandbox/rows/insert"))
+    big = {"schema": "BS", "table": "무키표", "rows": [{"가": 7, "나": "가" * 40_000}]}
+    code, out = run_cli(["insert", "--request", json_file(big)])
+    assert code == 0 and "1번째 행의 나" in out and "KB" in out and "주소" in out, out
+    assert len(bodies_for("/sandbox/rows/insert")) == sent + 1, "경고만 하고 보낸다"
+    encoded = {"schema": "BS", "table": "무키표", "rows": [{"가": 8, "나": "x"}, {"가": 9, "나": "QUJD" * 300}]}
+    code, out = run_cli(["insert", "--request", json_file(encoded)])
+    assert code == 0 and "2번째 행의 나" in out and "base64" in out, out
+    code, out = run_cli(["insert", "--request", json_file({"schema": "BS", "table": "무키표", "rows": [{"가": 6, "나": "y"}]})])
+    assert code == 0 and "참고" not in out, out
+    rows = [{"가": 99, "나": "data:image/png;base64,iVBORw0KGgo="}]
+    code, out = run_cli(["overwrite", "--request", json_file({"schema": "BS", "table": "무키표", "where": {"가": 99}, "rows": rows})])
+    assert code == 3 and "base64" in out, "범위 교체는 확인 단계에서 알린다"
 
 
 def _selfcheck_writes(fake: Fake, json_file, bodies_for) -> None:

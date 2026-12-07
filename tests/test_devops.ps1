@@ -223,12 +223,14 @@ $sbMd   = Join-Path $sbDir 'SKILL.md'
 $sbBack = Join-Path $sbDir 'backend.md'
 $sbPy   = Join-Path $sbDir 'scripts/sandbox.py'
 $sbRec  = Join-Path $sbDir 'scripts/record.py'
-Assert 'managing-sandbox ships SKILL.md, backend.md, sandbox.py and record.py' (@($sbMd, $sbBack, $sbPy, $sbRec | Where-Object { Test-Path $_ }).Count -eq 4)
+$sbModel = Join-Path $sbDir 'modeling.md'
+Assert 'managing-sandbox ships SKILL.md, backend.md, modeling.md, sandbox.py and record.py' (@($sbMd, $sbBack, $sbModel, $sbPy, $sbRec | Where-Object { Test-Path $_ }).Count -eq 5)
 $sbText = if (Test-Path $sbMd) { [IO.File]::ReadAllText($sbMd) } else { '' }
 $sbBackText = if (Test-Path $sbBack) { [IO.File]::ReadAllText($sbBack) } else { '' }
 $sbPyText = if (Test-Path $sbPy) { [IO.File]::ReadAllText($sbPy) } else { '' }
 $sbRecText = if (Test-Path $sbRec) { [IO.File]::ReadAllText($sbRec) } else { '' }
-$sbAll = $sbText + "`n" + $sbBackText + "`n" + $sbPyText + "`n" + $sbRecText
+$sbModelText = if (Test-Path $sbModel) { [IO.File]::ReadAllText($sbModel) } else { '' }
+$sbAll = $sbText + "`n" + $sbBackText + "`n" + $sbModelText + "`n" + $sbPyText + "`n" + $sbRecText
 Assert 'managing-sandbox frontmatter name matches the folder' (([regex]::Match($sbText, '(?m)^name:\s*(\S+)\s*$')).Groups[1].Value -eq 'managing-sandbox')
 Assert 'managing-sandbox files point at no personal skills folder' (-not ($sbAll -match '~/\.claude/skills'))
 Assert 'managing-sandbox files call no python3' (-not ($sbAll -match '\bpython3\b'))
@@ -242,7 +244,9 @@ Assert 'sandbox.py pins its output to UTF-8' ($sbPyText -match 'sys\.stdout\.rec
 Assert 'record.py keeps the record under the Claude config dir, outside the cache' ($sbRecText -match 'CLAUDE_CONFIG_DIR' -and $sbRecText -match '"managing-sandbox"' -and -not ($sbRecText -match '"cache"'))
 # The access-key handling is shared with searching-winus; both skills ship in this one plugin.
 Assert 'sandbox.py imports fetch_manifest from searching-winus' ($sbPyText -match 'searching-winus' -and $sbPyText -match 'import fetch_manifest' -and (Test-Path $dbFetch))
-Assert 'managing-sandbox docs use no em dash' (-not (($sbText + $sbBackText) -match '—'))
+Assert 'managing-sandbox docs use no em dash' (-not (($sbText + $sbBackText + $sbModelText) -match '—'))
+# The design guide is read only when a table is made, so the work order has to point at it.
+Assert 'SKILL.md sends table making through modeling.md' ($sbText -match '\(modeling\.md\)')
 # Offline self-check: fake DBGateway, refusal codes, the confirm step, and the record. It replaces
 # the registry reader and the browser opener, so a Windows run touches neither.
 $sbSelf = & python $sbPy --selfcheck 2>&1 | Out-String
