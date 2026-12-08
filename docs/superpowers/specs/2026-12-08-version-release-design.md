@@ -141,7 +141,9 @@
 | `tests/test_control_tower.ps1` | 아래 「시험 변경」 |
 | `docs/superpowers/specs/2026-09-06-control-tower-design.md` | 이 설계가 바꾼 결정(159·278·284·339·375-377행)에 이 문서로 바뀌었다는 한 줄을 붙인다 |
 | `docs/style-guide.md` | 용어표의 「버전」(79행)을 kw-plugins 의 버전으로, 「최신 버전 확인」(41행)을 「최신 commit 확인」으로 바꾸고, 「최신 버전이 아니다」(40행)를 설치된 버전이 릴리즈된 버전보다 낮다는 뜻으로 고친다. 「commit 번호」와 「릴리즈」를 추가한다 |
-| `CLAUDE.md`(코드 저장소 최상위) | PR 대상은 `develop`, 릴리즈와 긴급 수정 절차, 버전 규칙 |
+| `README.md` | 「변경을 릴리즈하는 법」 절(브랜치, 릴리즈, 긴급 수정, 되돌리기). 릴리즈 절차의 기준은 이 절 하나다 |
+| `CLAUDE.md`(코드 저장소 최상위) | 반드시 지킬 규칙 3가지와 README 절을 가리키는 줄. 클로드로 작업하는 사람에게 전달된다 |
+| `.github/pull_request_template.md` | 대상 브랜치와 버전 확인 항목. 클로드 없이 GitHub 화면에서 PR 을 만드는 사람에게도 보인다 |
 
 **시험 변경.** `tests/test_control_tower.ps1` 에서 아래를 고친다.
 

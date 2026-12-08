@@ -21,7 +21,8 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 하나 추가할 때마다 설치기를 고치고 **전 직원이 설치기를 다시 실행해야** 했다.
 
 목록을 설치기 밖으로 꺼내 이 코드 저장소에 두었다. 이제 플러그인을 추가하는 일은 `manifest.json`에 한 줄을
-추가하고 체크포인트로 저장해 GitHub에 업로드하는 것이고, 각 PC는 다음 세션에서 그 변경을 반영한다.
+추가하고 릴리즈하는 것이고, 각 PC는 릴리즈 뒤 다음 세션에서 그 변경을 반영한다. 릴리즈 방법은
+아래 「변경을 릴리즈하는 법」에 있다.
 
 ## 새 사내 플러그인을 추가하려면
 
@@ -29,7 +30,7 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 
 ```jsonc
 // .claude-plugin/marketplace.json (무엇을 제공하는가)
-{ "name": "kw-infra", "source": "./plugins/kw-infra" }
+{ "name": "kw-infra", "source": "./plugins/kw-infra", "version": "<다른 플러그인과 같은 버전>" }
 
 // plugins/kw-control-tower/manifest.json (각 PC가 그것을 갖춰야 하는가)
 "required": [ "kw-infra@kiwoom-ax" ]
@@ -116,6 +117,33 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 | `docs/style-guide.md` | 문서, 주석, 화면 문구의 용어와 표현 기준 |
 | `docs/superpowers/specs/` | 설계 문서. 왜 그렇게 만들었는지 |
 | `docs/superpowers/reviews/` | 설계를 검토한 기록 |
+
+## 변경을 릴리즈하는 법
+
+**`main` 에 병합하면 사내 모든 PC가 받는다.** 그래서 `main` 은 릴리즈할 때만 바꾸고, 평소 작업은
+`develop` 에 모은다. 각 PC는 `main` 의 버전이 올라갔을 때만 업데이트하고, 다시 시작해야 새 버전이
+적용된다. 릴리즈는 주 1회 정도로 모아서 한다. 사용자가 재시작 안내를 자주 받지 않게 하기 위해서다.
+
+**평소 작업.** 브랜치를 `develop` 에서 만들고, PR 의 대상 브랜치를 **`develop`** 으로 고른다.
+GitHub 의 기본 브랜치가 `main` 이라 PR 을 만들면 대상이 `main` 으로 잡히므로 반드시 바꾼다.
+`develop` 에 병합한 변경은 어느 PC에도 가지 않는다.
+
+**릴리즈.** `develop` 을 `main` 으로 병합하는 PR 을 만들고, 그 PR 에서 버전을 올린다.
+
+- 버전은 kw-plugins 전체에 하나다. `.claude-plugin/marketplace.json` 의 플러그인 항목마다 `version` 이
+  있고, 모든 항목을 같은 값으로 고친다. 형식은 `MAJOR.MINOR.PATCH`(예: `0.2.0`)다.
+- `plugins/*/.claude-plugin/plugin.json` 에는 `version` 을 적지 않는다. 적으면 `marketplace.json` 의 값보다
+  앞서 그 플러그인만 다른 버전이 된다.
+- 버전을 올리지 않고 `main` 에 병합한 변경은 이미 설치된 PC에 가지 않는다. 그런데 새로 설치하는 PC는
+  그 변경을 같은 버전 번호로 받으므로 PC마다 내용이 달라진다. `main` 에 병합할 때는 반드시 올린다.
+
+**긴급 수정.** 주기를 기다릴 수 없는 수정은 `main` 에서 브랜치를 만들어 `main` 으로 병합한다. 이때도
+버전을 올린다. 병합한 뒤 `main` 을 `develop` 에 병합해 두 브랜치를 맞춘다.
+
+**되돌리기.** 버전을 낮추지 않는다. 이전 내용을 다시 넣고 버전을 올려 새로 릴리즈한다. 이미 릴리즈한
+번호를 다른 내용으로 다시 쓰지 않는다.
+
+**왜 이렇게 하는지**는 `docs/superpowers/specs/2026-12-08-version-release-design.md` 에 있다.
 
 ## 손으로 고칠 때 지킬 것
 
