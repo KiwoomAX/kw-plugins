@@ -1,7 +1,7 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cx } from './cx';
 
-/* 목록 표는 표 자체가 상자이므로 Card 로 감싸지 않는다. */
+/* 목록 표는 Card 나 테두리로 감싸지 않는다. 행은 가로선으로만 나누고 전체 폭을 쓴다. */
 export type CardProps = Omit<HTMLAttributes<HTMLElement>, 'title'> & {
   title?: ReactNode;
   actions?: ReactNode;
