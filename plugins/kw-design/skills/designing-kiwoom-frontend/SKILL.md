@@ -254,7 +254,8 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 화면에 이미 전부 보이는데 툴팁이 또 뜨면 방해가 된다.
 
 긴 글이 화면을 옆으로 밀지 않게 한다. 그리드 칸은 `minmax(0, 1fr)`, 줄어들어야 하는 flex 자식은 `min-width: 0`,
-긴 단어는 `overflow-wrap: break-word` 로 둔다. 아주 긴 이름을 넣어 확인한다.
+긴 단어는 `overflow-wrap: break-word` 로 둔다. 펀드명처럼 띄어쓰기 없이 긴 이름이 들어가는 칸에는
+`overflow-wrap: anywhere` 를 준다. 주지 않으면 표의 열이 이름 길이만큼 넓어진다. 아주 긴 이름을 넣어 확인한다.
 
 ## 값이 없을 때와 숫자
 
