@@ -26,6 +26,10 @@ export function Modal({ open, onClose, title, footer, children }: ModalProps) {
       ref={ref}
       aria-labelledby={titleId}
       className="kw-modal"
+      /* 대화상자를 닫는 Esc 가 뒤에 열린 알림 서랍까지 닫지 않게 한다 */
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') event.stopPropagation();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         onClose();

@@ -28,6 +28,9 @@
 
 /* ── 낮 (기본) ─────────────────────────────────────────────── */
 :root {
+  /* 날짜 고르개 · 선택 상자 같은 브라우저 기본 컨트롤도 낮과 밤을 따르게 한다 */
+  color-scheme: light;
+
   /* 셸 강조 — 사이드바와 상태바가 쓴다. 내용 구획은 --accent 를 쓴다 */
   --brand: #1A1A1A;
   --brand-fill: #1A1A1A;
@@ -183,6 +186,7 @@
 /* ── 밤 : OS 설정을 따르는 때 ──────────────────────────────── */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --brand: #ECEEF1;
     --brand-fill: #ECEEF1;
     --brand-fill-hover: #FFFFFF;
@@ -261,6 +265,7 @@
 
 /* ── 밤 : 설정 판에서 고른 때 (미디어쿼리를 이긴다) ─────────── */
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --brand: #ECEEF1;
   --brand-fill: #ECEEF1;
   --brand-fill-hover: #FFFFFF;
@@ -473,6 +478,8 @@
         font-size: 14px;
         line-height: var(--lead-relaxed);
         font-variant-numeric: tabular-nums;
+        word-break: keep-all;
+        overflow-wrap: break-word;
       }
       .theme-toggle {
         position: fixed; top: 12px; right: 16px; height: 30px; padding: 0 12px;
