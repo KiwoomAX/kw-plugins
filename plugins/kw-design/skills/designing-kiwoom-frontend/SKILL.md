@@ -72,6 +72,8 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - `body` · `h1` · `table` 같은 태그 이름 규칙을 전역 CSS 에 적지 않는다. 대시보드에 붙이면 셸 모양까지 바뀐다.
 - 서체는 사내 PC 기본 서체인 맑은 고딕이다. 서체 파일을 저장소에 두지 않고, 바탕 요소 하나에만
   `font-family: 'Malgun Gothic', '맑은 고딕', sans-serif` 를 준다. 화면마다 다시 주지 않는다.
+- 같은 바탕 요소에 `word-break: keep-all; overflow-wrap: break-word` 를 준다. 한글이 단어 중간에서 끊기지 않는다.
+  대시보드는 셸이 한다.
 - 내용 정렬은 화면마다 자유롭게 정한다. 제안값은 중앙 정렬(`mx-auto` · `margin: 0 auto`)이다. 폭 상한은 기능마다 정한다.
   대시보드에 붙이면 셸이 내용 폭을 정한다.
 - 화면에서 부르는 API 는 `/api/<기능 이름>` 아래에 둔다. 대시보드에 붙일 때 주소를 바꾸지 않아도 된다.
@@ -138,7 +140,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
   면적은 화면의 5% 아래로 둔다. 비활성 요소에는 진한 색을 쓰지 않는다.
 - 같은 대상은 화면 어디서나 같은 색으로 칠한다.
 - 밤 화면 색은 낮 색을 뒤집어 만들지 않고 토큰마다 값을 따로 정한다. 카드와 팝오버처럼 위에 놓인 요소일수록
-  밝게 하고 그림자는 끈다. 첫 화면을 그리기 전에 저장된 낮밤 설정을 읽고 `color-scheme` 을 선언한다. 토큰
+  밝게 하고 그림자만으로 구분하지 않는다. 첫 화면을 그리기 전에 저장된 낮밤 설정을 읽고 `color-scheme` 을 선언한다. 토큰
   파일의 값은 이미 이렇게 정해져 있으므로, 새 토큰을 정의할 때 같은 방법을 따른다.
 - 상태 3색은 뜻이 정해져 있다. `status-ok` 는 진행 중, `status-warn` 은 확인 필요, `status-bad` 는 마감 알림과
   실패다. 상태가 3개를 넘으면(접수 · 진행 · 보류 · 종료 등) 나머지는 자기 CSS 에 토큰을 정의해 색을 더해도 된다.
@@ -219,6 +221,8 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 그림자는 `--elev-sm` · `--elev-md` 두 가지만 쓴다. Tailwind 에서는 `shadow-sm` · `shadow-md` 다. 그림자에는
   아래쪽 오프셋과 부드러운 블러를 준다. 오프셋 없는 색 번짐과 블러 없는 딱딱한 그림자는 쓰지 않는다. 카드는
   테두리와 그림자 중 하나로만 나눈다.
+- 드롭다운, 팝오버, 필터 창처럼 화면 위에 떠 있는 상자는 한 가지 모양으로 그린다. `--bg-dialog` 면, `--border-light` 1px
+  선, `--radius-md` 모서리, `--elev-md` 그림자, `z-index: var(--z-popover)` 다. 공용 `Modal` 과 면, 선, 모서리, 그림자가 같다.
 - 낮 화면의 내용 뒤 배경은 흰색이 기본값이다. 상자를 테두리 대신 그림자로 나누는 화면이면 배경을 옅은 회색으로
   두기를 권장한다. 흰 배경에서는 그림자만으로 상자가 잘 보이지 않는다. 회색은 기능 화면의 바깥 요소에 배경으로
   주고, `:root` 의 `--bg-app` 은 덮어쓰지 않는다. 대시보드는 모든 기능의 CSS 를 처음부터 함께 불러오므로, 한
@@ -416,6 +420,9 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 흐름을 끊을 필요가 없는 작업은 대화상자 대신 그 자리에서 펼치거나 오른쪽 패널로 처리한다.
 - 대화상자는 Esc 와 보이는 닫기 단추로 닫는다. 뒤 배경을 눌러도 닫지 않는다. 입력 중인 내용이 사라진다. 열릴 때
   포커스를 안쪽 첫 요소에 두고 뒤 화면은 조작할 수 없게 한다.
+- Esc 를 누르면 맨 위에 열린 것 하나만 닫는다. 직접 만든 드롭다운과 팝오버는 열려 있는 동안
+  `document.addEventListener('keydown', 함수, true)` 로 Esc 를 먼저 받고, `preventDefault()` 와 `stopPropagation()` 을
+  호출한 뒤 닫는다. 호출하지 않으면 함께 열린 대화상자나 알림 서랍도 닫힌다.
 - 드롭다운과 팝오버는 `overflow` 로 잘리는 상자 밖에 그린다. 화면 끝에 가까우면 반대 방향으로 펼친다.
 - 단추와 입력칸마다 기본, 마우스 올림, 포커스, 눌림, 비활성, 처리 중, 오류, 성공 상태의 모양을 정한다. 비활성은
   흐린 표시, `not-allowed` 커서, `disabled` 속성을 함께 쓰고, 옆에 누를 수 없는 이유를 적는다.
