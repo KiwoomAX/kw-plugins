@@ -613,7 +613,7 @@
       [data-split="rows"]>.kw-split-bar{cursor:row-resize;background-size:100% 1px}
       .kw-split-bar:hover,.kw-split-bar:active{background-color:var(--bg-hover)}
       table[data-resize-cols]{table-layout:fixed}
-      table[data-resize-cols] th{position:relative}
+      :where(table[data-resize-cols] th){position:relative} /* 머리를 고정하는 sticky 규칙이 이기도록 우선순위를 없앤다 */
       table[data-resize-cols] :is(th,td){overflow-wrap:anywhere}
       .kw-col-bar{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;touch-action:none;z-index:1}
       table[data-resize-cols] th:hover .kw-col-bar,.kw-col-bar:active{background:linear-gradient(var(--border-medium),var(--border-medium)) center/2px 100% no-repeat}
@@ -660,16 +660,21 @@
         function keyOf(el, i) { return 'kw-size:' + location.pathname + ':' + (el.id || i); }
         function drag(bar, move, done) {
           bar.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0) return;
             e.preventDefault(); e.stopPropagation(); bar.setPointerCapture(e.pointerId);
-            var step = move(e);
-            bar.onpointermove = step;
-            bar.onpointerup = bar.onpointercancel = function () { bar.onpointermove = null; done(); };
+            var step = move(e), moved = false;
+            bar.onpointermove = function (m) {
+              if (!moved && m.clientX === e.clientX && m.clientY === e.clientY) return;
+              moved = true; step(m);
+            };
+            // 누르기만 하고 끌지 않았으면 저장하지 않는다
+            bar.onpointerup = bar.onpointercancel = function () { bar.onpointermove = null; if (moved) done(); };
           });
         }
 
         document.querySelectorAll('[data-split]').forEach(function (box, i) {
           var key = keyOf(box, 'split' + i), rows = box.getAttribute('data-split') === 'rows';
-          var first = (box.getAttribute('data-size') || '50') + '%';
+          var first = (parseFloat(box.getAttribute('data-size')) || 50) + '%';
           var bar = document.createElement('div');
           bar.className = 'kw-split-bar';
           bar.title = '끌어서 크기 조절, 두 번 누르면 처음 크기';
@@ -689,7 +694,7 @@
 
         document.querySelectorAll('table[data-resize-cols]').forEach(function (table, i) {
           var key = keyOf(table, 'table' + i);
-          var heads = Array.prototype.slice.call(table.querySelectorAll('thead tr:first-child th'));
+          var heads = table.rows.length ? Array.prototype.slice.call(table.rows[0].cells) : [];
           var initial = heads.map(function (th) { return th.style.width; });
           function apply(w) { heads.forEach(function (th, n) { th.style.width = w[n]; }); }
           var saved = load(key);
