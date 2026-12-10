@@ -604,6 +604,20 @@
       html::-webkit-scrollbar-track{background:var(--bg-app)}
       html::-webkit-scrollbar-thumb{background:var(--border-medium);border:3px solid var(--bg-app);border-radius:var(--radius-full)}
     </style>
+    <style id="kw-resize">
+      /* 크기 조절. data-split 으로 나눈 구획과 data-resize-cols 표에 적용한다 */
+      [data-split]{display:grid;grid-template-columns:minmax(0,var(--kw-size,50%)) 9px minmax(0,1fr)}
+      [data-split="rows"]{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,var(--kw-size,50%)) 9px minmax(0,1fr)}
+      [data-split]>:not(.kw-split-bar){overflow:auto;min-width:0;min-height:0}
+      .kw-split-bar{cursor:col-resize;touch-action:none;background:linear-gradient(var(--border-light),var(--border-light)) center/1px 100% no-repeat}
+      [data-split="rows"]>.kw-split-bar{cursor:row-resize;background-size:100% 1px}
+      .kw-split-bar:hover,.kw-split-bar:active{background-color:var(--bg-hover)}
+      table[data-resize-cols]{table-layout:fixed}
+      :where(table[data-resize-cols] th){position:relative} /* 머리를 고정하는 sticky 규칙이 이기도록 우선순위를 없앤다 */
+      table[data-resize-cols] :is(th,td){overflow-wrap:anywhere}
+      .kw-col-bar{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;touch-action:none;z-index:1}
+      table[data-resize-cols] th:hover .kw-col-bar,.kw-col-bar:active{background:linear-gradient(var(--border-medium),var(--border-medium)) center/2px 100% no-repeat}
+    </style>
     <!-- ════ 여기부터 목업 스타일이다. 고쳐도 된다 ════
          · Tailwind 클래스는 이 파일에서 동작하지 않는다. CSS 와 토큰 변수만 쓴다.
          · 색 · 모서리 · 간격은 토큰 변수로 쓴다: var(--bg-surface) · var(--text-secondary) ·
@@ -637,6 +651,75 @@
           label();
         };
         label();
+      })();
+    </script>
+    <script id="kw-resize-script">
+      (function () {
+        function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+        function save(key, v) { try { v === null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+        function keyOf(el, i) { return 'kw-size:' + location.pathname + ':' + (el.id || i); }
+        function drag(bar, move, done) {
+          bar.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0) return;
+            e.preventDefault(); e.stopPropagation(); bar.setPointerCapture(e.pointerId);
+            var step = move(e), moved = false;
+            bar.onpointermove = function (m) {
+              if (!moved && m.clientX === e.clientX && m.clientY === e.clientY) return;
+              moved = true; step(m);
+            };
+            // 누르기만 하고 끌지 않았으면 저장하지 않는다
+            bar.onpointerup = bar.onpointercancel = function () { bar.onpointermove = null; if (moved) done(); };
+          });
+        }
+
+        document.querySelectorAll('[data-split]').forEach(function (box, i) {
+          var key = keyOf(box, 'split' + i), rows = box.getAttribute('data-split') === 'rows';
+          var first = (parseFloat(box.getAttribute('data-size')) || 50) + '%';
+          var bar = document.createElement('div');
+          bar.className = 'kw-split-bar';
+          bar.title = '끌어서 크기 조절, 두 번 누르면 처음 크기';
+          box.insertBefore(bar, box.children[1]);
+          var size = load(key) || first;
+          box.style.setProperty('--kw-size', size);
+          drag(bar, function () {
+            return function (e) {
+              var r = box.getBoundingClientRect();
+              var p = rows ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+              size = Math.min(85, Math.max(15, p * 100)).toFixed(1) + '%';
+              box.style.setProperty('--kw-size', size);
+            };
+          }, function () { save(key, size); });
+          bar.addEventListener('dblclick', function () { size = first; box.style.setProperty('--kw-size', first); save(key, null); });
+        });
+
+        document.querySelectorAll('table[data-resize-cols]').forEach(function (table, i) {
+          var key = keyOf(table, 'table' + i);
+          var heads = table.rows.length ? Array.prototype.slice.call(table.rows[0].cells) : [];
+          var initial = heads.map(function (th) { return th.style.width; });
+          function apply(w) { heads.forEach(function (th, n) { th.style.width = w[n]; }); }
+          var saved = load(key);
+          if (saved && saved.length === heads.length) apply(saved);
+          heads.slice(0, -1).forEach(function (th, n) {
+            var bar = document.createElement('span');
+            bar.className = 'kw-col-bar';
+            bar.title = '끌어서 열 너비 조절, 두 번 누르면 처음 너비';
+            th.appendChild(bar);
+            drag(bar, function (start) {
+              var total = table.getBoundingClientRect().width;
+              var w = heads.map(function (h) { return h.getBoundingClientRect().width / total * 100; });
+              apply(w.map(function (v) { return v.toFixed(2) + '%'; }));
+              var pair = w[n] + w[n + 1];
+              return function (e) {
+                var left = Math.min(pair - 4, Math.max(4, w[n] + (e.clientX - start.clientX) / total * 100));
+                th.style.width = left.toFixed(2) + '%';
+                heads[n + 1].style.width = (pair - left).toFixed(2) + '%';
+              };
+            }, function () { save(key, heads.map(function (h) { return h.style.width; })); });
+            // 머리를 눌러 정렬하는 표에서 경계를 눌렀을 때 정렬되지 않게 한다
+            bar.addEventListener('click', function (e) { e.stopPropagation(); });
+            bar.addEventListener('dblclick', function (e) { e.stopPropagation(); apply(initial); save(key, null); });
+          });
+        });
       })();
     </script>
   </body>
