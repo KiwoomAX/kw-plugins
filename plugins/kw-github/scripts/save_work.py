@@ -105,6 +105,7 @@ def commit_result(status, message, detail="", excluded=None, committed=False, br
         "committed": committed,
         "branch": branch,
         "unpushed": state.get("unpushed", False),
+        "unpushed_days": state.get("unpushed_days"),
         "first_push": state.get("first_push", False),
         "history_reset": state.get("history_reset", ""),
         "excluded": excluded or [],
@@ -447,7 +448,12 @@ def unpushed(top, deadline=None, pending=None):
     """
     if not _ref_exists(top, REMOTE_REF, deadline):
         return _ref_exists(top, f"refs/heads/{BRANCH}", deadline) or bool(work_branches(top, deadline))
-    refs = [BRANCH, *work_branches(top, deadline)]
+    return any(_ahead(top, ref, deadline) for ref in _counted_refs(top, deadline, pending))
+
+
+def _counted_refs(top, deadline=None, pending=None):
+    """올리지 않은 작업을 셀 branch 다. 공유 레포에서는 검토 요청 대기 branch 와 기능 이전 branch 를 뺀다."""
+    refs = [ref for ref in [BRANCH, *work_branches(top, deadline)] if _ref_exists(top, f"refs/heads/{ref}", deadline)]
     if shared_repo.repo_kind(top) == "shared":
         try:
             if pending is None:
@@ -456,12 +462,24 @@ def unpushed(top, deadline=None, pending=None):
         except GH_ERRORS:
             waiting = set()  # GitHub 를 확인하지 못하면 모든 작업 branch 를 센다
         refs = [ref for ref in refs if ref not in waiting and not is_intake_branch(top, ref, deadline)]
-    return any(_ahead(top, ref, deadline) for ref in refs)
+    return refs
+
+
+def unpushed_days(top, deadline=None, pending=None):
+    """올리지 않은 commit 중 가장 오래된 것이 며칠 전에 저장됐는지 돌려준다. 올리지 않은 commit 이 없으면 None 이다."""
+    refs = _counted_refs(top, deadline, pending)
+    if not refs:
+        return None
+    exclude = ["--not", REMOTE_REF] if _ref_exists(top, REMOTE_REF, deadline) else []
+    out = gitcmd.git(top, "log", "--format=%ct", *refs, *exclude, deadline=deadline)
+    stamps = [int(line) for line in out.split() if line.strip().isdigit()]
+    return int((time.time() - min(stamps)) // 86400) if stamps else None
 
 
 def local_state(top, deadline=None):
     return {
         "unpushed": unpushed(top, deadline),
+        "unpushed_days": unpushed_days(top, deadline),
         "first_push": not _ref_exists(top, REMOTE_REF, deadline),
         "history_reset": read_marker(top).get("history-reset", ""),
     }
