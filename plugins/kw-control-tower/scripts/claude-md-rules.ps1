@@ -1,6 +1,6 @@
 # 전역 CLAUDE.md 의 어느 줄을 남기고 어느 줄을 지울지 판정하는 함수 모음이다.
 # 동기화 스크립트, 세션 점검 훅, 삭제 스크립트가 함께 쓰므로 `. (Join-Path $PSScriptRoot 'claude-md-rules.ps1')`
-# 로 불러 쓴다. 여기 있는 함수는 파일을 읽거나 쓰지 않는다(Get-PendingMoves 는 폴더를 읽기만 한다).
+# 로 호출한다. 여기 있는 함수는 파일을 읽거나 쓰지 않는다(Get-PendingMoves 는 폴더를 읽기만 한다).
 #
 # 규칙: 플러그인이 관리하는 시작 표시 줄(# BEGIN 이름)과 끝 표시 줄(# END 이름) 사이의 블록,
 # 그리고 블록 밖의 @import 줄만 남긴다. 그 밖의 원문은 지울 줄이다.
@@ -20,7 +20,7 @@ function Get-GlobalMemoryBlock {
     ) -join "`n"
 }
 
-# CLAUDE.md 본문을 줄 단위로 읽어 남길 내용과 지울 줄을 가른다.
+# CLAUDE.md 본문을 줄 단위로 읽어 남길 내용과 지울 줄을 구분한다.
 #   Kept         남길 내용. 원래 줄바꿈 방식을 유지하고 블록 사이 빈 줄은 하나다.
 #   Removed      지울 줄(빈 줄 제외). 짝 없는 표시 줄도 여기 들어간다.
 #   LooseImports 블록 밖에 있는 @import 줄. 지우지 않고 남기되 알린다.
@@ -105,16 +105,16 @@ function Get-ClaudeMdVerdict {
 }
 
 # _옮길내용 폴더에서 이번에 처리할 파일의 전체 경로를 돌려준다. 파일을 고치지 않는다.
-#   - 이름이 20261211-090000.md 꼴인 파일: 새로 쌓인 것
+#   - 이름이 20261211-090000.md 형식인 파일: 새로 쌓인 것
 #   - 이름이 .처리중 으로 끝나고 수정 시각이 $Now 보다 1일 넘게 이전인 파일: 처리하다 멈춘 것
 function Get-PendingMoves {
     param([string]$Dir, [datetime]$Now)
 
-    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return ,[string[]]@() }
     $cutoff = $Now.AddDays(-1)
     $picked = foreach ($f in Get-ChildItem -LiteralPath $Dir -File) {
         if ($f.Name -match '^\d{8}-\d{6}\.md$') { $f.FullName }
-        elseif ($f.Name.EndsWith('.처리중') -and $f.LastWriteTime -lt $cutoff) { $f.FullName }
+        elseif ($f.Name.EndsWith('.처리중', [StringComparison]::Ordinal) -and $f.LastWriteTime -lt $cutoff) { $f.FullName }
     }
-    return [string[]]@($picked | Sort-Object)
+    return ,[string[]]@($picked | Sort-Object)
 }

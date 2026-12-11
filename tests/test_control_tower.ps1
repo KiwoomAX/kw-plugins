@@ -2114,8 +2114,18 @@ Check '처리할 파일: 시각 이름 파일과 하루 지난 .처리중 만 �
         ($got -join '|') -eq '20261210-090000.md.처리중|20261211-090000.md'
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 }
+Check '처리할 파일: 하나만 맞아도 배열로 돌려준다' {
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-mv-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    try {
+        Set-Content -LiteralPath (Join-Path $dir '20261211-090000.md') -Value 'x'
+        $one = Get-PendingMoves $dir (Get-Date)
+        $none = Get-PendingMoves (Join-Path $dir '없음') (Get-Date)
+        ($one -is [string[]]) -and $one.Count -eq 1 -and ($none -is [string[]]) -and $none.Count -eq 0
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
 Check '처리할 파일: 폴더가 없으면 빈 배열' {
-    @(Get-PendingMoves (Join-Path ([System.IO.Path]::GetTempPath()) 'kwct-없는폴더-x') (Get-Date)).Count -eq 0
+    (Get-PendingMoves (Join-Path ([System.IO.Path]::GetTempPath()) 'kwct-없는폴더-x') (Get-Date)).Count -eq 0
 }
 
 # --- 검사가 이 PC 를 바꾸지 않는다 ------------------------------------------
