@@ -260,7 +260,7 @@ Write-Host '한글'
 # 한글이 조용히 깨지지 않고 그 줄에서 문법 오류로 드러난다.
 foreach ($f in @((Join-Path $plugin 'hooks\session-check.ps1'), (Join-Path $plugin 'scripts\sync.ps1'),
                  (Join-Path $plugin 'hooks\python3-guard.ps1'), (Join-Path $plugin 'hooks\docker-cert-reminder.ps1'),
-                 (Join-Path $plugin 'hooks\kofia-guard.ps1'))) {
+                 (Join-Path $plugin 'hooks\kofia-guard.ps1'), (Join-Path $plugin 'hooks\claude-md-guard.ps1'))) {
     Check "UTF-8 BOM 이 없다: $(Split-Path $f -Leaf)" {
         $b = [System.IO.File]::ReadAllBytes($f)
         -not ($b.Length -ge 3 -and $b[0] -eq 239 -and $b[1] -eq 187 -and $b[2] -eq 191)
@@ -618,6 +618,70 @@ Check '가드가 예외 메시지를 전부 남기지 않는다' { (Get-Content 
 
 Remove-Item -LiteralPath $fake3 -Recurse -Force -ErrorAction SilentlyContinue
 
+# --- CLAUDE.md 쓰기 거부 훅 -------------------------------------------------
+Write-Host ''
+Write-Host 'CLAUDE.md 쓰기 거부 훅'
+$mdGuard = Join-Path $plugin 'hooks\claude-md-guard.ps1'
+$fake4 = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-m-" + [guid]::NewGuid().ToString('n').Substring(0,8))
+New-Item -ItemType Directory -Force -Path (Join-Path $fake4 '.claude') | Out-Null
+
+# 가짜 USERPROFILE 로 실행한다. 진짜 전역 CLAUDE.md 를 대상으로 삼지 않는다.
+function Invoke-ClaudeMdGuard {
+    param([string]$Tool, [hashtable]$ToolInput, [string]$Cwd = '')
+    $p = @{ tool_name = $Tool; tool_input = $ToolInput }
+    if ($Cwd) { $p.cwd = $Cwd }
+    $payload = $p | ConvertTo-Json -Compress
+    return ($payload | & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$fake4'; & '$mdGuard'" 2>&1 | Out-String)
+}
+
+$fakeGlobalMd = Join-Path $fake4 '.claude\CLAUDE.md'
+Check '거부: Edit 로 전역 CLAUDE.md' {
+    (Invoke-ClaudeMdGuard 'Edit' @{ file_path = $fakeGlobalMd }) -match 'deny'
+}
+Check '거부: Write 로 슬래시·대문자가 다른 전역 CLAUDE.md' {
+    $odd = ($fakeGlobalMd -replace '\\', '/').ToUpperInvariant().Replace('CLAUDE.MD', 'claude.md')
+    (Invoke-ClaudeMdGuard 'Write' @{ file_path = $odd }) -match 'deny'
+}
+Check '거부: MultiEdit 로 전역 CLAUDE.md' {
+    (Invoke-ClaudeMdGuard 'MultiEdit' @{ file_path = $fakeGlobalMd }) -match 'deny'
+}
+Check '거부: cwd 가 .claude 일 때 상대 경로 CLAUDE.md' {
+    (Invoke-ClaudeMdGuard 'Edit' @{ file_path = 'CLAUDE.md' } (Join-Path $fake4 '.claude')) -match 'deny'
+}
+Check '거부 사유가 설계 문서 문구 그대로다' {
+    $out = Invoke-ClaudeMdGuard 'Edit' @{ file_path = $fakeGlobalMd }
+    $o = $out | ConvertFrom-Json
+    $o.hookSpecificOutput.permissionDecision -eq 'deny' -and
+        $o.hookSpecificOutput.permissionDecisionReason -eq '전역 CLAUDE.md 는 클로드가 고치지 않는다. 사용자가 CLAUDE.md 에 추가해 달라고 했으면 사내 지침의 전역 메모리 절차대로 `~/.claude/global-memory/` 에 저장하고, 사용자에게 "전역 메모리에 기억해 두겠습니다"라고 알려라. 블록이 깨졌으면 세션을 다시 시작하면 동기화가 고친다.'
+}
+Check '허용: 프로젝트 CLAUDE.md' {
+    -not ((Invoke-ClaudeMdGuard 'Edit' @{ file_path = (Join-Path $fake4 'proj\CLAUDE.md') }) -match 'deny')
+}
+Check '허용: 작업 폴더의 상대 경로 CLAUDE.md' {
+    -not ((Invoke-ClaudeMdGuard 'Edit' @{ file_path = 'CLAUDE.md' } (Join-Path $fake4 'proj')) -match 'deny')
+}
+Check '허용: 전역 메모리 폴더 파일' {
+    -not ((Invoke-ClaudeMdGuard 'Write' @{ file_path = (Join-Path $fake4 '.claude\global-memory\MEMORY.md') }) -match 'deny')
+}
+Check '허용: 이름이 비슷한 파일(CLAUDE.md.bak)' {
+    -not ((Invoke-ClaudeMdGuard 'Write' @{ file_path = ($fakeGlobalMd + '.bak') }) -match 'deny')
+}
+Check '허용: Bash 명령은 판정하지 않는다' {
+    -not ((Invoke-ClaudeMdGuard 'Bash' @{ command = "echo x >> $fakeGlobalMd" }) -match 'deny')
+}
+Check '허용: 깨진 입력' {
+    $out = ('{bad' | & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$fake4'; & '$mdGuard'" 2>&1 | Out-String)
+    -not ($out -match 'deny')
+}
+Check 'hooks.json 이 Edit|Write|MultiEdit 에 거부 훅을 연결한다' {
+    $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
+    $w = @($j.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Edit|Write|MultiEdit' } | ForEach-Object { $_.hooks } |
+        Where-Object { @($_.args) -contains '${CLAUDE_PLUGIN_ROOT}/hooks/claude-md-guard.ps1' -and $_.timeout -eq 10 })
+    @($w).Count -eq 1
+}
+
+Remove-Item -LiteralPath $fake4 -Recurse -Force -ErrorAction SilentlyContinue
+
 # --- 사용자 파일을 쓸 때 ----------------------------------------------------
 Write-Host ''
 Write-Host '사용자 파일 쓰기'
@@ -789,7 +853,7 @@ Write-Host '표준입력'
 # [Console]::In 은 콘솔 코드페이지로 해석한다. 한국어 윈도우는 949 라 클로드가 보내는
 # UTF-8 한글이 깨지고 따옴표 짝이 어긋나 JSON 을 읽지 못한다. 그러면 가드가 판정하지 못해
 # 한글이 포함된 명령만 빠져나간다(2026-09-19, 949 와 65001 로 확인).
-foreach ($h in @('python3-guard.ps1', 'docker-cert-reminder.ps1', 'kofia-guard.ps1')) {
+foreach ($h in @('python3-guard.ps1', 'docker-cert-reminder.ps1', 'kofia-guard.ps1', 'claude-md-guard.ps1')) {
     $src = Get-Content (Join-Path $plugin (Join-Path 'hooks' $h)) -Raw
     Check "표준입력을 UTF-8 로 직접 읽는다: $h" {
         ($src -match 'OpenStandardInput') -and ($src -notmatch '\$Console\]::In\.ReadToEnd')
