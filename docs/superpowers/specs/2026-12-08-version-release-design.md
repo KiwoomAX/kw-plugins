@@ -18,13 +18,13 @@
 - **버전**: kw-plugins 의 버전(예: `0.1.0`). `.claude-plugin/marketplace.json` 의 플러그인 항목 6개에 같은 값으로 적고, `installed_plugins.json` 에 플러그인마다 `version` 으로 기록된다.
 - **commit 번호**: commit 을 가리키는 40자 값. 컨트롤 타워가 내부에서 비교에만 쓰고 화면에는 적지 않는다.
 - **최신 commit 확인**: 세션 점검 훅이 `curl.exe` 로 GitHub 의 `release` 브랜치 최신 commit 번호만 읽는 일. 지금 용어표의 「최신 버전 확인」을 이 말로 바꾼다.
-- **릴리즈**: 버전을 올린 변경을 `release` 브랜치에 병합하는 일.
+- **릴리즈**: 버전만 올린 commit 을 `main` 에 병합하고 `release` 브랜치를 그 commit 으로 옮기는 일. 기능 변경은 릴리즈 commit 에 넣지 않는다.
 
 ## 목표와 비목표
 
 목표
 
-- 플러그인은 버전이 올라갈 때만 업데이트된다. 클로드 코드의 자동 업데이트와 컨트롤 타워가 같은 기준을 따른다.
+- kiwoom-ax 플러그인은 버전이 올라갈 때만 업데이트된다. 클로드 코드의 자동 업데이트와 컨트롤 타워가 같은 기준을 따른다. disciplined-coder 는 commit 마다 업데이트되므로 재시작 피로를 모두 없애려면 그 코드 저장소의 버전 전환도 필요하다(아래 비목표).
 - 개발하는 사람은 지금처럼 PR 을 `main` 에 병합한다. PR 대상 브랜치를 바꾸는 새 규칙을 두지 않는다.
 - 알림은 `kw-plugins 0.1.0 → 0.2.0` 처럼 버전 하나로 적는다. 플러그인별 commit 번호는 적지 않는다.
 - 새로 설치하는 PC 도 릴리즈한 코드만 받는다.
@@ -54,15 +54,19 @@
 **브랜치.** 같은 코드 저장소 안에 `release` 브랜치를 만들고, 사내 PC 의 마켓플레이스가 `release` 를 받게 한다(사용자 결정, 2026-12-11: "release 브랜치를 따로 하는건 어때? 그럼 개발은 그대로 해도 되잖냐", "버전 릴리즈를 바꾸고 싶어"). 2026-12-08 에 정한 `develop` 브랜치 방식을 대체한다.
 
 - 평소 PR 은 지금처럼 `main` 으로 병합한다. `main` 에 병합한 변경은 어느 PC 에도 가지 않는다.
-- 릴리즈는 PR 하나다. `main` 에서 브랜치를 만들어 버전만 올리고, 그 브랜치를 `release` 로 병합한다. 그 브랜치에는 `main` 의 변경이 모두 들어 있으므로 이 PR 이 `main` 의 변경과 새 버전을 함께 릴리즈한다. 병합한 뒤 `release` 를 `main` 에 병합해 두 브랜치의 버전을 맞춘다.
-- GitHub 의 기본 브랜치는 `main` 으로 둔다. PR 을 만들 때 대상이 `main` 으로 잡히므로 평소 작업은 대상을 바꿀 필요가 없다. 대상을 잘못 골라도 PC 에 배포되지 않는다.
-- 긴급 수정은 `release` 에서 브랜치를 만들어 `release` 로 병합하고, 병합한 뒤 `release` 를 `main` 에 병합한다. 긴급 수정도 릴리즈이므로 아래 버전 규칙을 똑같이 따른다.
+- **업데이트와 릴리즈를 한 commit 에 섞지 않는다**(사용자 결정, 2026-12-11: "업데이트와 릴리즈가 한 커밋에 이뤄지면 안될것 같아서 그래", "업데이트 다 끝나고, 명시적으로 지금 현재 버전을 릴리즈 해 하는 형식으로"). 팀이 "이번 릴리즈는 여기까지"를 합의할 수 있게 하기 위해서다. 릴리즈는 아래 두 동작이다.
+  1. `main` 에서 브랜치를 만들어 `marketplace.json` 의 버전만 올린 PR 을 `main` 에 병합한다. 이 PR 에서 버전 외에 바뀐 파일이 있으면 릴리즈 PR 이 아니다.
+  2. `release` 를 그 병합 commit 으로 옮긴다: `git fetch origin` 뒤 `git merge-base --is-ancestor origin/release <commit>` 로 앞으로만 옮기는지 확인하고 `git push origin <commit>:release`. 강제 push(`--force`)는 쓰지 않는다. 이 push 가 배포다.
+- `release` 는 언제나 `main` 의 한 지점을 가리킨다. 그래서 릴리즈 뒤 `release` 를 `main` 에 다시 병합할 필요가 없다.
+- 버전만 적고 `release` 브랜치 없이 `main` 을 받는 방식도 검토했다(2026-12-11 접근 검토). PC 는 업데이트하는 순간의 `main` 최신 코드를 받으므로, 릴리즈 뒤 `main` 에 병합한 변경이 늦게 세션을 연 PC 에 같은 버전 번호로 들어가 "여기까지"가 지켜지지 않는다. 그래서 기각했다.
+- GitHub 의 기본 브랜치는 `main` 으로 둔다. PR 을 만들 때 대상이 `main` 으로 잡히므로 평소 작업은 대상을 바꿀 필요가 없다.
+- 긴급 수정은 `main` 의 릴리즈하지 않은 변경을 함께 내보내지 않도록 `release` 에서 브랜치를 만든다. 그 브랜치에 수정 commit 과 버전만 올린 commit 을 따로 만들고 `release` 로 병합한 뒤, `release` 를 `main` 에 병합한다. 긴급 수정도 릴리즈이므로 아래 버전 규칙을 똑같이 따른다.
 
 `develop` 방식과 비교하면, `develop` 방식은 PC 쪽을 고치지 않는 대신 개발하는 사람이 매번 PR 대상을 `develop` 으로 바꿔야 하고 잊으면 바로 배포된다. `release` 방식은 PC 의 마켓플레이스 등록을 한 번 바꿔야 하는 대신(「전환」) 개발 절차가 바뀌지 않는다.
 
 **버전 번호.** `MAJOR.MINOR.PATCH` 형식이다. `0.1.0` 으로 시작한다(사용자 결정, 2026-12-08: "버전 0.1로 시작하자").
 
-- `release` 에 병합하는 PR(릴리즈 PR 과 긴급 수정 PR)은 `marketplace.json` 의 버전을 올린다. 플러그인 항목 6개를 모두 같은 값으로 고친다. 새 값은 `git show origin/release:.claude-plugin/marketplace.json` 의 버전보다 높게 정한다. 공식 문서도 브랜치가 움직여도 버전이 바뀌지 않으면 사용자는 이전 사본에 머문다고 적는다("Updates are detected by comparing versions, so a ref that moves without a version change leaves users on the cached copy.", https://code.claude.com/docs/en/plugins/host-marketplace.md 「Run release channels」).
+- 릴리즈 PR 과 긴급 수정의 버전 commit 은 `marketplace.json` 의 버전을 올린다. 플러그인 항목 6개를 모두 같은 값으로 고친다. 새 값은 `git show origin/release:.claude-plugin/marketplace.json` 의 버전보다 높게 정한다. 공식 문서도 브랜치가 움직여도 버전이 바뀌지 않으면 사용자는 이전 사본에 머문다고 적는다("Updates are detected by comparing versions, so a ref that moves without a version change leaves users on the cached copy.", https://code.claude.com/docs/en/plugins/host-marketplace.md 「Run release channels」).
 - 되돌릴 때는 버전을 낮추지 않는다. 이전 내용을 다시 넣고 번호를 올려 새로 릴리즈한다(사용자 결정, 2026-12-08: "x.x 버전의 최종 릴리즈로 간다"). 클로드 코드가 더 낮은 버전으로 내리는지는 확인하지 않았고, 이 규칙으로 그 상황을 만들지 않는다.
 - 이미 릴리즈한 번호를 다른 내용으로 다시 쓰지 않는다.
 
@@ -146,7 +150,9 @@
 
 ## 전환
 
-**전환 릴리즈.** 이 설계를 구현한 변경과 `marketplace.json` 의 `"version": "0.1.0"` 을 `main` 에 병합하고, 같은 commit 에서 GitHub 에 `release` 브랜치를 만든다. 지금 PC 들은 아직 `main` 을 받으므로 이 병합이 `main` 을 받는 마지막 업데이트다.
+**전환 릴리즈.** 구현 PR 에 commit 2개를 둔다. 첫 commit 은 이 설계의 구현, 마지막 commit 은 `marketplace.json` 에 `"version": "0.1.0"` 만 넣는 commit 이다(업데이트와 릴리즈를 섞지 않는 규칙). 병합 **전에** 그 마지막 commit 에서 GitHub 에 `release` 브랜치를 만들고, 그다음 PR 을 `main` 에 병합한다. 병합을 먼저 하면 그사이 새 코드를 받은 PC 가 아직 없는 `release` 로 등록을 바꾸려다 실패한다. 지금 PC 들은 아직 `main` 을 받으므로 이 병합이 `main` 을 받는 마지막 업데이트다. 병합 commit 이 `release` 와 달라도 버전이 `0.1.0` 으로 같아 플러그인은 다시 업데이트되지 않는다.
+
+**되돌리기.** 전환 뒤 자동 업데이트가 `release` 를 따르지 않는 문제가 드러나면, `manifest.json` 의 우리 마켓플레이스 항목에서 `ref` 를 지운 컨트롤 타워를 릴리즈한다. 그러면 등록 비교의 기준값이 없어져 등록을 `release` 로 되돌리지 않는다. 등록에서 `ref` 를 지우는 동작은 이 설계에 없으므로, 되돌릴 때는 그 동작을 동기화 단계 1 에 추가하는 변경이 함께 필요하다. 설치기 `setup.ps1` 의 등록 값도 원래대로 돌린다.
 
 **전환 릴리즈 뒤 첫 세션은 이전 컨트롤 타워 코드가 실행한다.** 이전 코드는 설치된 플러그인의 commit 번호를 GitHub `main` 과 비교하므로 다르다고 보고 플러그인 6개를 `claude plugin update` 로 업데이트한다. 플러그인의 버전이 commit 번호에서 `0.1.0` 으로 바뀌므로 클로드 코드도 업데이트한다. 이 세션의 알림은 이전 코드의 형식(commit 번호)으로 한 번 나온다.
 
@@ -164,7 +170,7 @@
 
 1. `marketplace.json` 항목에만 `version` 을 적은 플러그인을 설치한 뒤 `installed_plugins.json` 의 `version` 이 `0.1.0` 이 되는지, `gitCommitSha` 가 무엇으로 기록되는지 본다. 마켓플레이스 항목의 버전이 실제로 쓰이는지와, 이전 코드가 전환 첫 세션에 실패 알림을 내지 않는지가 이 값에 달려 있다.
 2. 등록을 `release` 로 바꾼 뒤 `main` 에만 commit 을 더하고 `release` 는 그대로 둔 채 세션을 두 번 시작해 업데이트와 알림이 없는지 본다.
-3. 버전을 올려 `release` 에 병합한 뒤 재시작 안내가 `kw-plugins : 0.1.0 → 0.2.0` 한 줄로 나오는지 본다.
+3. 버전만 올린 commit 으로 `release` 를 옮긴 뒤 재시작 안내가 `kw-plugins : 0.1.0 → 0.2.0` 한 줄로 나오는지 본다.
 4. 클로드 코드가 내려받은 마켓플레이스 폴더에 `.git/refs/heads/release` 파일이 있는지, `packed-refs` 로 옮겨지는 때가 있는지 본다.
 5. 「마켓플레이스 등록 바꾸기」의 세 방법을 차례로 시험한다. 같은 이름으로 `KiwoomAX/kw-plugins#release` 를 다시 `add` 했을 때 `known_marketplaces.json` 의 `ref` 와 내려받은 폴더의 브랜치가 바뀌는지, 등록 파일에 `ref` 를 직접 넣고 `marketplace update` 를 했을 때 바뀌는지 본다. 어느 방법이든 플러그인 6개가 제거되지 않는지도 본다.
 6. 등록이 `release` 인 PC 에서 클로드 코드의 자동 업데이트(`autoUpdate`)가 `release` 의 최신 commit 을 받는지 본다. 문서는 `marketplace update` 가 그 브랜치를 받는다고만 적고, 자동 업데이트는 간접 근거만 있다.
@@ -207,5 +213,7 @@
 그 뒤 사용자가 버전을 kw-plugins 하나로 묶고 알림을 그 버전 하나로 적도록 바꿨다(2026-12-08). 이 변경으로 버전 위치(`plugin.json` → `marketplace.json`)와 비교·알림 형식이 바뀌었다. 검토 지적을 반영한 동작(마켓플레이스 차이의 보류 적용, 마켓플레이스 실패의 `Kind`, `packed-refs` 읽기)은 그대로 유지된다. 바뀐 절은 비교 대상과 표시만 바꿔 검토가 다룬 실패 경로를 새로 만들지 않으므로 다시 검토하지 않았다. 남는 확인은 마켓플레이스 항목의 버전이 실제로 쓰이는지이며, 「전환 전에 시험 PC 에서 확인할 것」 1번에 넣었다.
 
 2026-12-11 에 사용자가 `develop` 브랜치 대신 `release` 브랜치를 두도록 바꿨다. 이 변경은 PC 의 마켓플레이스 등록을 바꾸는 새 실패 경로(「마켓플레이스 등록 바꾸기」, 전환 기간의 `main` 병합)를 만들므로 같은 날 검토자 2명(설계 결함, 근거 대조)이 다시 읽었다. 지적 15건(겹친 3건을 합쳐 12건)을 모두 반영했고 기각한 지적은 없다. 기록은 `docs/superpowers/reviews/2026-12-11-version-release-review.md` 에 있다.
+
+같은 날 사용자 요청으로 설계 결함 검토자 1명이 접근 자체를 다시 읽었다. `release` 브랜치 없이 버전만 적는 더 작은 방식과 비교하지 않았다는 지적에 사용자가 `release` 브랜치를 유지하고, 릴리즈를 "버전만 올린 commit 을 `main` 에 병합한 뒤 `release` 를 그 commit 으로 옮기는" 두 동작으로 바꾸도록 정했다(「릴리즈 운영」). 버전만 적는 방식은 늦게 세션을 연 PC 가 릴리즈 뒤의 `main` 변경을 같은 번호로 받아 기각했다. 나머지 지적 세 가지(시험 PC 확인을 구현 앞으로, 되돌리기 절차, 목표를 kiwoom-ax 로 한정)는 plan 의 Task 0, 「전환」의 되돌리기 문단, 「목표」 첫 항목에 반영했다. 바뀐 것은 릴리즈 절차와 전환 순서이고 컨트롤 타워의 비교·업데이트 동작은 바뀌지 않아 다시 검토하지 않았다. 이 접근 검토의 렌즈 원본은 저장하지 않았다.
 
 <!-- spec-review: passed -->

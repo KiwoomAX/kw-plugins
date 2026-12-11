@@ -43,6 +43,15 @@
 
 ---
 
+### Task 0: 시험 PC 에서 전제 확인 (구현 전, 사용자 PC 작업)
+
+설계 「전환 전에 시험 PC 에서 확인할 것」 1·5·6번은 코드 없이 손으로 확인할 수 있고, 실패하면 Task 1-9 를 다시 써야 하므로 먼저 한다(2026-12-11 접근 검토).
+
+- [ ] **Step 1: 확인 1번.** 임시 마켓플레이스(개인 GitHub 저장소나 로컬 폴더)에 `marketplace.json` 항목에만 `"version": "0.1.0"` 을 적은 플러그인을 설치하고 `installed_plugins.json` 의 `version`·`gitCommitSha` 를 기록한다. `version` 이 `0.1.0` 이 아니면 멈추고 사용자에게 올린다.
+- [ ] **Step 2: 확인 5번.** 그 마켓플레이스 등록(`known_marketplaces.json`·`settings.json`)에 `"ref": "release"` 를 넣고 `claude plugin marketplace update <이름>` 을 실행해 폴더 `.git\HEAD` 가 `refs/heads/release` 로 옮겨지는지, 설치된 플러그인이 남아 있는지 본다. 옮겨지지 않으면 폴더 안 git 으로 옮기는 경로(Task 6)만으로 충분한지 사용자에게 올린다.
+- [ ] **Step 3: 확인 6번.** 등록이 `release` 인 상태에서 `release` 에만 버전을 올린 commit 을 push 하고, 다음 세션에 클로드 코드의 자동 업데이트가 새 버전을 설치하는지 본다.
+- [ ] **Step 4: 결과 기록.** 설계 문서 끝(마커 위)에 결과를 적고 commit 한다.
+
 ### Task 1: 버전과 기준값 기록
 
 **Files:**
@@ -56,10 +65,11 @@
 - [ ] **Step 1: 실패하는 시험 추가.** 105행 검사 바로 뒤에 둔다. 104행 주석 「버전을 점검에 쓰지 않기로 했으므로」를 「버전은 marketplace.json 에만 적는다. plugin.json 의 값이 마켓플레이스 항목의 값보다 앞서기 때문이다」로 고친다.
 
 ```powershell
-Check 'marketplace.json 의 플러그인 항목 모두에 같은 MAJOR.MINOR.PATCH 버전이 있다' {
+Check 'marketplace.json 의 플러그인 항목 버전은 모두 없거나 모두 같은 MAJOR.MINOR.PATCH 다' {
     $m = Get-Content (Join-Path $repo '.claude-plugin\marketplace.json') -Raw | ConvertFrom-Json
     $v = @($m.plugins | ForEach-Object { "$($_.version)" })
-    ($v.Count -ge 6) -and (@($v | Select-Object -Unique).Count -eq 1) -and ($v[0] -match '^\d+\.\d+\.\d+$')
+    $u = @($v | Select-Object -Unique)
+    ($v.Count -ge 6) -and ($u.Count -eq 1) -and (($u[0] -eq '') -or ($u[0] -match '^\d+\.\d+\.\d+$'))
 }
 Check 'manifest.json 의 우리 마켓플레이스가 release 를 기준으로 한다' {
     $mf = Get-Content (Join-Path $plugin 'manifest.json') -Raw | ConvertFrom-Json
@@ -67,10 +77,10 @@ Check 'manifest.json 의 우리 마켓플레이스가 release 를 기준으로 �
 }
 ```
 
-- [ ] **Step 2: 실행해 두 검사가 실패하는지 확인.** `pwsh -NoProfile -File tests\test_control_tower.ps1 2>&1 | Select-String 'marketplace.json 의 플러그인 항목|release 를 기준'` → 두 줄 모두 `FAIL`.
-- [ ] **Step 3: 값 기록.** 6개 항목에 `"version": "0.1.0"` 을 넣고, manifest 항목에 `"ref": "release"` 를 넣는다. manifest `_comment` 의 「GitHub 에 업로드하는 것이다. 각 PC에서는 다음 세션이 …」 문장을 「`release` 에 릴리즈한 뒤 각 PC 의 다음 세션에서 동기화된다」는 뜻으로 고친다.
+- [ ] **Step 2: 실행해 확인.** `pwsh -NoProfile -File tests\test_control_tower.ps1 2>&1 | Select-String 'marketplace.json 의 플러그인 항목|release 를 기준'` → 버전 검사는 `ok`(아직 버전이 없음), manifest 검사는 `FAIL`.
+- [ ] **Step 3: 값 기록.** manifest 항목에 `"ref": "release"` 를 넣는다. `marketplace.json` 의 `"version": "0.1.0"` 은 여기서 넣지 않는다. 기능 변경과 버전 올리기를 섞지 않는 규칙에 따라 Task 10 Step 2 의 별도 commit 으로 넣는다. 시험 PC 확인·시나리오 시험은 버전을 가짜 폴더에 직접 쓰므로 이 값에 의존하지 않는다. manifest `_comment` 의 「GitHub 에 업로드하는 것이다. 각 PC에서는 다음 세션이 …」 문장을 「`release` 에 릴리즈한 뒤 각 PC 의 다음 세션에서 동기화된다」는 뜻으로 고친다.
 - [ ] **Step 4: 두 검사가 `ok` 인지 확인.** Step 2 명령 → 두 줄 모두 `ok`. `claude plugin validate ./` 가 0 으로 끝나는지도 본다.
-- [ ] **Step 5: Commit** `feat(kw-control-tower): marketplace.json 에 버전 0.1.0, manifest 에 release 기준 추가`
+- [ ] **Step 5: Commit** `feat(kw-control-tower): manifest 에 release 기준 추가`
 
 ### Task 2: 버전 읽기와 이전 버전 표시 함수
 
@@ -279,8 +289,8 @@ Check 'manifest.json 의 우리 마켓플레이스가 release 를 기준으로 �
 
 이 Task 의 단계는 GitHub·다른 코드 저장소·다른 PC 를 바꾸므로 단계마다 사용자 지시를 받은 뒤 한다.
 
-- [ ] **Step 1: 시험 PC 확인.** 설계 「전환 전에 시험 PC 에서 확인할 것」 1-6번을 시험 PC 에서 하고 결과를 이 브랜치의 설계 문서 끝에 적는다. 5번은 Task 6 이 만든 방법 2(등록 파일에 `ref` 를 넣고 `marketplace update`)가 실제 클로드 코드에서 두 등록 파일·폴더를 `release` 로 옮기고 플러그인을 제거하지 않는지 본다. 그러지 않으면 병합하지 않고 사용자에게 올린다. 4번에서 폴더에 `.git` 이 없는 형식(`.gcs-sha`)이면 `Test-MarketplaceRef` 의 `HEAD` 확인을 어떻게 할지 사용자에게 올린다.
-- [ ] **Step 2: 전환 릴리즈.** 순서가 중요하다. 먼저 이 브랜치 PR 의 마지막 commit 에서 GitHub 에 `release` 브랜치를 만들고, 그다음 PR 을 `main` 에 병합한다(README·`CLAUDE.md`·PR 양식이 같은 병합에 들어 있는지 확인). 병합을 먼저 하면 그사이 새 코드를 받은 PC 가 아직 없는 `release` 로 등록을 바꾸려다 실패한다. 병합 commit 이 `release` 와 다른 commit 이어도 두 쪽의 버전이 `0.1.0` 으로 같아 플러그인은 다시 업데이트되지 않는다.
+- [ ] **Step 1: 시험 PC 확인.** Task 0 에서 하지 않은 설계 「전환 전에 시험 PC 에서 확인할 것」 2-4번을 구현한 코드로 시험 PC 에서 하고 결과를 이 브랜치의 설계 문서 끝에 적는다. Task 0 의 5번 결과와 구현이 맞는지 다시 본다. 5번은 Task 6 이 만든 방법 2(등록 파일에 `ref` 를 넣고 `marketplace update`)가 실제 클로드 코드에서 두 등록 파일·폴더를 `release` 로 옮기고 플러그인을 제거하지 않는지 본다. 그러지 않으면 병합하지 않고 사용자에게 올린다. 4번에서 폴더에 `.git` 이 없는 형식(`.gcs-sha`)이면 `Test-MarketplaceRef` 의 `HEAD` 확인을 어떻게 할지 사용자에게 올린다.
+- [ ] **Step 2: 전환 릴리즈.** 이 브랜치의 마지막 commit 으로 `.claude-plugin/marketplace.json` 의 6개 항목에 `"version": "0.1.0"` 만 넣는 commit 을 만든다(`chore: kw-plugins 0.1.0 릴리즈`, 다른 파일 없음). 순서가 중요하다. 먼저 그 마지막 commit 에서 GitHub 에 `release` 브랜치를 만들고, 그다음 PR 을 `main` 에 병합한다(README·`CLAUDE.md`·PR 양식이 같은 병합에 들어 있는지 확인). 병합을 먼저 하면 그사이 새 코드를 받은 PC 가 아직 없는 `release` 로 등록을 바꾸려다 실패한다. 병합 commit 이 `release` 와 다른 commit 이어도 두 쪽의 버전이 `0.1.0` 으로 같아 플러그인은 다시 업데이트되지 않는다.
 - [ ] **Step 3: 설치기.** `KiwoomAX/kw_install` 의 `setup.ps1` 304행 `$script:TowerRepo` 를 `'KiwoomAX/kw-plugins#release'` 로 바꾸고, 2349행 안내 문구와 301행 주석, 1450-1452행 주석(설치 폴더 이름이 commit 번호라는 설명)을 맞춘다. 그 코드 저장소의 절차를 따른다.
 
 <!-- spec-review: escalated -->

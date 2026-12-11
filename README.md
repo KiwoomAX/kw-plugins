@@ -131,8 +131,20 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 등록을 `main` 으로 바꾸어도 컨트롤 타워가 다음 세션에 `release` 로 되돌린다. 아직 릴리즈하지 않은 코드는
 그 세션에서만 불러와 쓴다: `claude --plugin-dir <코드 저장소>\plugins\<플러그인 이름>`.
 
-**릴리즈.** `main` 에서 브랜치를 만들어 버전만 올리고, 그 브랜치를 `release` 로 병합하는 PR 을 만든다.
-그 브랜치에는 `main` 의 변경이 모두 들어 있으므로 이 PR 하나로 함께 릴리즈된다.
+**릴리즈.** 업데이트와 릴리즈를 한 commit 에 섞지 않는다. 팀이 "이번 릴리즈는 여기까지"를 합의하면,
+그때까지 `main` 에 병합된 변경을 그대로 릴리즈한다. 릴리즈는 두 동작이다.
+
+1. `main` 에서 브랜치를 만들어 `.claude-plugin/marketplace.json` 의 버전만 올리고, 그 PR 을 `main` 에 병합한다.
+   이 PR 에서 버전 외에 바뀐 파일이 있으면 릴리즈 PR 이 아니다. 기능 변경은 먼저 따로 병합한다.
+2. `release` 를 그 병합 commit 으로 옮긴다. 이 push 가 배포다.
+
+   ```powershell
+   git fetch origin
+   git merge-base --is-ancestor origin/release <commit>   # 앞으로만 옮기는지 확인. 실패하면 멈춘다
+   git push origin <commit>:release                       # --force 는 쓰지 않는다
+   ```
+
+`release` 는 언제나 `main` 의 한 지점을 가리키므로 릴리즈 뒤 `release` 를 `main` 에 다시 병합하지 않는다.
 
 - 먼저 지금 릴리즈된 버전을 확인한다: `git fetch origin` 뒤
   `git show origin/release:.claude-plugin/marketplace.json`. 새 버전은 이 값보다 높게 적는다.
@@ -140,12 +152,12 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
   있고, 모든 항목을 같은 값으로 고친다. 형식은 `MAJOR.MINOR.PATCH`(예: `0.2.0`)다.
 - `plugins/*/.claude-plugin/plugin.json` 에는 `version` 을 적지 않는다. 적으면 `marketplace.json` 의 값보다
   앞서 그 플러그인만 다른 버전이 된다.
-- 버전을 올리지 않고 `release` 에 병합한 변경은 이미 설치된 PC에 가지 않는다. 그런데 새로 설치하는 PC는
-  그 변경을 같은 버전 번호로 받으므로 PC마다 내용이 달라진다. `release` 에 병합할 때는 반드시 올린다.
-- 병합한 뒤 `release` 를 `main` 에 병합해 두 브랜치의 버전을 맞춘다.
+- 버전을 올리지 않은 commit 으로 `release` 를 옮기지 않는다. 이미 설치된 PC에는 가지 않지만, 새로 설치하는
+  PC는 그 변경을 같은 버전 번호로 받아 PC마다 내용이 달라진다.
 
-**긴급 수정.** 주기를 기다릴 수 없는 수정은 `release` 에서 브랜치를 만들어 `release` 로 병합한다. 이때도
-버전을 올린다. 병합한 뒤 `release` 를 `main` 에 병합해 두 브랜치를 맞춘다.
+**긴급 수정.** 주기를 기다릴 수 없는 수정은 `main` 의 릴리즈하지 않은 변경을 함께 내보내지 않도록 `release` 에서
+브랜치를 만든다. 그 브랜치에 수정 commit 과 버전만 올린 commit 을 따로 만들고, PR 로 `release` 에 병합한다.
+병합한 뒤 `release` 를 `main` 에 병합해 두 브랜치를 맞춘다.
 
 **되돌리기.** 버전을 낮추지 않는다. 이전 내용을 다시 넣고 버전을 올려 새로 릴리즈한다. 이미 릴리즈한
 번호를 다른 내용으로 다시 쓰지 않는다.
