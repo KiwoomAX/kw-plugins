@@ -831,7 +831,7 @@ try {
         # 먼저 블록 밖 원문을 지운다. 지운 줄은 백업과 옮길내용 폴더에 남는다. 미리보기는 아무것도 쓰지 않는다.
         # 삭제 전에 지울 줄이 있는지 센다. 결과 문구는 실제로 지웠을 때만 쓴다.
         $removedCount = 0
-        if (Test-Path -LiteralPath $target) { $removedCount = (Get-ClaudeMdVerdict ([System.IO.File]::ReadAllText($target, $utf8))).Removed.Count }
+        if (Test-Path -LiteralPath $target) { $removedCount = (Get-ClaudeMdVerdict (Read-ClaudeMdText $target)).Removed.Count }
         $cleanLines = @(Invoke-ClaudeMdClean -Target $target -BackupDir (Join-Path $cfg 'kw-control-tower-backups') `
             -MoveDir (Join-Path $cfg 'global-memory\_옮길내용') -WhatIfOnly:$WhatIfOnly)
         foreach ($l in $cleanLines) { Note $l }
@@ -840,8 +840,10 @@ try {
         # 둘을 한 변수로 두면, 메모리에서 고친 뒤 그 고친 것과 결과를 비교하게 되어
         # "이미 같다" 로 끝나고 파일은 고쳐지지 않는다.
         # 삭제 뒤의 파일을 다시 읽는다. 미리보기는 파일이 그대로이므로 지운 뒤의 모양을 판정 함수로 계산한다.
+        # 줄마다 UTF-8 또는 CP949 로 읽는다(Read-ClaudeMdText). 다른 플러그인 블록 안에 남은 CP949 줄을 UTF-8 로만
+        # 읽으면 깨진 글자로 바뀐 채 다시 쓰인다.
         $fileNow = ''
-        if (Test-Path -LiteralPath $target) { $fileNow = [System.IO.File]::ReadAllText($target, $utf8) }
+        if (Test-Path -LiteralPath $target) { $fileNow = Read-ClaudeMdText $target }
         $original = $fileNow
         if ($WhatIfOnly -and $fileNow -and $removedCount -gt 0) { $original = (Get-ClaudeMdVerdict $fileNow).Kept }
 
@@ -945,7 +947,7 @@ try {
 
             # 쓴 뒤에도 확인한다. 백업이 있으니 되돌릴 수 있고, 조용히 망가뜨리는 것보다
             # 무엇이 잘못됐는지 말하는 편이 낫다.
-            $after = [System.IO.File]::ReadAllText($target, $utf8)
+            $after = Read-ClaudeMdText $target
             foreach ($b in @(@{ N = 'AX'; R = $ax.Re }, @{ N = '전역 메모리'; R = $gm.Re })) {
                 if (@([regex]::Matches($after, $b.R)).Count -ne 1) {
                     throw "쓴 뒤 $($b.N) 블록 수 오류: 1개 아님 (백업: $target.bak)"

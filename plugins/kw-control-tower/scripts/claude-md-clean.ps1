@@ -24,7 +24,8 @@ function Invoke-ClaudeMdClean {
     $result = New-Object System.Collections.Generic.List[string]
     if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) { return [string[]]@() }
 
-    $text = [System.IO.File]::ReadAllText($Target)
+    # 줄마다 UTF-8 또는 CP949 로 읽는다. 덧붙인 CP949 줄의 한글이 옮길내용 파일에서 깨지지 않게 한다.
+    $text = Read-ClaudeMdText $Target
     $verdict = Get-ClaudeMdVerdict $text
 
     # 지우지 않고 남기는 것은 지울 줄이 없어도 알린다.
@@ -65,7 +66,7 @@ function Invoke-ClaudeMdClean {
             [System.IO.File]::WriteAllText($Target, $verdict.Kept, $utf8)
 
             # 쓴 뒤에도 지울 줄이 남아 있으면 조용히 넘기지 않는다. 백업으로 되돌릴 수 있다.
-            $after = Get-ClaudeMdVerdict ([System.IO.File]::ReadAllText($Target))
+            $after = Get-ClaudeMdVerdict (Read-ClaudeMdText $Target)
             if ($after.Removed.Count -ne 0) {
                 throw "CLAUDE.md 를 정리한 뒤에도 지울 줄이 $($after.Removed.Count)줄 남았습니다 (백업: $backupPath)"
             }

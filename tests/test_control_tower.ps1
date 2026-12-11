@@ -1482,6 +1482,17 @@ Check '세션 점검: 원문이 없고 블록과 목차가 있으면 전역 메�
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -ClaudeMd $gmBlock -MemoryIndex
     ($o -notmatch '블록 밖 원문') -and ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch '전역 메모리 목차가 없습니다')
 }
+# 훅은 동기화(Set-ManagedBlock)와 같은 규칙으로 블록을 센다. 다르면 동기화가 고칠 것이 없는데 매 세션 6단계를 실행한다.
+Check '세션 점검: 이름이 비슷한 블록(global-memory-x, AX-old)은 우리 블록으로 세지 않는다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -MemoryIndex `
+        -ClaudeMd ($gmBlock + "`n# BEGIN global-memory-x (y)`n@x.md`n# END global-memory-x`n`n# BEGIN AX-old`n@y.md`n# END AX-old`n")
+    ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch 'AX 블록이 \d+ 개') -and ($o -notmatch 'AX 블록이 배포된 것과 다릅니다')
+}
+Check '세션 점검: 앞에 공백이 있는 전역 메모리 표시 줄도 블록으로 센다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -MemoryIndex `
+        -ClaudeMd ($gmBlock.Replace('# BEGIN global-memory', '  # BEGIN global-memory').Replace('# END global-memory', ' #  END global-memory'))
+    ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch '블록 밖 원문')
+}
 Check '월요일이 아니어도 로그인 안내는 낸다' {
     (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Tuesday') -match 'gh auth login'
 }
@@ -1717,7 +1728,8 @@ function Invoke-SyncScenario {
     # 가짜 홈에서 떼어 낸 동기화를 실행하고 출력과 상태 파일과 설치된 플러그인의 버전을 돌려준다.
     param([string]$Mk = 'ok', [string]$Up = 'ok', [string]$State = '', [switch]$Brief, [string]$Steps = '', [int]$Budget = 0, [int]$Sleep = 0, [string]$Bin = '',
           [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
-          [string[]]$Leftover = @(), [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code)
+          [string[]]$Leftover = @(), [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code,
+          [byte[]]$ClaudeMdBytes = $null)
     $h = Join-Path $sy ("h-" + [guid]::NewGuid().ToString('n').Substring(0,6))
     $pd = Join-Path $h '.claude\plugins'
     New-Item -ItemType Directory -Force -Path (Join-Path $pd 'cache\x') | Out-Null
@@ -1753,6 +1765,8 @@ function Invoke-SyncScenario {
     }
     $u8 = New-Object System.Text.UTF8Encoding($false)
     if ($PSBoundParameters.ContainsKey('ClaudeMd')) { [System.IO.File]::WriteAllText((Join-Path $h '.claude\CLAUDE.md'), $ClaudeMd, $u8) }
+    # -ClaudeMdBytes 는 인코딩이 섞인 파일처럼 글자로 적을 수 없는 본문이다.
+    if ($null -ne $ClaudeMdBytes) { [System.IO.File]::WriteAllBytes((Join-Path $h '.claude\CLAUDE.md'), $ClaudeMdBytes) }
     if ($PSBoundParameters.ContainsKey('MemoryIndex')) {
         New-Item -ItemType Directory -Force -Path (Join-Path $h '.claude\global-memory') | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $h '.claude\global-memory\MEMORY.md'), $MemoryIndex, $u8)
@@ -1864,6 +1878,26 @@ Check '6단계: 미리보기는 아무것도 쓰지 않는다' {
     ([System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -ceq "직접 쓴 줄`n") -and
     -not (Test-Path -LiteralPath (Join-Path $r.Home '.claude\global-memory')) -and
     -not (Test-Path -LiteralPath (Join-Path $r.Home '.claude\kw-control-tower-backups'))
+}
+# 수리는 AX 블록을 템플릿으로 다시 쓴다. 그 안에 쓴 원문은 삭제 단계가 먼저 옮길내용 파일로 남겨야 사라지지 않는다.
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n사용자가 블록 안에 쓴 지시`n# END AX 설치`n"
+Check '6단계: AX 블록 안에 쓴 원문은 옮길내용 파일에 남고 그대로 두었다고 하지 않는다' {
+    $mv = @(Get-ChildItem -LiteralPath (Join-Path $r.Home '.claude\global-memory\_옮길내용') -File -ErrorAction SilentlyContinue)
+    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+    ($mv.Count -eq 1) -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains('사용자가 블록 안에 쓴 지시') -and
+        -not $t.Contains('사용자가 블록 안에 쓴 지시') -and ($r.Out -notmatch '그대로 두었습니다')
+}
+# 다른 플러그인 블록 안의 CP949 줄은 남는다. 수리가 다시 쓸 때 깨진 글자로 바뀌면 안 된다.
+try { [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance) } catch { }
+$cp949s = [System.Text.Encoding]::GetEncoding(949)
+$u8s = New-Object System.Text.UTF8Encoding($false)
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMdBytes ([byte[]]($u8s.GetBytes("# BEGIN credit-report (x)`r`n@credit-report/m.md`r`n") +
+    $cp949s.GetBytes("팀 메모 한 줄`r`n") + $u8s.GetBytes("# END credit-report`r`n`r`n") + $cp949s.GetBytes("# 직접 쓴 한글 줄`r`n")))
+Check '6단계: CP949 줄을 깨진 글자 없이 옮기고 다시 쓴다' {
+    $t = (New-Object System.Text.UTF8Encoding($false, $true)).GetString([System.IO.File]::ReadAllBytes((Join-Path $r.Home '.claude\CLAUDE.md')))
+    $mv = @(Get-ChildItem -LiteralPath (Join-Path $r.Home '.claude\global-memory\_옮길내용') -File -ErrorAction SilentlyContinue)
+    $t.Contains("@credit-report/m.md`r`n팀 메모 한 줄`r`n# END credit-report") -and -not $t.Contains([string][char]0xFFFD) -and
+        ($mv.Count -eq 1) -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains('# 직접 쓴 한글 줄')
 }
 $r = Invoke-SyncScenario -Steps '1,2'
 Check '전달받은 단계는 실행한다' { $r.Sha -eq $shaNew }
@@ -2317,6 +2351,15 @@ Check '블록 사이 빈 줄은 하나로 맞춘다' {
     $v = Get-ClaudeMdVerdict "# BEGIN a`n@x.md`n# END a`n`n`n`n# BEGIN b`n@y.md`n# END b`n"
     $v.Kept -ceq "# BEGIN a`n@x.md`n# END a`n`n# BEGIN b`n@y.md`n# END b`n"
 }
+Check 'AX·전역 메모리 블록 안 원문은 지울 줄로 고르고 블록은 남긴다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n사용자가 블록 안에 쓴 지시`n# END AX 설치`n`n# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n메모 한 줄`n# END global-memory`n"
+    (($v.Removed -join '|') -eq '사용자가 블록 안에 쓴 지시|메모 한 줄') -and $v.DirtyBlocks.Count -eq 0 -and
+        ($v.Kept -ceq "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n# END global-memory`n")
+}
+Check '이름이 비슷한 블록(AX-old) 안 원문은 다른 플러그인 블록처럼 알리기만 한다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN AX-old`n원문`n# END AX-old`n"
+    ($v.Removed.Count -eq 0) -and (($v.DirtyBlocks -join '|') -eq 'AX-old') -and $v.Kept.Contains('원문')
+}
 Check '빈 입력은 빈 판정이다' {
     $v = Get-ClaudeMdVerdict ''
     ($v.Kept -eq '') -and $v.Removed.Count -eq 0 -and $v.LooseImports.Count -eq 0 -and $v.DirtyBlocks.Count -eq 0
@@ -2460,6 +2503,52 @@ Check '삭제: 단독 실행은 -Apply 없이 쓰지 않는다' {
         & $ps7 -NoProfile -File $cleanScript | Out-Null
         $h1 -eq (Get-FileHash -LiteralPath $claude).Hash
     } finally { $env:USERPROFILE = $oldHome; Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: AX 블록 안에 쓴 원문도 옮길내용과 백업에 남기고 그대로 두었다고 하지 않는다' {
+    $orig = "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n사용자가 블록 안에 쓴 지시`n# END AX 설치`n`n$cleanBlocks"
+    $fx = New-CleanFixture $orig
+    try {
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        $now = [System.IO.File]::ReadAllText($fx.Target)
+        $mv = @(Get-ChildItem -LiteralPath $fx.Move -Filter '*.md' -File)
+        $bak = @(Get-ChildItem -LiteralPath $fx.Backup -Filter 'CLAUDE.md.*.bak' -File)
+        (-not $now.Contains('사용자가 블록 안에 쓴 지시')) -and $now.Contains("# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치") -and
+            $mv.Count -eq 1 -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains('사용자가 블록 안에 쓴 지시') -and
+            $bak.Count -eq 1 -and ([System.IO.File]::ReadAllText($bak[0].FullName) -ceq $orig) -and
+            -not (($out -join "`n") -match 'AX 블록 안에 원문이 있어 그대로 두었습니다') -and
+            (($out -join "`n").Contains('직접 쓴 내용 1줄을 지웠습니다'))
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+# cmd 의 echo >> 나 Windows PowerShell 5.1 의 Add-Content 는 CP949 로 덧붙인다. 옮길내용 파일에 한글이 깨지지 않고 남아야 한다.
+try { [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance) } catch { }
+$cp949 = [System.Text.Encoding]::GetEncoding(949)
+$u8strict = New-Object System.Text.UTF8Encoding($false, $true)
+Check '읽기: UTF-8 파일에 덧붙인 CP949 줄을 줄마다 알맞게 읽는다' {
+    $root = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-enc-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    try {
+        $f = Join-Path $root 'CLAUDE.md'
+        $bytes = [byte[]](@(0xEF, 0xBB, 0xBF) + $u8strict.GetBytes("# BEGIN a`r`n@x.md`r`n# END a`r`n") + $cp949.GetBytes("# 메일 검색`r`n본문 한 줄`r`n"))
+        [System.IO.File]::WriteAllBytes($f, $bytes)
+        $t = Read-ClaudeMdText $f
+        ($t -ceq "# BEGIN a`r`n@x.md`r`n# END a`r`n# 메일 검색`r`n본문 한 줄`r`n") -and
+            ((Read-ClaudeMdText (Join-Path $root '없음')) -ceq '')
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+Check '삭제: 덧붙인 CP949 줄도 옮길내용 파일에 한글 그대로 남고 정리한 파일은 UTF-8 이다' {
+    $fx = New-CleanFixture "$cleanBlocks"
+    try {
+        $bytes = [byte[]]([System.IO.File]::ReadAllBytes($fx.Target) + $cp949.GetBytes("# 메일 검색`n메일은 보관함 DB 에서 찾는다`n"))
+        [System.IO.File]::WriteAllBytes($fx.Target, $bytes)
+        Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move | Out-Null
+        $mv = @(Get-ChildItem -LiteralPath $fx.Move -Filter '*.md' -File)
+        $mvText = $u8strict.GetString([System.IO.File]::ReadAllBytes($mv[0].FullName))
+        $now = $u8strict.GetString([System.IO.File]::ReadAllBytes($fx.Target))
+        $mv.Count -eq 1 -and $mvText.Contains('# 메일 검색') -and $mvText.Contains('메일은 보관함 DB 에서 찾는다') -and
+            -not $mvText.Contains([string][char]0xFFFD) -and ($now -ceq $cleanBlocks) -and
+            ((Get-FileHash -LiteralPath @(Get-ChildItem -LiteralPath $fx.Backup -File)[0].FullName).Hash -eq
+             (Get-FileHash -InputStream ([System.IO.MemoryStream]::new($bytes))).Hash)
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
 }
 
 # --- 검사가 이 PC 를 바꾸지 않는다 ------------------------------------------

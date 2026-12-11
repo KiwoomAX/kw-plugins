@@ -34,6 +34,14 @@ $script:U8 = [System.Text.UTF8Encoding]::new($false)
 function Join-PathText([string]$Parent, [string]$Child) { return $Parent.TrimEnd('\') + '\' + $Child }
 function Test-Exists([string]$Path) { return [System.IO.File]::Exists($Path) -or [System.IO.Directory]::Exists($Path) }
 
+# 블록 하나를 찾는 정규식. 동기화의 Set-ManagedBlock 과 같은 규칙이다. 표시 줄 앞뒤 공백을 받고, 이름 뒤는
+# 공백이나 줄 끝이어야 한다. 규칙이 다르면 동기화가 고칠 것이 없는 파일을 이 훅이 매 세션 고칠 것으로 본다.
+function Get-BlockPattern([string]$Name) {
+    $ws = '[^\S\r\n]'
+    $n = [regex]::Escape($Name)
+    return "(?ms)^$ws*#$ws*BEGIN$ws+$n(?=\s|`$).*?^$ws*#$ws*END$ws+$n(?=\s|`$)[^\r\n]*"
+}
+
 function Get-CheapHash {
     # MD5 를 직접 호출한다. Get-FileHash 보다 9배 빠르다(8ms 대 72ms).
     # 파일이 바뀌었는지만 구분하므로 암호 강도는 필요 없다.
@@ -438,7 +446,7 @@ try {
     if ((Test-Exists $tpl) -and (Test-Exists $mem)) {
         $now   = $memText
         $block = Get-AxBlock
-        $re    = '(?ms)^#\s*BEGIN AX\b.*?^#\s*END AX[^\r\n]*'
+        $re    = Get-BlockPattern 'AX'
         $found = [regex]::Match($now, $re)
         $norm  = { param($t) ($t -replace "`r`n", "`n").Trim() }
         $howMany = @([regex]::Matches($now, $re)).Count
@@ -459,7 +467,7 @@ try {
         if (@((Get-ClaudeMdVerdict $memText).Removed).Count -gt 0) {
             Add-Note 6 'CLAUDE.md 에 블록 밖 원문이 있습니다.'
         }
-        $gmRe = '(?ms)^#\s*BEGIN global-memory\b.*?^#\s*END global-memory[^\r\n]*'
+        $gmRe = Get-BlockPattern 'global-memory'
         if (@([regex]::Matches($memText, $gmRe)).Count -ne 1) {
             Add-Note 6 'CLAUDE.md 에 전역 메모리 블록이 없거나 여러 개입니다.'
         }
@@ -766,7 +774,7 @@ function Send-Hook {
     # 전역 CLAUDE.md 에서 지운 원문을 클로드가 전역 메모리로 옮기게 하는 지시. 화면 알림과 따로 정하고
     # 사용자 화면(systemMessage)에는 넣지 않는다. 낼 말이 없는 세션에서도 나간다.
     $pending = @()
-    try { $pending = Get-PendingMoves $moveDir (Get-Date) } catch { }
+    try { $pending = Get-PendingMoves $moveDir ([datetime]::Now) } catch { }
     if ($null -eq $pending) { $pending = @() }
     if ($say.Count -eq 0 -and $quietRules.Count -eq 0 -and $pending.Count -eq 0) { return }
     $ctx = @()
