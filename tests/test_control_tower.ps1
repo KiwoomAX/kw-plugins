@@ -1062,8 +1062,13 @@ Check 'README 가 훅의 질문 수와 같은 수로 센다' {
 Check '사내 지침이 기억 요청 절차를 적는다' {
     $t = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
     $ok = $true
-    foreach ($w in 'global-memory', '프로젝트 메모리', '기억해 두겠습니다', '전역 메모리에 기억해 두겠습니다') { if (-not $t.Contains($w)) { $ok = $false } }
-    $ok
+    foreach ($w in 'global-memory', '프로젝트 메모리', '전역 메모리에 기억해 두겠습니다', '전역 CLAUDE.md 는 고치지 않는다', '같으면 새로 쓰지 않', '언제 그 파일을 열어야') { if (-not $t.Contains($w)) { $ok = $false } }
+    $lines = @($t -split "`r?`n")
+    $start = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].StartsWith('사용자가 기억해 달라고 하면')) { $start = $i; break } }
+    $len = $lines.Count - $start
+    if ($lines[-1] -eq '') { $len-- }
+    $ok -and ($start -ge 0) -and ($len -le 10)
 }
 Check '용어표에 전역 메모리 용어가 있다' {
     $ok = $true
