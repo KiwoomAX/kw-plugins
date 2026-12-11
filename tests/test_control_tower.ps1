@@ -1142,7 +1142,8 @@ function Invoke-Scenario {
     param([string]$Installed, [string]$Remote, [hashtable]$Source = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins' },
           [string]$Clone, [string]$State, [string]$Seen, [string]$Version, [string]$Leaf = 'c875eb136526',
           [string]$Other, [string]$OtherUpdated, [switch]$NoGh, [string]$Sync,
-          [string]$GitConfig, [switch]$Context, [string]$Day = 'Monday', [string[]]$Leftover = @())
+          [string]$GitConfig, [switch]$Context, [string]$Day = 'Monday', [string[]]$Leftover = @(),
+          [string]$ClaudeMd, [switch]$MemoryIndex)
     # -Context 를 주면 사용자에게 보일 본문 대신 클로드에게만 가는 지시를 돌려준다.
     # -Day 는 훅이 오늘로 볼 요일이다. 명의 안내가 월요일에만 표시되므로 기본을 월요일로 둔다.
     $home2 = Join-Path $scn ("h-" + [guid]::NewGuid().ToString('n').Substring(0,6))
@@ -1178,6 +1179,12 @@ function Invoke-Scenario {
         if ($age -ne 'fresh') { $dir.LastWriteTime = (Get-Date).AddMinutes(-15) }
     }
     if ($Seen)  { $Seen  | Set-Content (Join-Path $home2 '.claude\kw-control-tower.seen') }
+    # -ClaudeMd 는 가짜 홈의 전역 CLAUDE.md 본문이고, -MemoryIndex 는 전역 메모리 목차 파일을 둔다.
+    if ($ClaudeMd) { [System.IO.File]::WriteAllText((Join-Path $home2 '.claude\CLAUDE.md'), $ClaudeMd, (New-Object System.Text.UTF8Encoding($false))) }
+    if ($MemoryIndex) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $home2 '.claude\global-memory') | Out-Null
+        '# 전역 메모리 목차' | Set-Content (Join-Path $home2 '.claude\global-memory\MEMORY.md')
+    }
     if ($GitConfig) { [System.IO.File]::WriteAllText((Join-Path $home2 '.gitconfig'), $GitConfig, (New-Object System.Text.UTF8Encoding($false))) }
     $root = New-Root $Leaf $Sync $Day
     $env:KWCT_STUB = $Remote
@@ -1308,12 +1315,15 @@ Check '승인한 명의면 요일과 상관없이 보호 규칙을 주지 않는
 }
 # 가짜 홈은 목록과 다른 곳이 늘 있어 화면에 낼 말이 없는 세션을 시나리오로 만들 수 없다. 그래서
 # Send-Hook 을 떼어 화면에 낼 말 없이 규칙만 있는 세션을 본다.
-function Invoke-SendHook([string[]]$Screen, [string[]]$Rules) {
+function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir) {
     $fn = [regex]::Match($hookSrc, '(?s)function Send-Hook \{.*?\n\}').Value
+    $rulesLib = Join-Path $plugin 'scripts\claude-md-rules.ps1'
     & {
         $say = New-Object System.Collections.ArrayList; foreach ($s in $Screen) { [void]$say.Add($s) }
         $quietRules = New-Object System.Collections.ArrayList; foreach ($r in $Rules) { [void]$quietRules.Add($r) }
         $askHints = @(); $syncLog = $null; $restartLine = 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
+        $moveDir = $MoveDir
+        . $rulesLib
         . ([scriptblock]::Create($fn))
         Send-Hook
     }
@@ -1332,6 +1342,52 @@ Check '화면에 낼 말이 있으면 규칙은 머리말을 붙여 따로 준�
 }
 Check '화면에 낼 말도 규칙도 없으면 아무것도 내지 않는다' {
     $null -eq (Invoke-SendHook)
+}
+# 지운 원문을 옮기라는 지시는 화면 알림이 없어도 나가야 한다. 동기화 전에 끝나는 세션에서도 나가야 하기 때문이다.
+Check '이전 지시: 화면 알림이 없어도 나간다' {
+    $md = Join-Path $scn 'move-a'
+    New-Item -ItemType Directory -Force -Path $md | Out-Null
+    'x' | Set-Content (Join-Path $md '20261211-090000.md')
+    $j = Invoke-SendHook -MoveDir $md | ConvertFrom-Json
+    $ctx = $j.hookSpecificOutput.additionalContext
+    ($null -eq $j.PSObject.Properties['systemMessage']) -and ($ctx -match '\.처리중') -and
+        ($ctx -match [regex]::Escape((Join-Path $md '20261211-090000.md'))) -and ($ctx -notmatch '먼저 전하라')
+}
+Check '이전 지시: 옮길 파일이 없으면 아무것도 내지 않는다' {
+    $md = Join-Path $scn 'move-b'
+    New-Item -ItemType Directory -Force -Path $md | Out-Null
+    'x' | Set-Content (Join-Path $md '20261211-090000.md.done')
+    $null -eq (Invoke-SendHook -MoveDir $md)
+}
+Check '이전 지시: 폴더가 없어도 오류 없이 아무것도 내지 않는다' {
+    $null -eq (Invoke-SendHook -MoveDir (Join-Path $scn 'move-none'))
+}
+Check '이전 지시: 화면 알림과 함께 있어도 화면에는 지시를 내지 않는다' {
+    $md = Join-Path $scn 'move-c'
+    New-Item -ItemType Directory -Force -Path $md | Out-Null
+    'x' | Set-Content (Join-Path $md '20261211-090000.md')
+    $j = Invoke-SendHook -Screen @('KW 컨트롤 타워: 알림.') -MoveDir $md | ConvertFrom-Json
+    ($j.systemMessage -eq 'KW 컨트롤 타워: 알림.') -and ($j.hookSpecificOutput.additionalContext -match '\.처리중')
+}
+# 가짜 홈에는 동기화 스크립트가 없어 훅이 점검에서 찾은 다른 곳을 그대로 나열한다. 6단계 해당 여부를 그 나열로 본다.
+$gmBlock = "# BEGIN AX 설치 (자동 생성 블록이므로 직접 고치지 마십시오)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# BEGIN global-memory (자동 생성 블록이므로 직접 고치지 마십시오)`n@global-memory/MEMORY.md`n# END global-memory`n"
+Check '세션 점검: 블록 밖 원문이 있으면 6단계를 실행한다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -ClaudeMd ("직접 쓴 줄`n`n" + $gmBlock) -MemoryIndex
+    $o -match 'CLAUDE\.md 에 블록 밖 원문이 있습니다'
+}
+Check '세션 점검: 목차만 지운 상태에서도 6단계를 실행한다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -ClaudeMd $gmBlock
+    ($o -match '전역 메모리 목차가 없습니다') -and ($o -notmatch '블록 밖 원문') -and ($o -notmatch '전역 메모리 블록이 없거나')
+}
+Check '세션 점검: 전역 메모리 블록이 없거나 여러 개면 6단계를 실행한다' {
+    $ax = ($gmBlock -split "`n`n")[0] + "`n"
+    $none = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -ClaudeMd $ax -MemoryIndex
+    $two = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -ClaudeMd ($gmBlock + "`n" + (($gmBlock -split "`n`n")[1])) -MemoryIndex
+    ($none -match '전역 메모리 블록이 없거나 여러 개입니다') -and ($two -match '전역 메모리 블록이 없거나 여러 개입니다')
+}
+Check '세션 점검: 원문이 없고 블록과 목차가 있으면 전역 메모리 점검은 아무것도 내지 않는다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -ClaudeMd $gmBlock -MemoryIndex
+    ($o -notmatch '블록 밖 원문') -and ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch '전역 메모리 목차가 없습니다')
 }
 Check '월요일이 아니어도 로그인 안내는 낸다' {
     (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Tuesday') -match 'gh auth login'
