@@ -755,7 +755,7 @@ try {
 Save-State
 
 # ---------------------------------------------------------------- 단계 6
-Show '6. CLAUDE.md 의 AX 블록을 동기화합니다.'
+Show '6. CLAUDE.md 의 원문을 정리하고 AX 블록과 전역 메모리 블록을 동기화합니다.'
 if (Want 6) {
 
 try {
@@ -764,6 +764,10 @@ try {
     if (-not (Test-Path -LiteralPath $tpl)) { throw "사내 지침 템플릿 없음: $tpl" }
 
     $utf8 = New-Object System.Text.UTF8Encoding($false)
+
+    # 삭제 함수와 판정 규칙을 불러온다. 이 파일의 단독 실행 분기는 불러올 때 실행되지 않는다.
+    # 점검 훅과 삭제 스크립트가 같은 규칙을 쓰므로 판정을 여기서 다시 만들지 않는다.
+    . (Join-Path $root 'scripts\claude-md-clean.ps1')
 
     # 블록이 @import 로 불러오는 파일을 먼저 복사하고 그다음에 블록을 쓴다. 순서가 반대면
     # 블록이 아직 없는 파일을 가리키는 세션이 생기고, @import 는 없는 파일을 알리지 않는다.
@@ -824,13 +828,19 @@ try {
     }
 
     try {
+        # 먼저 블록 밖 원문을 지운다. 지운 줄은 백업과 옮길내용 폴더에 남는다. 미리보기는 아무것도 쓰지 않는다.
+        $cleanLines = @(Invoke-ClaudeMdClean -Target $target -BackupDir (Join-Path $cfg 'kw-control-tower-backups') `
+            -MoveDir (Join-Path $cfg 'global-memory\_옮길내용') -WhatIfOnly:$WhatIfOnly)
+        foreach ($l in $cleanLines) { Note $l }
+
         # 파일에 실제로 있는 것($fileNow)과 고쳐 나가는 것($original)을 구분한다.
         # 둘을 한 변수로 두면, 메모리에서 고친 뒤 그 고친 것과 결과를 비교하게 되어
         # "이미 같다" 로 끝나고 파일은 고쳐지지 않는다.
+        # 삭제 뒤의 파일을 다시 읽는다. 미리보기는 파일이 그대로이므로 지운 뒤의 모양을 판정 함수로 계산한다.
         $fileNow = ''
         if (Test-Path -LiteralPath $target) { $fileNow = [System.IO.File]::ReadAllText($target, $utf8) }
         $original = $fileNow
-        $block = Get-AxBlock
+        if ($WhatIfOnly -and $fileNow) { $original = (Get-ClaudeMdVerdict $fileNow).Kept }
 
         # 이전 버전은 금지어 목록을 AX 블록 바깥의 공용 블록으로 불러왔다. 금지어 목록은 이제
         # disciplined-coder 가 불러오므로, kw-ax 복사본을 가리키는 공용 블록이 남아 있으면 삭제한다.
@@ -845,51 +855,62 @@ try {
         # 대상 파일이 쓰는 줄바꿈에 맞춘다. 파일이 없으면 윈도우 기본인 CRLF 다.
         $nl = "`r`n"
         if ($fileNow -and ([regex]::Matches($fileNow, "`r`n").Count -eq 0)) { $nl = "`n" }
-        $block = ($block -replace "`r`n", "`n")
-        if ($nl -eq "`r`n") { $block = ($block -replace "`n", "`r`n") }
+        function ConvertTo-FileNewLine([string]$Text) {
+            $t = ($Text -replace "`r`n", "`n")
+            if ($nl -eq "`r`n") { $t = ($t -replace "`n", "`r`n") }
+            return $t
+        }
 
         # 시작 표시 줄과 끝 표시 줄은 영문으로 된 앞부분으로만 찾는다. 뒤는 한국어라 괄호 안 문구가 바뀌어도 찾을 수 있다.
-        $reBlock = '(?ms)^#\s*BEGIN AX\b.*?^#\s*END AX[^\r\n]*'
+        # 점검 훅의 판정 함수처럼 # 앞뒤 공백과 단어 사이 공백 여러 개도 받는다. 안 받으면
+        # 판정이 남긴 블록을 못 찾아 하나 더 붙인다. 공백은 줄을 넘지 않는 문자로만 받는다.
+        function Set-ManagedBlock([string]$Text, [string]$Name, [string]$Block, [string]$Label) {
+            $re = '(?ms)^[ \t]*#[ \t]*BEGIN[ \t]+' + $Name + '\b.*?^[ \t]*#[ \t]*END[ \t]+' + $Name + '\b[^\r\n]*'
 
-        # 블록이 둘 이상이면 먼저 하나로 줄인다. 그렇지 않으면 이 아래 정규식이 첫 블록만
-        # 보고 "이미 같다" 로 끝나, 중복이 조용히 남는다. 삭제하는 것은 우리 시작 표시 줄과 끝 표시 줄 사이뿐이라
-        # 사용자가 쓴 것은 수정하지 않는다. 첫 블록을 남기고 뒤의 블록을 제거한다.
-        # 짝 없는 BEGIN 이 있으면 수정하지 않는다. 그대로 두면 다음 실행에서 그 BEGIN 이
-        # 새 블록의 END 와 짝지어져, 둘 사이의 사용자 글이 통째로 삭제된다. 블록 수는
-        # 하나로 맞으므로 블록을 세는 검사로는 이것을 잡을 수 없다.
-        $opens = @([regex]::Matches($original, '(?m)^#\s*BEGIN AX\b')).Count
-        $pairs = @([regex]::Matches($original, $reBlock)).Count
-        if ($opens -gt $pairs) {
-            throw "CLAUDE.md 에 END 가 없는 '# BEGIN AX' 있음: 파일 수정하지 않음 (그 줄을 삭제하거나 '# END AX 설치' 를 짝지어 다시 실행)"
-        }
-
-        $blocks = @([regex]::Matches($original, $reBlock))
-        if ($blocks.Count -gt 1) {
-            for ($i = $blocks.Count - 1; $i -ge 1; $i--) {
-                $original = $original.Remove($blocks[$i].Index, $blocks[$i].Length)
+            # 블록이 둘 이상이면 먼저 하나로 줄인다. 그렇지 않으면 아래 정규식이 첫 블록만
+            # 보고 "이미 같다" 로 끝나, 중복이 조용히 남는다. 삭제하는 것은 우리 시작 표시 줄과 끝 표시 줄 사이뿐이라
+            # 사용자가 쓴 것은 수정하지 않는다. 첫 블록을 남기고 뒤의 블록을 제거한다.
+            $blocks = @([regex]::Matches($Text, $re))
+            if ($blocks.Count -gt 1) {
+                for ($i = $blocks.Count - 1; $i -ge 1; $i--) {
+                    $Text = $Text.Remove($blocks[$i].Index, $blocks[$i].Length)
+                }
+                $Text = ($Text -replace '(\r?\n){3,}', ($nl + $nl))
+                Note "CLAUDE.md 에 $Label 블록이 $($blocks.Count) 개 있어 하나로 줄였습니다."
             }
-            $original = ($original -replace '(\r?\n){3,}', ($nl + $nl))
-            Note "CLAUDE.md 에 AX 블록이 $($blocks.Count) 개 있어 하나로 줄였습니다."
+
+            if ($Text -match $re) {
+                $merged = [regex]::Replace($Text, $re, { $Block })
+                $mode = '고쳤습니다'
+            } elseif ($Text.Trim()) {
+                $merged = $Text.TrimEnd() + $nl + $nl + $Block + $nl
+                $mode = '뒤에 붙였습니다'
+            } else {
+                $merged = $Block + $nl
+                $mode = '새로 만들었습니다'
+            }
+            return @{ Text = $merged; Mode = $mode; Re = $re }
         }
 
-        if ($original -match $reBlock) {
-            $merged = [regex]::Replace($original, $reBlock, { $block })
-            $mode = '고쳤습니다'
-        } elseif ($original.Trim()) {
-            $merged = $original.TrimEnd() + $nl + $nl + $block + $nl
-            $mode = '뒤에 붙였습니다'
-        } else {
-            $merged = $block + $nl
-            $mode = '새로 만들었습니다'
-        }
+        $ax = Set-ManagedBlock $original 'AX' (ConvertTo-FileNewLine (Get-AxBlock)) 'AX'
+        $gm = Set-ManagedBlock $ax.Text 'global-memory' (ConvertTo-FileNewLine (Get-GlobalMemoryBlock)) '전역 메모리'
+        $merged = $gm.Text
+        # 한쪽 블록만 바뀌었을 때 다른 쪽 문구가 나오지 않게, 각 블록이 실제로 바뀌었는지는 앞 단계 결과와 대조한다.
+        $axChanged = ($ax.Text -ne $original)
+        $gmChanged = ($gm.Text -ne $ax.Text)
 
         if ($merged -eq $fileNow) { Say '이미 템플릿과 같습니다.' }
-        elseif ($WhatIfOnly) { Say "[미리보기] CLAUDE.md 의 AX 블록을 $mode" }
+        elseif ($WhatIfOnly) {
+            if ($axChanged) { Say "[미리보기] CLAUDE.md 의 AX 블록을 $($ax.Mode)" }
+            if ($gmChanged) { Say "[미리보기] CLAUDE.md 의 전역 메모리 블록을 $($gm.Mode)" }
+        }
         else {
             # 쓰기 전에 결과를 확인한다. 블록이 하나가 아니면 다음 실행이 자기 블록을 찾지
             # 못해 블록을 하나 더 붙인다. 사용자 파일이라 그렇게 두느니 쓰지 않는다.
-            $count = @([regex]::Matches($merged, $reBlock)).Count
-            if ($count -ne 1) { throw "AX 블록 수 오류: 1개여야 하나 $count 개 (CLAUDE.md 수정하지 않음)" }
+            foreach ($b in @(@{ N = 'AX'; R = $ax.Re }, @{ N = '전역 메모리'; R = $gm.Re })) {
+                $count = @([regex]::Matches($merged, $b.R)).Count
+                if ($count -ne 1) { throw "$($b.N) 블록 수 오류: 1개여야 하나 $count 개 (CLAUDE.md 수정하지 않음)" }
+            }
 
             if ($fileNow) { [System.IO.File]::WriteAllText("$target.bak", $fileNow, $utf8) }
             [System.IO.File]::WriteAllText($target, $merged, $utf8)
@@ -897,10 +918,24 @@ try {
             # 쓴 뒤에도 확인한다. 백업이 있으니 되돌릴 수 있고, 조용히 망가뜨리는 것보다
             # 무엇이 잘못됐는지 말하는 편이 낫다.
             $after = [System.IO.File]::ReadAllText($target, $utf8)
-            if (@([regex]::Matches($after, $reBlock)).Count -ne 1) {
-                throw "쓴 뒤 AX 블록 수 오류: 1개 아님 (백업: $target.bak)"
+            foreach ($b in @(@{ N = 'AX'; R = $ax.Re }, @{ N = '전역 메모리'; R = $gm.Re })) {
+                if (@([regex]::Matches($after, $b.R)).Count -ne 1) {
+                    throw "쓴 뒤 $($b.N) 블록 수 오류: 1개 아님 (백업: $target.bak)"
+                }
             }
-            Note "CLAUDE.md 의 AX 블록을 $mode. 시작 표시 줄과 끝 표시 줄 바깥은 수정하지 않았습니다."
+            if ($axChanged) { Note "CLAUDE.md 의 AX 블록을 $($ax.Mode). 블록 밖 원문은 삭제 단계에서 정리했습니다." }
+            if ($gmChanged) { Note "CLAUDE.md 의 전역 메모리 블록을 $($gm.Mode)." }
+        }
+
+        # 전역 메모리 목차는 없을 때만 만든다. 있으면 사용자와 클로드가 고친 것이므로 건드리지 않는다.
+        $memIndex = Join-Path $cfg 'global-memory\MEMORY.md'
+        if (-not (Test-Path -LiteralPath $memIndex)) {
+            if ($WhatIfOnly) { Say "[미리보기] $memIndex 를 빈 목차로 만듭니다." }
+            else {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $memIndex) | Out-Null
+                [System.IO.File]::WriteAllText($memIndex, '# 전역 메모리 목차', $utf8)
+                Note "$memIndex 를 빈 목차로 만들었습니다."
+            }
         }
     } finally {
         if ($held) {

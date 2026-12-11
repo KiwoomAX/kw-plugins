@@ -805,8 +805,7 @@ Check '가드가 예외 메시지를 전부 남기지 않는다' {
 # 짝 없는 BEGIN 이 있으면 수정하지 않는다. 그대로 두면 다음 실행에서 그 BEGIN 이 새 블록의
 # END 와 짝지어져 둘 사이의 사용자 글이 모두 삭제된다. 블록 개수는 1개로 맞으므로 개수를
 # 세는 검사로는 잡지 못한다.
-Check '짝 없는 BEGIN 을 만나면 멈춘다' { $syncSrc -match "END 가 없는 '# BEGIN AX'" }
-Check '시작 표시 줄 수와 짝 수를 비교한다' { $syncSrc.Contains('$opens -gt $pairs') }
+Check '짝 없는 BEGIN AX 로 실패하지 않는다' { $syncSrc -notmatch "END 가 없는 '# BEGIN AX'" }
 
 # 클로드 코드는 시작할 때 플러그인을 읽으므로, 설치하거나 업데이트하거나 활성화하거나 제거한
 # 것은 그 세션에 적용되지 않는다. 그래서 플러그인을 바꾸는 호출마다 재시작 깃발을 설정한다.
@@ -859,7 +858,7 @@ Check '사내 지침 템플릿에 시작 표시 줄과 끝 표시 줄이 없다'
 }
 Check '동기화가 블록을 쓰기 전에 템플릿을 kw-ax 로 복사한다' {
     $c = $syncSrc.IndexOf("Join-Path `$cfg 'kw-ax'")
-    ($c -ge 0) -and ($c -lt $syncSrc.IndexOf('$block = Get-AxBlock'))
+    ($c -ge 0) -and ($c -lt $syncSrc.IndexOf('Set-ManagedBlock $original'))
 }
 Check '훅이 kw-ax 복사본을 템플릿과 대조한다' { $hookCode -match "Join-PathText `\`$cfg 'kw-ax'" }
 # 공용 블록을 쓰던 이전 버전의 흔적이 남으면 금지어 목록을 2번 불러온다.
@@ -924,8 +923,12 @@ Write-Host ''
 Write-Host 'CLAUDE.md 단계'
 # 접두로 찾는다는 것은 표시 줄 뒤쪽의 괄호 문구가 바뀌어도 같은 블록으로 알아본다는 뜻이다.
 # 전체 줄 일치로 찾으면 이전 문구를 찾지 못하고 블록을 하나 더 붙인다.
-Check '시작 표시 줄과 끝 표시 줄을 접두로 찾는다' { $syncSrc.Contains('^#\s*BEGIN AX\b') -and $syncSrc.Contains('^#\s*END AX[^\r\n]*') }
-Check '시작 표시 줄과 끝 표시 줄 바깥은 수정하지 않는다' { $syncSrc -match '시작 표시 줄과 끝 표시 줄 바깥은 수정하지 않았습니다' }
+Check '시작 표시 줄과 끝 표시 줄을 접두로 찾는다' { $syncSrc.Contains("'(?ms)^[ \t]*#[ \t]*BEGIN[ \t]+' + `$Name") -and $syncSrc.Contains("'\b[^\r\n]*'") }
+Check '6단계는 삭제를 먼저 실행한다' {
+    $iClean = $syncSrc.IndexOf('Invoke-ClaudeMdClean')
+    $iAx = $syncSrc.IndexOf('Set-ManagedBlock $original')
+    ($iClean -gt 0) -and ($iAx -gt $iClean)
+}
 Check 'CLAUDE.md 를 고치기 전에 백업을 남긴다' { $syncSrc -match '\$target\.bak' }
 Check '잠금 폴더 이름을 상대와 맞춘다' { $syncSrc -match '\$target\.lock' -and $syncSrc -match "lock\.gate" }
 Check '오래 사용 중인 잠금은 강제로 가져온다' { $syncSrc -match 'heldsince' -and $syncSrc -match '\-ge 10' }
@@ -933,7 +936,7 @@ Check '다른 프로그램의 잠금은 삭제하지 않는다' { $syncSrc -matc
 Check '줄바꿈을 대상 파일에 맞춘다'    { $syncSrc -match '\$nl' }
 # 블록이 2개가 되면 다음 실행이 자기 블록을 찾지 못해 또 하나를 붙인다. 사용자 파일이므로
 # 그 상태로 두느니 쓰지 않는다.
-Check '쓰기 전에 블록이 1개인지 확인한다' { $syncSrc -match 'AX 블록 수 오류: 1개여야 하나' }
+Check '쓰기 전에 블록이 1개인지 확인한다' { $syncSrc -match '블록 수 오류: 1개여야 하나' }
 # 블록이 2개면 정규식이 첫 것만 보고 "이미 같다" 로 끝나 중복이 조용히 남는다.
 Check '블록이 2개 이상이면 1개로 줄인다' { $syncSrc -match '개 있어 하나로 줄였습니다' }
 Check '훅도 블록 개수를 센다'            { $hookCode -match '개 있습니다' }
@@ -941,7 +944,7 @@ Check '훅도 블록 개수를 센다'            { $hookCode -match '개 있습
 Check '비교 대상은 파일에 있던 것이다' {
     ($syncSrc -match '\$merged -eq \$fileNow') -and ($syncSrc -notmatch '\$merged -eq \$original')
 }
-Check '쓴 뒤에도 다시 확인한다'        { $syncSrc -match '쓴 뒤 AX 블록 수 오류: 1개 아님' }
+Check '쓴 뒤에도 다시 확인한다'        { $syncSrc -match '쓴 뒤 \$\(\$b\.N\) 블록 수 오류: 1개 아님' }
 # 상대가 .gate 폴더를 만든 채 종료되면 .gate 폴더가 남아, 삭제하지 않으면 반복을 다 쓰고 단계 6 이
 # 실패한다. 폴더 생성 시각은 파일 시스템이 이전 값을 다시 붙일 수 있어 쓰지 않고, 연속으로 만들지
 # 못한 횟수로 판정한다.
@@ -1549,6 +1552,12 @@ $cutEnd = $syncText.IndexOf('# -------------------------------------------------
 $syncCut = Join-Path $sy 'sync-cut.ps1'
 Check '동기화를 단계 1·2 와 마무리로 뗄 수 있다' { ($cut3 -gt 0) -and ($cutEnd -gt $cut3) }
 [System.IO.File]::WriteAllText($syncCut, $syncText.Substring(0, $cut3) + $syncText.Substring($cutEnd), (New-Object System.Text.UTF8Encoding($false)))
+# 6단계 시험용 사본이다. 단계 1·2 와 6 과 마무리만 남긴다. 다른 시나리오가 6단계를 실행하지 않게 따로 둔다.
+$cut6 = $syncText.IndexOf('# ---------------------------------------------------------------- 단계 6')
+$cut7 = $syncText.IndexOf('# ---------------------------------------------------------------- 단계 7')
+$syncCut6 = Join-Path $sy 'sync-cut6.ps1'
+Check '동기화를 단계 6 만 남기고 뗄 수 있다' { ($cut6 -gt $cut3) -and ($cut7 -gt $cut6) -and ($cutEnd -gt $cut7) }
+[System.IO.File]::WriteAllText($syncCut6, $syncText.Substring(0, $cut3) + $syncText.Substring($cut6, $cut7 - $cut6) + $syncText.Substring($cutEnd), (New-Object System.Text.UTF8Encoding($false)))
 
 # 동기화 시나리오의 가짜 PC 에 설치되어 있는 플러그인이다. 업데이트 알림 줄 개수 같은 기대값은
 # 숫자로 적지 않고 이 목록에서 센다. 플러그인을 추가할 때 이 목록만 고치면 된다.
@@ -1559,7 +1568,7 @@ function Invoke-SyncScenario {
     # 가짜 홈에서 떼어 낸 동기화를 실행하고 출력과 상태 파일과 설치된 플러그인의 버전을 돌려준다.
     param([string]$Mk = 'ok', [string]$Up = 'ok', [string]$State = '', [switch]$Brief, [string]$Steps = '', [int]$Budget = 0, [int]$Sleep = 0, [string]$Bin = '',
           [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
-          [string[]]$Leftover = @())
+          [string[]]$Leftover = @(), [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code)
     $h = Join-Path $sy ("h-" + [guid]::NewGuid().ToString('n').Substring(0,6))
     $pd = Join-Path $h '.claude\plugins'
     New-Item -ItemType Directory -Force -Path (Join-Path $pd 'cache\x') | Out-Null
@@ -1593,6 +1602,12 @@ function Invoke-SyncScenario {
         $(if ($RealClone -eq 'badjson') { '{ broken' } else { '{"name":"kiwoom-ax","v":2}' }) | Set-Content (Join-Path $src '.claude-plugin\marketplace.json')
         & git -C $src add -A; & git @git -C $src commit -q -m two 2>&1 | Out-Null
     }
+    $u8 = New-Object System.Text.UTF8Encoding($false)
+    if ($PSBoundParameters.ContainsKey('ClaudeMd')) { [System.IO.File]::WriteAllText((Join-Path $h '.claude\CLAUDE.md'), $ClaudeMd, $u8) }
+    if ($PSBoundParameters.ContainsKey('MemoryIndex')) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $h '.claude\global-memory') | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $h '.claude\global-memory\MEMORY.md'), $MemoryIndex, $u8)
+    }
     $(if ($NoRanOnce) { $State } else { "ranOnce=2026-01-01`n$State" }).Trim() | Set-Content (Join-Path $h '.claude\kw-control-tower.state')
     foreach ($lo in $Leftover) {
         $n, $age = $lo -split '\|'
@@ -1612,12 +1627,13 @@ function Invoke-SyncScenario {
     $env:STUB_MK = $Mk; $env:STUB_UP = $Up; $env:STUB_NEW = $shaNew; $env:KWCT_REMOTE_HEAD = "kiwoom-ax=$shaNew"; $env:STUB_LOG = Join-Path $h 'calls.log'
     $env:STUB_SLEEP = if ($Sleep) { "$Sleep" } else { '' }
     $env:STUB_INSTALL_FAIL = $InstallFail
-    $out = & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$h'; `$env:CLAUDE_PLUGIN_ROOT='$plugin'; `$env:PATH='$(if ($Bin) { $Bin } else { "$sy\bin" });' + `$env:PATH; & '$syncCut' $(if ($Brief) { '-Brief' }) $(if ($Steps) { "-Steps '$Steps'" }) $(if ($Budget) { "-BudgetSeconds $Budget" }); exit `$LASTEXITCODE" 2>&1
+    $out = & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$h'; `$env:CLAUDE_PLUGIN_ROOT='$plugin'; `$env:PATH='$(if ($Bin) { $Bin } else { "$sy\bin" });' + `$env:PATH; & '$(if ($Step6Code) { $syncCut6 } else { $syncCut })' $(if ($Brief) { '-Brief' }) $(if ($WhatIf) { '-WhatIfOnly' }) $(if ($Steps) { "-Steps '$Steps'" }) $(if ($Budget) { "-BudgetSeconds $Budget" }); exit `$LASTEXITCODE" 2>&1
     $code = $LASTEXITCODE
     $log = Join-Path $h '.claude\kw-control-tower.sync.log'
     foreach ($v in 'STUB_MK', 'STUB_UP', 'STUB_NEW', 'KWCT_REMOTE_HEAD', 'STUB_LOG', 'STUB_SLEEP', 'STUB_INSTALL_FAIL') { Remove-Item "Env:\$v" -ErrorAction SilentlyContinue }
     $ip = Get-Content (Join-Path $pd 'installed_plugins.json') -Raw | ConvertFrom-Json
     @{
+        Home  = $h
         Out   = ($out | ForEach-Object { "$_" }) -join "`n"
         State = (Get-Content (Join-Path $h '.claude\kw-control-tower.state') -Raw)
         Sha   = @($ip.plugins.'kw-control-tower@kiwoom-ax')[0].gitCommitSha
@@ -1640,6 +1656,45 @@ Check '업데이트에 성공하면 재시작을 이전 버전 → 새 버전으
 $r = Invoke-SyncScenario -Steps '6'
 Check '전달받은 단계가 아니면 실행하지 않는다' {
     ($r.Sha -eq $shaOld) -and [string]::IsNullOrWhiteSpace($r.Calls) -and ($r.Out -match '이 단계는 고칠 것이 없어 건너뜁니다')
+}
+# 6단계: 원문 삭제 뒤 AX 블록과 전역 메모리 블록을 하나씩 둔다. 가짜 홈에서만 실행한다.
+$dcBlock = "# BEGIN disciplined-coder (managed)`r`n@disciplined-coder/agent-principles.md`r`n# END disciplined-coder (managed)"
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd ("직접 쓴 첫 줄`r`n직접 쓴 둘째 줄`r`n직접 쓴 셋째 줄`r`n`r`n$dcBlock`r`n")
+$cm = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+$mi = Join-Path $r.Home '.claude\global-memory\MEMORY.md'
+Check '6단계: 원문을 지우고 AX 블록과 전역 메모리 블록을 하나씩 둔다' {
+    ($cm -notmatch '직접 쓴') -and (@([regex]::Matches($cm, '(?m)^# BEGIN AX\b')).Count -eq 1) -and
+    (@([regex]::Matches($cm, '(?m)^# BEGIN global-memory\b')).Count -eq 1) -and ($cm.Contains($dcBlock)) -and
+    (Test-Path -LiteralPath $mi) -and ([System.IO.File]::ReadAllText($mi) -ceq '# 전역 메모리 목차')
+}
+Check '6단계: 삭제한 원문을 옮길내용 폴더에 남긴다' {
+    $mv = @(Get-ChildItem -LiteralPath (Join-Path $r.Home '.claude\global-memory\_옮길내용') -File -ErrorAction SilentlyContinue)
+    ($mv.Count -eq 1) -and ([System.IO.File]::ReadAllText($mv[0].FullName).Contains('직접 쓴 둘째 줄'))
+}
+$r2 = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $cm
+Check '6단계: 다시 실행하면 파일이 바뀌지 않는다' {
+    [System.IO.File]::ReadAllText((Join-Path $r2.Home '.claude\CLAUDE.md')) -ceq $cm
+}
+$r = Invoke-SyncScenario -Steps '6' -Step6Code
+$cm = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+Check '6단계: CLAUDE.md 가 없어도 두 블록을 만든다' {
+    (@([regex]::Matches($cm, '(?m)^# BEGIN AX\b')).Count -eq 1) -and (@([regex]::Matches($cm, '(?m)^# BEGIN global-memory\b')).Count -eq 1) -and
+    (Test-Path -LiteralPath (Join-Path $r.Home '.claude\global-memory\MEMORY.md'))
+}
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd "# 내 지침`n" -MemoryIndex "# 내가 고친 목차`n- 항목"
+Check '6단계: 목차가 있으면 고치지 않는다' {
+    [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\global-memory\MEMORY.md')) -ceq "# 내가 고친 목차`n- 항목"
+}
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd "#   BEGIN AX 설치`n@kw-ax/claude-md-ko.md`n#  END AX 설치`n"
+Check '6단계: 공백이 다른 표시 줄의 블록도 알아보고 하나 더 붙이지 않는다' {
+    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+    @([regex]::Matches($t, '(?m)^[ \t]*#[ \t]*BEGIN[ \t]+AX\b')).Count -eq 1
+}
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -WhatIf -ClaudeMd "직접 쓴 줄`n"
+Check '6단계: 미리보기는 아무것도 쓰지 않는다' {
+    ([System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -ceq "직접 쓴 줄`n") -and
+    -not (Test-Path -LiteralPath (Join-Path $r.Home '.claude\global-memory')) -and
+    -not (Test-Path -LiteralPath (Join-Path $r.Home '.claude\kw-control-tower-backups'))
 }
 $r = Invoke-SyncScenario -Steps '1,2'
 Check '전달받은 단계는 실행한다' { $r.Sha -eq $shaNew }
