@@ -4,8 +4,8 @@
 
 전역 CLAUDE.md(`~/.claude/CLAUDE.md`)는 모든 세션이 읽는 파일이다. 지금은 두 방식으로 내용이 들어간다.
 
-- 플러그인이 시작 표시 줄과 끝 표시 줄 사이에 `@import` 한 줄만 쓰는 블록. AX 블록, disciplined-coder 블록, credit-report 블록이 그렇다. 무엇을 불러오는지가 플러그인 코드 저장소에 남아 이력을 추적할 수 있다.
-- 사용자가 "전역으로 등록해 줘"라고 하면 클로드가 원문을 파일 끝에 덧붙인 절. 2026-12-11 에 개발자 PC 에서 확인한 6개 절이 모두 이렇게 들어갔다(세션 기록 `projects/D--projects-msg`, `D--projects-kiwoom-dev-mcp`, `C--Users-CHSHIN`). 언제, 왜 들어갔는지 남지 않고, 플러그인 지침과 겹쳐도 알 수 없다.
+- 플러그인이 시작 표시 줄과 끝 표시 줄 사이에 `@import` 줄만 쓰는 블록. AX 블록, disciplined-coder 블록, credit-report 블록이 그렇다. 무엇을 불러오는지가 플러그인 코드 저장소에 남아 이력을 추적할 수 있다.
+- 사용자가 "전역으로 등록해 줘"라고 하면 클로드가 원문을 파일 끝에 덧붙인 절. 2026-12-11 에 개발자 PC 에서 확인한 블록 밖 5개 절이 모두 이렇게 들어갔다(세션 기록 `projects/D--projects-msg`, `D--projects-kiwoom-dev-mcp`, `C--Users-CHSHIN`). 언제, 왜 들어갔는지 남지 않고, 플러그인 지침과 겹쳐도 알 수 없다.
 
 두 번째 방식을 없앤다. 전역 CLAUDE.md 에는 `@import` 줄과 표시 줄 블록만 남기고, 사용자가 상시로 기억하게 하려는 내용은 프로젝트 메모리와 같은 형식의 전역 메모리에 둔다.
 
@@ -104,7 +104,7 @@
 
   > 전역 CLAUDE.md 에서 지운 원문이 `<파일 경로>` 에 있다. 사용자의 첫 요청을 처리하기 전에 이 파일을 읽어라. 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리와 겹치는 내용은 버려라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 끝나면 파일 이름 끝에 `.done` 을 붙여라. 무엇을 옮기고 무엇을 버렸는지 사용자에게 표로 알려라.
 
-  사용자 화면(systemMessage)에는 "지운 원문을 클로드가 전역 메모리로 옮깁니다" 한 줄만 보인다.
+  사용자 화면(systemMessage)에는 "지운 원문을 클로드가 전역 메모리로 옮깁니다" 한 줄만 보인다. 지금 `Send-Hook` 은 systemMessage 문장을 additionalContext 에도 그대로 넣으므로(session-check.ps1 742~765행), 클로드에게만 주는 문장을 따로 넣는 경로를 추가해야 한다.
 - 새 점검 질문: "전역 메모리 목차가 200줄 또는 25KB 를 넘나". 넘으면 알리기만 한다. 기준은 클로드 코드가 프로젝트 메모리 목차를 읽는 한도와 같게 잡았다(구현 측 판단).
 
 ### 쓰기 거부 훅(`hooks/claude-md-guard.ps1`)
@@ -148,7 +148,7 @@
 플러그인이 만든 블록과 `@import` 의 문제는 각 플러그인을 고칠 문제로 남긴다. 2026-12-11 개발자 PC 에서 확인한 것은 다음과 같다.
 
 - credit-report: 블록이 불러오는 `credit-report/credit_team_memory.md` 가 0바이트다. CLAUDE.md 를 고칠 때마다 공용 백업 `CLAUDE.md.bak` 를 덮어쓴다(`hooks/team_memory.sh`).
-- kw-control-tower: 사내 지침의 kw-github 문단이 kw-github 세션 시작 훅이 내는 안내와 같은 지시다. 이전 버전이 복사한 `kw-ax/claude-md-ko-principles.md`, `kw-ax/domain-korean_subset.md`, `kw-ax/korean-banned-words.md` 가 어디서도 불러오지 않은 채 남아 있다. 동기화도 공용 백업 `CLAUDE.md.bak` 를 덮어쓴다.
+- kw-control-tower: 사내 지침의 kw-github 문단이 kw-github 세션 시작 훅이 내는 안내와 같은 지시다. 동기화도 공용 백업 `CLAUDE.md.bak` 를 덮어쓴다.
 
 ## 배포
 
@@ -156,7 +156,7 @@
 
 ## 이 PC 에서 기대하는 첫 실행 결과
 
-2026-12-11 개발자 PC 의 블록 밖 6개 절을 대조한 결과다. 첫 실행 뒤 클로드가 옮긴 결과가 이와 같은지 확인한다.
+2026-12-11 개발자 PC 의 블록 밖 5개 절을 대조한 결과다. 문서 색인 안내는 "자료 찾기 순서" 절 안의 문단이지만 따로 옮기므로 한 행으로 나눴다. 첫 실행 뒤 클로드가 옮긴 결과가 이와 같은지 확인한다.
 
 | 절 | 겹치는 곳 | 기대 처리 |
 |---|---|---|
