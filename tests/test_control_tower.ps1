@@ -2041,6 +2041,83 @@ Check '상태 파일을 적는 곳이 한 곳이다' {
     @([regex]::Matches($syncCode, 'Out-File -LiteralPath \$statePath')).Count -eq 1
 }
 
+# --- CLAUDE.md 판정 ---------------------------------------------------------
+# 판정 함수는 파일을 쓰지 않는다. 처리할 파일 고르기만 임시 폴더를 만들어 읽는다.
+Write-Host ''
+Write-Host 'CLAUDE.md 판정'
+. (Join-Path $plugin 'scripts\claude-md-rules.ps1')
+
+Check '블록 밖 원문을 지울 줄로 고른다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# 메모`n내용`n"
+    (($v.Removed -join '|') -eq '# 메모|내용') -and $v.Kept.Contains('@kw-ax/claude-md-ko.md') -and -not $v.Kept.Contains('내용')
+}
+Check '블록 밖 @import 줄은 남기고 알린다' {
+    $v = Get-ClaudeMdVerdict "@notes/a.md`n본문`n"
+    (($v.Removed -join '|') -eq '본문') -and (($v.LooseImports -join '|') -eq '@notes/a.md') -and $v.Kept.Contains('@notes/a.md')
+}
+Check '블록 안 원문은 남기고 블록 이름을 알린다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN foo (x)`n@a.md`n원문`n# END foo`n"
+    ($v.Removed.Count -eq 0) -and (($v.DirtyBlocks -join '|') -eq 'foo') -and $v.Kept.Contains('원문')
+}
+Check '짝 없는 시작 표시 줄은 지우고 뒤 @import 는 남긴다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN AX 설치`n@kw-ax/claude-md-ko.md`n"
+    (($v.Removed -join '|') -eq '# BEGIN AX 설치') -and ($v.LooseImports -contains '@kw-ax/claude-md-ko.md')
+}
+Check '짝 없는 끝 표시 줄은 지운다' {
+    $v = Get-ClaudeMdVerdict "# END foo`n"
+    (($v.Removed -join '|') -eq '# END foo') -and $v.Kept -eq ''
+}
+Check '공백 변형 표시 줄도 블록으로 본다' {
+    $v = Get-ClaudeMdVerdict "#   BEGIN disciplined-coder (managed — do not edit)  `n@x.md`n#END disciplined-coder (managed — do not edit)`n"
+    ($v.Removed.Count -eq 0) -and $v.DirtyBlocks.Count -eq 0
+}
+Check '블록 안에 낀 시작 표시 줄은 블록 안 원문이다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN a`n# BEGIN b`n@x.md`n# END b`n# END a`n"
+    ($v.Removed.Count -eq 0) -and ($v.DirtyBlocks -contains 'a')
+}
+Check 'CRLF 와 BOM 이 있어도 판정이 같고 CRLF 를 유지한다' {
+    $lf   = "# BEGIN a`n@x.md`n# END a`n`n메모`n"
+    $crlf = [string][char]0xFEFF + $lf.Replace("`n", "`r`n")
+    $a = Get-ClaudeMdVerdict $lf
+    $b = Get-ClaudeMdVerdict $crlf
+    (($a.Removed -join '|') -eq ($b.Removed -join '|')) -and $b.NewLine -eq "`r`n" -and
+        $b.Kept.Contains("`r`n") -and ($b.Kept.Replace("`r`n", '').Contains("`n") -eq $false) -and
+        -not $b.Kept.Contains([string][char]0xFEFF)
+}
+Check '다시 판정해도 Kept 가 같다' {
+    $v1 = Get-ClaudeMdVerdict "잡글`n# BEGIN a`n@x.md`n# END a`n`n`n@y.md`n# BEGIN b`n@z.md`n# END b`n# END c`n끝"
+    $v2 = Get-ClaudeMdVerdict $v1.Kept
+    ($v1.Kept -ne '') -and ($v2.Kept -ceq $v1.Kept) -and ($v2.Removed.Count -eq 0)
+}
+Check '블록 사이 빈 줄은 하나로 맞춘다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN a`n@x.md`n# END a`n`n`n`n# BEGIN b`n@y.md`n# END b`n"
+    $v.Kept -ceq "# BEGIN a`n@x.md`n# END a`n`n# BEGIN b`n@y.md`n# END b`n"
+}
+Check '빈 입력은 빈 판정이다' {
+    $v = Get-ClaudeMdVerdict ''
+    ($v.Kept -eq '') -and $v.Removed.Count -eq 0 -and $v.LooseImports.Count -eq 0 -and $v.DirtyBlocks.Count -eq 0
+}
+Check '전역 메모리 블록 문구' {
+    (Get-GlobalMemoryBlock) -ceq ("# BEGIN global-memory (자동 생성 블록이므로 직접 고치지 마십시오)`n@global-memory/MEMORY.md`n# END global-memory")
+}
+Check '처리할 파일: 시각 이름 파일과 하루 지난 .처리중 만 고른다' {
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-mv-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    try {
+        $now = [datetime]'2026-12-11 12:00:00'
+        foreach ($n in '20261211-090000.md', '20261210-090000.md.처리중', '20261211-100000.md.처리중', '20261209-090000.md.done', '메모.md') {
+            Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x'
+        }
+        (Get-Item -LiteralPath (Join-Path $dir '20261210-090000.md.처리중')).LastWriteTime = $now.AddDays(-2)
+        (Get-Item -LiteralPath (Join-Path $dir '20261211-100000.md.처리중')).LastWriteTime = $now
+        $got = @(Get-PendingMoves $dir $now | ForEach-Object { Split-Path -Leaf $_ })
+        ($got -join '|') -eq '20261210-090000.md.처리중|20261211-090000.md'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+Check '처리할 파일: 폴더가 없으면 빈 배열' {
+    @(Get-PendingMoves (Join-Path ([System.IO.Path]::GetTempPath()) 'kwct-없는폴더-x') (Get-Date)).Count -eq 0
+}
+
 # --- 검사가 이 PC 를 바꾸지 않는다 ------------------------------------------
 Write-Host ''
 Write-Host '검사가 이 PC 를 바꾸지 않는다'
