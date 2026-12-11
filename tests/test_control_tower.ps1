@@ -1036,6 +1036,7 @@ Write-Host '문서와 코드'
 # 문서에 적은 단계 수는 사람이 세지 않고 코드와 대조한다.
 $spec = Get-Content (Join-Path $repo 'docs\superpowers\specs\2026-09-06-control-tower-design.md') -Raw -Encoding UTF8
 $readme = Get-Content (Join-Path $repo 'README.md') -Raw -Encoding UTF8
+$styleGuideDoc = Get-Content (Join-Path $repo 'docs\style-guide.md') -Raw -Encoding UTF8
 
 $codeSteps = @([regex]::Matches($syncSrc, "(?m)^Show '(\d+)\.")) | ForEach-Object { [int]$_.Groups[1].Value }
 Check '동기화의 단계 번호가 1부터 빠짐없이 이어진다' {
@@ -1058,6 +1059,18 @@ Check 'README 가 훅의 질문 수와 같은 수로 센다' {
     $m = [regex]::Match($readme, '(\d+)가지를 확인한다')
     $m.Success -and ([int]$m.Groups[1].Value -eq ($q | Measure-Object -Maximum).Maximum)
 }
+Check '사내 지침이 기억 요청 절차를 적는다' {
+    $t = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
+    $ok = $true
+    foreach ($w in 'global-memory', '프로젝트 메모리', '기억해 두겠습니다', '전역 메모리에 기억해 두겠습니다') { if (-not $t.Contains($w)) { $ok = $false } }
+    $ok
+}
+Check '용어표에 전역 메모리 용어가 있다' {
+    $ok = $true
+    foreach ($w in '전역 메모리', '블록 밖 원문', '삭제 스크립트') { if (-not $styleGuideDoc.Contains($w)) { $ok = $false } }
+    $ok
+}
+Check 'README 가 삭제와 쓰기 거부를 적는다' { $readme.Contains('claude-md-clean.ps1') -and $readme.Contains('claude-md-guard.ps1') }
 # 설계 문서는 살아 있는 설계다. 코드가 바뀌었는데 이전 문장이 남으면 다음 사람이 이전 규칙을 따른다.
 Check '설계 문서에 바뀐 규칙의 이전 문장이 남아 있지 않다' {
     ($spec -notmatch '사내 것은 필수라 없으면 알리고') -and

@@ -60,6 +60,8 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 더 이상 쓰지 않는 것 정리, 파이썬 라이브러리, `PYTHONUTF8`, `CLAUDE.md`의 사내 지침, 이전에
 복사해 둔 스킬과 훅 연결 정리, 전역 설정의 출력 스타일(`outputStyle` 항목이 없을 때만 `"Concise"`), 전역 설정의 기본 모델(`model` 항목이 없을 때만 `"opus"`), Node.js 업데이트(winget 이 설치한 Node.js 가 목록의 `minNodeVersion` 보다 낮을 때)이다. 점검에서 다른 곳이 나온 단계만 실행하고, 제한 시간 60초에 이르면 남은 단계를 다음 세션으로 미룬다. 같은 원인으로 실패한 단계는 그날 다시 호출하지 않는다.
 
+**전역 CLAUDE.md 에 직접 쓴 내용은 전역 메모리로 옮긴다.** 전역 `CLAUDE.md` 에서 시작 표시 줄과 끝 표시 줄 사이의 블록(AX, disciplined-coder 등)과 블록 밖의 `@import` 줄은 그대로 두고, 블록 밖 원문은 `scripts/claude-md-clean.ps1` 이 삭제한다. 삭제하기 전에 `~/.claude/kw-control-tower-backups/` 에 백업을 남기고, 삭제한 줄은 `~/.claude/global-memory/_옮길내용/` 에 저장한다. 동기화의 6단계가 삭제한 뒤 AX 블록과 전역 메모리 블록을 고치고 빈 목차(`MEMORY.md`)를 만든다. 세션 점검 훅은 아직 옮기지 않은 삭제 내용이 있으면 클로드에게 전역 메모리에 항목으로 옮기라고 지시한다. 전역 `CLAUDE.md` 를 Edit·Write·MultiEdit 로 고치려는 호출은 `hooks/claude-md-guard.ps1` 이 거부하고, 대신 전역 메모리에 저장하라고 안내한다. 프로젝트 `CLAUDE.md` 와 전역 메모리 폴더는 거부하지 않는다.
+
 **Node.js 업데이트는 기다리지 않는다.** 내려받기와 관리자 승인을 기다리면 세션 시작의 제한 시간을 넘길 수 있다.
 그래서 동기화는 winget 을 별도 프로그램으로 실행하고 곧바로 끝나며, 사용자는 관리자 승인 창만 승인하면 된다.
 결과는 `kw-control-tower.node-update.log` 에 남고, 다음 세션에 버전을 다시 확인한다.
