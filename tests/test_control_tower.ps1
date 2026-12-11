@@ -2128,6 +2128,88 @@ Check '처리할 파일: 폴더가 없으면 빈 배열' {
     (Get-PendingMoves (Join-Path ([System.IO.Path]::GetTempPath()) 'kwct-없는폴더-x') (Get-Date)).Count -eq 0
 }
 
+# --- CLAUDE.md 삭제 스크립트 ------------------------------------------------
+# 가짜 홈 폴더(임시 폴더)에 CLAUDE.md 를 만들어 삭제 함수를 직접 호출한다. 진짜 홈은 건드리지 않는다.
+Write-Host ''
+Write-Host 'CLAUDE.md 삭제 스크립트'
+$cleanScript = Join-Path $plugin 'scripts\claude-md-clean.ps1'
+. $cleanScript
+
+function New-CleanFixture {
+    param([string]$Text)
+    $root = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-clean-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $target = Join-Path $root 'CLAUDE.md'
+    [System.IO.File]::WriteAllText($target, $Text, (New-Object System.Text.UTF8Encoding($false)))
+    [pscustomobject]@{ Root = $root; Target = $target; Backup = (Join-Path $root 'backups'); Move = (Join-Path $root 'moves') }
+}
+function Get-DirCount { param([string]$Dir) if (Test-Path -LiteralPath $Dir) { @(Get-ChildItem -LiteralPath $Dir -File).Count } else { 0 } }
+
+$cleanBlocks = "# BEGIN disciplined-coder (managed)`n@disciplined-coder/a.md`n@disciplined-coder/b.md`n# END disciplined-coder`n`n# BEGIN credit-report (x)`n@credit-report/m.md`n# END credit-report`n"
+
+Check '삭제: 원문을 지우고 옮길내용과 시각 백업에 남긴다' {
+    $orig = "직접 쓴 첫 줄`n$cleanBlocks`n직접 쓴 둘째 줄`n"
+    $fx = New-CleanFixture $orig
+    try {
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        $now = [System.IO.File]::ReadAllText($fx.Target)
+        $mv = @(Get-ChildItem -LiteralPath $fx.Move -Filter '*.md' -File)
+        $bak = @(Get-ChildItem -LiteralPath $fx.Backup -Filter 'CLAUDE.md.*.bak' -File)
+        $mvText = if ($mv.Count -eq 1) { [System.IO.File]::ReadAllText($mv[0].FullName) } else { '' }
+        $bakText = if ($bak.Count -eq 1) { [System.IO.File]::ReadAllText($bak[0].FullName) } else { '' }
+        (-not $now.Contains('직접 쓴')) -and $mv.Count -eq 1 -and $mvText.Contains('직접 쓴 첫 줄') -and $mvText.Contains('직접 쓴 둘째 줄') -and
+            $mv[0].Name -match '^\d{8}-\d{6}\.md$' -and $mvText.StartsWith('<!-- ') -and
+            $bak.Count -eq 1 -and ($bakText -ceq $orig) -and
+            (($out -join "`n").Contains('직접 쓴 내용 2줄을 지웠습니다')) -and (($out -join "`n").Contains($mv[0].FullName))
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 다른 플러그인 블록은 그대로다' {
+    $fx = New-CleanFixture "잡글`n$cleanBlocks"
+    try {
+        Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move | Out-Null
+        [System.IO.File]::ReadAllText($fx.Target) -ceq $cleanBlocks
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 지울 것이 없으면 파일·백업·옮길내용을 만들지 않는다' {
+    $fx = New-CleanFixture $cleanBlocks
+    try {
+        (Get-Item -LiteralPath $fx.Target).LastWriteTime = [datetime]'2026-01-01 00:00:00'
+        $before = (Get-Item -LiteralPath $fx.Target).LastWriteTimeUtc
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        ((Get-Item -LiteralPath $fx.Target).LastWriteTimeUtc -eq $before) -and (Get-DirCount $fx.Backup) -eq 0 -and (Get-DirCount $fx.Move) -eq 0 -and $out.Count -eq 0
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 미리보기는 아무것도 바꾸지 않는다' {
+    $fx = New-CleanFixture "잡글`n$cleanBlocks"
+    try {
+        $h1 = (Get-FileHash -LiteralPath $fx.Target).Hash
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move -WhatIfOnly)
+        $h1 -eq (Get-FileHash -LiteralPath $fx.Target).Hash -and (Get-DirCount $fx.Backup) -eq 0 -and (Get-DirCount $fx.Move) -eq 0 -and $out.Count -ge 1
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 표시 줄 없는 @import 줄은 남기고 알린다' {
+    $fx = New-CleanFixture "@notes/a.md`n직접 쓴 줄`n$cleanBlocks"
+    try {
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        $now = [System.IO.File]::ReadAllText($fx.Target)
+        $now.Contains('@notes/a.md') -and -not $now.Contains('직접 쓴 줄') -and
+            ($out -contains 'CLAUDE.md 의 표시 줄 없는 @import 줄은 그대로 두었습니다: @notes/a.md')
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 단독 실행은 -Apply 없이 쓰지 않는다' {
+    $fx = New-CleanFixture "잡글`n$cleanBlocks"
+    $oldHome = $env:USERPROFILE
+    try {
+        New-Item -ItemType Directory -Force -Path (Join-Path $fx.Root '.claude') | Out-Null
+        $claude = Join-Path $fx.Root '.claude\CLAUDE.md'
+        Move-Item -LiteralPath $fx.Target -Destination $claude
+        $h1 = (Get-FileHash -LiteralPath $claude).Hash
+        $env:USERPROFILE = $fx.Root
+        & $ps7 -NoProfile -File $cleanScript | Out-Null
+        $h1 -eq (Get-FileHash -LiteralPath $claude).Hash
+    } finally { $env:USERPROFILE = $oldHome; Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+
 # --- 검사가 이 PC 를 바꾸지 않는다 ------------------------------------------
 Write-Host ''
 Write-Host '검사가 이 PC 를 바꾸지 않는다'
