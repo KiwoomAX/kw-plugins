@@ -41,11 +41,14 @@ try {
     $path = [string]$payload.tool_input.file_path
     if ([string]::IsNullOrWhiteSpace($path)) { exit 0 }
 
-    # 상대 경로는 cwd 기준으로 푼다. cwd 가 없으면 이 프로세스의 현재 폴더를 쓴다.
+    # 긴 경로 접두사(\\?\)와 NTFS 대체 스트림 꼬리(::$DATA, :$DATA)는 같은 파일을 가리키므로 뗀다.
+    $path = $path -replace '^(\\\\\?\\|//\?/)', ''
+    $path = $path -replace '(?i)(::?\$DATA)$', ''
+    # 상대 경로는 cwd 기준으로 푼다. cwd 가 없으면 파워셸의 현재 위치를 명시해서 쓴다.
+    # GetFullPath 는 파워셸 위치가 아니라 .NET 프로세스 폴더를 쓰므로 기준 폴더를 직접 넘긴다.
     $cwd = [string]$payload.cwd
-    if (-not [System.IO.Path]::IsPathRooted($path) -and -not [string]::IsNullOrWhiteSpace($cwd)) {
-        $path = Join-Path $cwd $path
-    }
+    if ([string]::IsNullOrWhiteSpace($cwd)) { $cwd = (Get-Location).ProviderPath }
+    if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $cwd $path }
     $target = [System.IO.Path]::GetFullPath($path)
     $global = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $env:USERPROFILE '.claude') 'CLAUDE.md'))
     if ([string]::Equals($target, $global, [System.StringComparison]::OrdinalIgnoreCase)) { Write-Deny }

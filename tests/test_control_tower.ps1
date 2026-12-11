@@ -654,6 +654,17 @@ Check '거부 사유가 설계 문서 문구 그대로다' {
     $o.hookSpecificOutput.permissionDecision -eq 'deny' -and
         $o.hookSpecificOutput.permissionDecisionReason -eq '전역 CLAUDE.md 는 클로드가 고치지 않는다. 사용자가 CLAUDE.md 에 추가해 달라고 했으면 사내 지침의 전역 메모리 절차대로 `~/.claude/global-memory/` 에 저장하고, 사용자에게 "전역 메모리에 기억해 두겠습니다"라고 알려라. 블록이 깨졌으면 세션을 다시 시작하면 동기화가 고친다.'
 }
+Check '거부: cwd 없이 .claude 폴더에서 실행한 상대 경로 CLAUDE.md' {
+    $payload = @{ tool_name = 'Edit'; tool_input = @{ file_path = 'CLAUDE.md' } } | ConvertTo-Json -Compress
+    $out = ($payload | & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '$fake4\.claude'; `$env:USERPROFILE='$fake4'; & '$mdGuard'" 2>&1 | Out-String)
+    $out -match 'deny'
+}
+Check '거부: \\?\ 접두사가 붙은 전역 CLAUDE.md' {
+    (Invoke-ClaudeMdGuard 'Write' @{ file_path = ('\\?\' + $fakeGlobalMd) }) -match 'deny'
+}
+Check '거부: 대체 스트림 꼬리(::$DATA)가 붙은 전역 CLAUDE.md' {
+    (Invoke-ClaudeMdGuard 'Write' @{ file_path = ($fakeGlobalMd + '::$DATA') }) -match 'deny'
+}
 Check '허용: 프로젝트 CLAUDE.md' {
     -not ((Invoke-ClaudeMdGuard 'Edit' @{ file_path = (Join-Path $fake4 'proj\CLAUDE.md') }) -match 'deny')
 }
