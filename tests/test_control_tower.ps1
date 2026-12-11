@@ -2535,6 +2535,21 @@ Check '읽기: UTF-8 파일에 덧붙인 CP949 줄을 줄마다 알맞게 읽는
             ((Read-ClaudeMdText (Join-Path $root '없음')) -ceq '')
     } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
+# Windows PowerShell 5.1 의 > 는 UTF-16LE(BOM 있음) 파일을 만든다. 바이트를 LF 로 나누면 블록을 알아보지 못해 지운다.
+Check '삭제: UTF-16LE 파일도 블록은 남기고 원문은 한글 그대로 옮긴다' {
+    $fx = New-CleanFixture ''
+    try {
+        $u16 = [System.Text.Encoding]::Unicode
+        $text = "# BEGIN disciplined-coder (managed)`r`n@disciplined-coder/a.md`r`n# END disciplined-coder`r`n`r`n직접 쓴 한글 지시`r`n"
+        [System.IO.File]::WriteAllBytes($fx.Target, [byte[]]($u16.GetPreamble() + $u16.GetBytes($text)))
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        $mv = @(Get-ChildItem -LiteralPath $fx.Move -Filter '*.md' -File)
+        $now = $u8strict.GetString([System.IO.File]::ReadAllBytes($fx.Target))
+        ($now -ceq "# BEGIN disciplined-coder (managed)`r`n@disciplined-coder/a.md`r`n# END disciplined-coder`r`n") -and
+            $mv.Count -eq 1 -and $u8strict.GetString([System.IO.File]::ReadAllBytes($mv[0].FullName)).Contains('직접 쓴 한글 지시') -and
+            (($out -join "`n").Contains('직접 쓴 내용 1줄을 지웠습니다'))
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
 Check '삭제: 덧붙인 CP949 줄도 옮길내용 파일에 한글 그대로 남고 정리한 파일은 UTF-8 이다' {
     $fx = New-CleanFixture "$cleanBlocks"
     try {

@@ -141,6 +141,8 @@ function Get-PendingMoves {
 # Add-Content 로 덧붙인 줄은 CP949(한국어 윈도우 기본)로 들어간다. 파일 전체를 UTF-8 로 읽으면 그 줄의 한글이
 # 깨진 채로 옮길내용 파일에 남고 원래 줄은 지워진다. 그래서 줄마다 엄격한 UTF-8 로 읽고, 읽지 못한 줄만 CP949 로 읽는다.
 # 줄은 LF 로 나눈다. CR 은 줄 끝에 그대로 남아 판정 함수가 CRLF 로 알아본다. 앞의 UTF-8 BOM 은 뗀다.
+# UTF-16 BOM(FF FE, FE FF)이 있으면 줄을 LF 바이트로 나눌 수 없으므로 BOM 이 가리키는 인코딩으로 파일 전체를 읽는다.
+# Windows PowerShell 5.1 의 > 가 이런 파일을 만든다.
 # 파일이 없으면 빈 글자를 돌려준다.
 function Read-ClaudeMdText {
     param([string]$Path)
@@ -148,6 +150,9 @@ function Read-ClaudeMdText {
     if (-not [System.IO.File]::Exists($Path)) { return '' }
     $bytes = [System.IO.File]::ReadAllBytes($Path)
     $start = 0
+    if ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) {
+        return [System.IO.File]::ReadAllText($Path)
+    }
     if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $start = 3 }
     $strict = [System.Text.UTF8Encoding]::new($false, $true)
     # 대부분의 파일은 전체가 UTF-8 이다. 그때는 한 번에 읽는다.
