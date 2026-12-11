@@ -1718,6 +1718,9 @@ $dcBlock = "# BEGIN disciplined-coder (managed)`r`n@disciplined-coder/agent-prin
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd ("직접 쓴 첫 줄`r`n직접 쓴 둘째 줄`r`n직접 쓴 셋째 줄`r`n`r`n$dcBlock`r`n")
 $cm = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
 $mi = Join-Path $r.Home '.claude\global-memory\MEMORY.md'
+Check '6단계: 동기화 출력이 삭제한 줄 수를 알린다' {
+    $r.Out.Contains('직접 쓴 내용 3줄을 지웠습니다')
+}
 Check '6단계: 원문을 지우고 AX 블록과 전역 메모리 블록을 하나씩 둔다' {
     ($cm -notmatch '직접 쓴') -and (@([regex]::Matches($cm, '(?m)^# BEGIN AX\b')).Count -eq 1) -and
     (@([regex]::Matches($cm, '(?m)^# BEGIN global-memory\b')).Count -eq 1) -and ($cm.Contains($dcBlock)) -and

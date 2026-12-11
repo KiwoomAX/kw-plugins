@@ -293,7 +293,7 @@ try {
     $cfg     = Join-PathText $userHome '.claude'
     $plugins = Join-PathText $cfg 'plugins'
     # 전역 CLAUDE.md 판정 함수(동기화와 삭제 스크립트가 같은 파일을 쓴다)와 지운 원문을 모아 두는 폴더.
-    # 폴더 확인은 Send-Hook 이 한다. 어느 종료 경로로 끝나도 클로드에게 처리 지시가 나가게 하려는 것이다.
+    # 폴더 확인은 Send-Hook 이 한다. Send-Hook 을 거치는 종료 경로(고칠 것이 없는 세션, 동기화 단계 생략, 동기화 호출 전후)에서는 모두 처리 지시가 나간다. 목록을 읽을 수 없어 끝나는 경로와 오류로 끝나는 경로는 훅 출력을 내지 않으므로 지시도 나가지 않는다.
     $moveDir  = Join-PathText (Join-PathText $cfg 'global-memory') '_옮길내용'
     $rulesLib = Join-PathText $root 'scripts\claude-md-rules.ps1'
     $script:Budget.Files++
