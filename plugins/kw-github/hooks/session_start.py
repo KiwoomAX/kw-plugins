@@ -40,7 +40,7 @@ UNPUSHED_NOTE = (
 STALE_DAYS = 3
 STALE_NOTE = (
     "[kw-github] GitHub 에 올리지 않은 commit 중 가장 오래된 것이 {days}일 전에 저장됐다. 첫 답 끝에 saving-work 스킬의 "
-    "「올리기 권유」 절대로 한 문장으로 올릴지 물어라."
+    "「올리기 권유」 절대로 이 문장으로 물어라: '회사 GitHub 에 올려 둘까요? 올리기 전에 바뀐 내용을 화면으로 먼저 보여 드립니다.'"
 )
 OTHER_OWNER_NOTE = (
     "이 폴더의 origin 은 회사 GitHub(KiwoomAX) 밖이다. 확인 질문을 할 때 그 주소를 함께 알리고, 회사 GitHub 이 아닌 "
@@ -354,7 +354,10 @@ def _unpushed_quietly(top):
     except save_work.GH_ERRORS:
         return None  # 다음 commit 결과가 다시 알린다
     if days is not None and days >= STALE_DAYS:
+        branches = ", ".join(ref for ref in save_work._counted_refs(top, pending=pending)
+                               if save_work._ahead(top, ref, None))
         return STALE_NOTE.format(days=days) + (
+            f" 올리지 않은 작업 branch 는 {branches} 이다. 묻기 전에 어느 기능의 작업인지 한 줄로 알려라."
             f" 개발자가 올리기를 고르면 `{SAVING_REFS}/shared-dashboard.md` 를 Read 해 「올리기 흐름」을 하라.")
     return SHARED_UNPUSHED_NOTE
 

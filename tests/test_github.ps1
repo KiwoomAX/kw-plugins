@@ -325,11 +325,12 @@ try {
     Assert 'fresh unpushed work gets only the one-line notice' (-not $context.Contains('「올리기 권유」'))
     [IO.File]::WriteAllText((Join-Path $repoDir 'old.py'), "o = 1`n")
     $null = Invoke-Git $repoDir @('add', 'old.py')
-    $env:GIT_COMMITTER_DATE = (Get-Date).AddDays(-5).ToString('yyyy-MM-ddTHH:mm:ss')
-    try { $null = Invoke-Git $repoDir @('commit', '-q', '-m', 'old') } finally { Remove-Item Env:GIT_COMMITTER_DATE }
+    # 일수는 author 시각으로 센다. committer 시각은 지금으로 두어 고쳐 쓴 commit 도 처음 저장한 때로 세는지 본다.
+    $env:GIT_AUTHOR_DATE = (Get-Date).AddDays(-5).ToString('yyyy-MM-ddTHH:mm:ss')
+    try { $null = Invoke-Git $repoDir @('commit', '-q', '-m', 'old') } finally { Remove-Item Env:GIT_AUTHOR_DATE }
     Remove-Item -LiteralPath $marks -Recurse -Force -ErrorAction SilentlyContinue
     $stale = ((Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test4' } | ConvertTo-Json -Compress)) | ConvertFrom-Json).hookSpecificOutput.additionalContext
-    Assert 'unpushed work older than three days asks once with the nudge section' ($stale.Contains('「올리기 권유」') -and -not $stale.Contains($notice))
+    Assert 'unpushed work older than three days asks once with the nudge section' ($stale.Contains('「올리기 권유」') -and $stale.Contains('올려 둘까요?') -and -not $stale.Contains($notice))
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host '--- two work branches ---'

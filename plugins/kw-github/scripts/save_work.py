@@ -471,7 +471,8 @@ def unpushed_days(top, deadline=None, pending=None):
     if not refs:
         return None
     exclude = ["--not", REMOTE_REF] if _ref_exists(top, REMOTE_REF, deadline) else []
-    out = gitcmd.git(top, "log", "--format=%ct", *refs, *exclude, deadline=deadline)
+    # 저장한 때(author 시각)로 센다. commit 을 고쳐 쓰거나 옮겨도 저장한 때는 그대로라 일수가 처음부터 다시 세어지지 않는다.
+    out = gitcmd.git(top, "log", "--format=%at", *refs, *exclude, deadline=deadline)
     stamps = [int(line) for line in out.split() if line.strip().isdigit()]
     return int((time.time() - min(stamps)) // 86400) if stamps else None
 
