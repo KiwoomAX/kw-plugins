@@ -2124,6 +2124,15 @@ Check '처리할 파일: 하나만 맞아도 배열로 돌려준다' {
         ($one -is [string[]]) -and $one.Count -eq 1 -and ($none -is [string[]]) -and $none.Count -eq 0
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 }
+Check '처리할 파일: 같은 시각에 번호가 붙은 파일도 고른다' {
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-mv-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    try {
+        foreach ($n in '20261211-090000.md', '20261211-090000-2.md', '20261211-090000-x.md') { Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x' }
+        $got = @(Get-PendingMoves $dir (Get-Date) | ForEach-Object { Split-Path -Leaf $_ })
+        ($got -join '|') -eq '20261211-090000-2.md|20261211-090000.md'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
 Check '처리할 파일: 폴더가 없으면 빈 배열' {
     (Get-PendingMoves (Join-Path ([System.IO.Path]::GetTempPath()) 'kwct-없는폴더-x') (Get-Date)).Count -eq 0
 }
@@ -2194,6 +2203,25 @@ Check '삭제: 표시 줄 없는 @import 줄은 남기고 알린다' {
         $now = [System.IO.File]::ReadAllText($fx.Target)
         $now.Contains('@notes/a.md') -and -not $now.Contains('직접 쓴 줄') -and
             ($out -contains 'CLAUDE.md 의 표시 줄 없는 @import 줄은 그대로 두었습니다: @notes/a.md')
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 같은 시각에 다시 실행해도 앞서 남긴 파일을 덮어쓰지 않는다' {
+    $fx = New-CleanFixture "잡글`
+$cleanBlocks"
+    try {
+        $t = [datetime]'2026-12-11 09:00:00'
+        New-Item -ItemType Directory -Force -Path $fx.Move, $fx.Backup | Out-Null
+        $mv1 = Join-Path $fx.Move '20261211-090000.md'
+        $bk1 = Join-Path $fx.Backup 'CLAUDE.md.20261211-090000.bak'
+        Set-Content -LiteralPath $mv1 -Value '먼저 남긴 원문'
+        Set-Content -LiteralPath $bk1 -Value '먼저 남긴 백업'
+        Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move -Now $t | Out-Null
+        [System.IO.File]::WriteAllText($fx.Target, "또 잡글`
+$cleanBlocks")
+        Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move -Now $t | Out-Null
+        ((Get-Content -LiteralPath $mv1 -Raw).Trim() -eq '먼저 남긴 원문') -and ((Get-Content -LiteralPath $bk1 -Raw).Trim() -eq '먼저 남긴 백업') -and
+            (Test-Path -LiteralPath (Join-Path $fx.Move '20261211-090000-2.md')) -and (Test-Path -LiteralPath (Join-Path $fx.Backup 'CLAUDE.md.20261211-090000-2.bak')) -and
+            (Test-Path -LiteralPath (Join-Path $fx.Move '20261211-090000-3.md')) -and (Test-Path -LiteralPath (Join-Path $fx.Backup 'CLAUDE.md.20261211-090000-3.bak'))
     } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
 }
 Check '삭제: 단독 실행은 -Apply 없이 쓰지 않는다' {

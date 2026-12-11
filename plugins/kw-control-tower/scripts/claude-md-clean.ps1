@@ -16,7 +16,8 @@ function Invoke-ClaudeMdClean {
         [Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][string]$BackupDir,
         [Parameter(Mandatory)][string]$MoveDir,
-        [switch]$WhatIfOnly
+        [switch]$WhatIfOnly,
+        [datetime]$Now = (Get-Date)
     )
 
     $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -36,10 +37,18 @@ function Invoke-ClaudeMdClean {
 
     $count = $verdict.Removed.Count
     if ($count -gt 0) {
-        $now = Get-Date
+        $now = $Now
         $stamp = $now.ToString('yyyyMMdd-HHmmss')
-        $movePath = Join-Path $MoveDir "$stamp.md"
-        $backupPath = Join-Path $BackupDir "CLAUDE.md.$stamp.bak"
+        # 같은 시각에 다시 실행해도 앞서 남긴 파일을 덮어쓰지 않는다. 둘 다 비어 있는 번호를 고른다.
+        $suffix = ''
+        $n = 1
+        while ((Test-Path -LiteralPath (Join-Path $MoveDir "$stamp$suffix.md")) -or
+               (Test-Path -LiteralPath (Join-Path $BackupDir "CLAUDE.md.$stamp$suffix.bak"))) {
+            $n++
+            $suffix = "-$n"
+        }
+        $movePath = Join-Path $MoveDir "$stamp$suffix.md"
+        $backupPath = Join-Path $BackupDir "CLAUDE.md.$stamp$suffix.bak"
 
         if ($WhatIfOnly) {
             [void]$result.Insert(0, "[미리보기] 전역 CLAUDE.md 에서 직접 쓴 내용 ${count}줄을 지울 예정입니다.")

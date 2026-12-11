@@ -105,7 +105,7 @@ function Get-ClaudeMdVerdict {
 }
 
 # _옮길내용 폴더에서 이번에 처리할 파일의 전체 경로를 돌려준다. 파일을 고치지 않는다.
-#   - 이름이 20261211-090000.md 형식인 파일: 새로 쌓인 것
+#   - 이름이 20261211-090000.md 또는 20261211-090000-2.md 형식인 파일: 새로 쌓인 것
 #   - 이름이 .처리중 으로 끝나고 수정 시각이 $Now 보다 1일 넘게 이전인 파일: 처리하다 멈춘 것
 function Get-PendingMoves {
     param([string]$Dir, [datetime]$Now)
@@ -113,7 +113,7 @@ function Get-PendingMoves {
     if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return ,[string[]]@() }
     $cutoff = $Now.AddDays(-1)
     $picked = foreach ($f in Get-ChildItem -LiteralPath $Dir -File) {
-        if ($f.Name -match '^\d{8}-\d{6}\.md$') { $f.FullName }
+        if ($f.Name -match '^\d{8}-\d{6}(-\d+)?\.md$') { $f.FullName }
         elseif ($f.Name.EndsWith('.처리중', [StringComparison]::Ordinal) -and $f.LastWriteTime -lt $cutoff) { $f.FullName }
     }
     return ,[string[]]@($picked | Sort-Object)
