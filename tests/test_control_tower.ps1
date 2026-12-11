@@ -923,7 +923,7 @@ Write-Host ''
 Write-Host 'CLAUDE.md 단계'
 # 접두로 찾는다는 것은 표시 줄 뒤쪽의 괄호 문구가 바뀌어도 같은 블록으로 알아본다는 뜻이다.
 # 전체 줄 일치로 찾으면 이전 문구를 찾지 못하고 블록을 하나 더 붙인다.
-Check '시작 표시 줄과 끝 표시 줄을 접두로 찾는다' { $syncSrc.Contains("'(?ms)^[ \t]*#[ \t]*BEGIN[ \t]+' + `$Name") -and $syncSrc.Contains("'\b[^\r\n]*'") }
+Check '시작 표시 줄과 끝 표시 줄을 접두로 찾는다' { $syncSrc.Contains('$ws = ''[^\S\r\n]''') -and $syncSrc.Contains('(?=\s|`$)') -and $syncSrc.Contains('[^\r\n]*"') }
 Check '6단계는 삭제를 먼저 실행한다' {
     $iClean = $syncSrc.IndexOf('Invoke-ClaudeMdClean')
     $iAx = $syncSrc.IndexOf('Set-ManagedBlock $original')
@@ -1690,6 +1690,23 @@ Check '6단계: 공백이 다른 표시 줄의 블록도 알아보고 하나 더
     $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
     @([regex]::Matches($t, '(?m)^[ \t]*#[ \t]*BEGIN[ \t]+AX\b')).Count -eq 1
 }
+# 다른 블록 안에 우리 시작 표시 줄이 끼어 있으면 그 줄부터 끝 표시 줄까지를 한 블록으로 보고 사이의 블록을 지운다. 고치지 않고 실패해야 한다.
+$inner = "# BEGIN disciplined-coder (managed)`n@disciplined-coder/agent-principles.md`n# BEGIN AX old`n# END disciplined-coder`n`n" +
+         "# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n# END global-memory`n`n# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n"
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $inner
+Check '6단계: 다른 블록 안에 시작 표시 줄이 끼어 있으면 파일을 고치지 않고 실패한다' {
+    ([System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -ceq $inner) -and ($r.Out -match '짝이 맞지 않거나 다른 블록 안에 있어 파일을 고치지 않았습니다') -and
+    ($r.State -match 'stuck-step6')
+}
+$other = "# BEGIN AX-old`n@x.md`n# END AX-old`n"
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $other
+Check '6단계: AX-old 같은 다른 이름의 블록은 그대로 두고 우리 블록을 따로 둔다' {
+    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+    $t.Contains($other.TrimEnd()) -and (@([regex]::Matches($t, '(?m)^# BEGIN AX 설치')).Count -eq 1)
+}
+Check '6단계: 지운 줄이 없으면 삭제 단계 문구를 쓰지 않는다' { $r.Out -notmatch '블록 밖 원문은 삭제 단계에서 정리했습니다' }
+$r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd "직접 쓴 줄`n"
+Check '6단계: 지운 줄이 있으면 삭제 단계 문구를 쓴다' { $r.Out -match '블록 밖 원문은 삭제 단계에서 정리했습니다' }
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -WhatIf -ClaudeMd "직접 쓴 줄`n"
 Check '6단계: 미리보기는 아무것도 쓰지 않는다' {
     ([System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -ceq "직접 쓴 줄`n") -and

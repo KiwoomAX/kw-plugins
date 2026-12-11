@@ -829,6 +829,9 @@ try {
 
     try {
         # 먼저 블록 밖 원문을 지운다. 지운 줄은 백업과 옮길내용 폴더에 남는다. 미리보기는 아무것도 쓰지 않는다.
+        # 삭제 전에 지울 줄이 있는지 센다. 결과 문구는 실제로 지웠을 때만 쓴다.
+        $removedCount = 0
+        if (Test-Path -LiteralPath $target) { $removedCount = (Get-ClaudeMdVerdict ([System.IO.File]::ReadAllText($target, $utf8))).Removed.Count }
         $cleanLines = @(Invoke-ClaudeMdClean -Target $target -BackupDir (Join-Path $cfg 'kw-control-tower-backups') `
             -MoveDir (Join-Path $cfg 'global-memory\_옮길내용') -WhatIfOnly:$WhatIfOnly)
         foreach ($l in $cleanLines) { Note $l }
@@ -840,7 +843,7 @@ try {
         $fileNow = ''
         if (Test-Path -LiteralPath $target) { $fileNow = [System.IO.File]::ReadAllText($target, $utf8) }
         $original = $fileNow
-        if ($WhatIfOnly -and $fileNow) { $original = (Get-ClaudeMdVerdict $fileNow).Kept }
+        if ($WhatIfOnly -and $fileNow -and $removedCount -gt 0) { $original = (Get-ClaudeMdVerdict $fileNow).Kept }
 
         # 이전 버전은 금지어 목록을 AX 블록 바깥의 공용 블록으로 불러왔다. 금지어 목록은 이제
         # disciplined-coder 가 불러오므로, kw-ax 복사본을 가리키는 공용 블록이 남아 있으면 삭제한다.
@@ -865,7 +868,20 @@ try {
         # 점검 훅의 판정 함수처럼 # 앞뒤 공백과 단어 사이 공백 여러 개도 받는다. 안 받으면
         # 판정이 남긴 블록을 못 찾아 하나 더 붙인다. 공백은 줄을 넘지 않는 문자로만 받는다.
         function Set-ManagedBlock([string]$Text, [string]$Name, [string]$Block, [string]$Label) {
-            $re = '(?ms)^[ \t]*#[ \t]*BEGIN[ \t]+' + $Name + '\b.*?^[ \t]*#[ \t]*END[ \t]+' + $Name + '\b[^\r\n]*'
+            # 이름 뒤는 공백이나 줄 끝이어야 한다. AX-old 같은 다른 이름의 블록을 우리 것으로 보지 않는다.
+            # 공백은 판정 함수의 \s 와 같되 줄을 넘지 않는 문자만 받는다.
+            $ws = '[^\S\r\n]'
+            $beginRe = "(?m)^$ws*#$ws*BEGIN$ws+$([regex]::Escape($Name))(?=\s|`$)"
+            $re = "(?ms)^$ws*#$ws*BEGIN$ws+$([regex]::Escape($Name))(?=\s|`$).*?^$ws*#$ws*END$ws+$([regex]::Escape($Name))(?=\s|`$)[^\r\n]*"
+
+            # 시작 표시 줄이 짝보다 많으면 고치지 않는다. 다른 블록 안에 우리 시작 표시 줄이 끼어 있으면
+            # 아래 정규식이 그 줄부터 우리 끝 표시 줄까지를 한 블록으로 보고, 사이의 다른 블록을 통째로 지운다.
+            # 블록 수는 1개로 맞으므로 블록을 세는 검사로는 이것을 잡을 수 없다.
+            $opens = @([regex]::Matches($Text, $beginRe)).Count
+            $pairs = @([regex]::Matches($Text, $re)).Count
+            if ($opens -gt $pairs) {
+                throw "CLAUDE.md 의 $Label 시작 표시 줄이 끝 표시 줄과 짝이 맞지 않거나 다른 블록 안에 있어 파일을 고치지 않았습니다."
+            }
 
             # 블록이 둘 이상이면 먼저 하나로 줄인다. 그렇지 않으면 아래 정규식이 첫 블록만
             # 보고 "이미 같다" 로 끝나, 중복이 조용히 남는다. 삭제하는 것은 우리 시작 표시 줄과 끝 표시 줄 사이뿐이라
@@ -899,6 +915,18 @@ try {
         $axChanged = ($ax.Text -ne $original)
         $gmChanged = ($gm.Text -ne $ax.Text)
 
+        # 블록이 불러오는 목차를 블록보다 먼저 만든다. @import 는 없는 파일을 알리지 않는다.
+        # 전역 메모리 목차는 없을 때만 만든다. 있으면 사용자와 클로드가 고친 것이므로 건드리지 않는다.
+        $memIndex = Join-Path $cfg 'global-memory\MEMORY.md'
+        if (-not (Test-Path -LiteralPath $memIndex)) {
+            if ($WhatIfOnly) { Say "[미리보기] $memIndex 를 빈 목차로 만듭니다." }
+            else {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $memIndex) | Out-Null
+                [System.IO.File]::WriteAllText($memIndex, '# 전역 메모리 목차', $utf8)
+                Note "$memIndex 를 빈 목차로 만들었습니다."
+            }
+        }
+
         if ($merged -eq $fileNow) { Say '이미 템플릿과 같습니다.' }
         elseif ($WhatIfOnly) {
             if ($axChanged) { Say "[미리보기] CLAUDE.md 의 AX 블록을 $($ax.Mode)" }
@@ -923,20 +951,10 @@ try {
                     throw "쓴 뒤 $($b.N) 블록 수 오류: 1개 아님 (백업: $target.bak)"
                 }
             }
-            if ($axChanged) { Note "CLAUDE.md 의 AX 블록을 $($ax.Mode). 블록 밖 원문은 삭제 단계에서 정리했습니다." }
+            if ($axChanged) { Note ("CLAUDE.md 의 AX 블록을 $($ax.Mode)." + $(if ($removedCount -gt 0) { ' 블록 밖 원문은 삭제 단계에서 정리했습니다.' } else { '' })) }
             if ($gmChanged) { Note "CLAUDE.md 의 전역 메모리 블록을 $($gm.Mode)." }
         }
 
-        # 전역 메모리 목차는 없을 때만 만든다. 있으면 사용자와 클로드가 고친 것이므로 건드리지 않는다.
-        $memIndex = Join-Path $cfg 'global-memory\MEMORY.md'
-        if (-not (Test-Path -LiteralPath $memIndex)) {
-            if ($WhatIfOnly) { Say "[미리보기] $memIndex 를 빈 목차로 만듭니다." }
-            else {
-                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $memIndex) | Out-Null
-                [System.IO.File]::WriteAllText($memIndex, '# 전역 메모리 목차', $utf8)
-                Note "$memIndex 를 빈 목차로 만들었습니다."
-            }
-        }
     } finally {
         if ($held) {
             $owner = ''
