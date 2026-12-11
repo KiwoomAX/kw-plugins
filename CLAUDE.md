@@ -10,15 +10,16 @@ Window 안에서 Powershell (5 or 7) 로 클로드 코드 (혹은 다른 코딩 
 
 
 
-## main 에 병합하면 사내 모든 PC가 받는다
+## release 에 병합하면 사내 모든 PC가 받는다
 
 이 코드 저장소에서 브랜치·PR·병합·버전을 다루기 전에 README 「변경을 릴리즈하는 법」을 읽어라.
 반드시 지킬 것은 다음과 같다.
 
-- PR 의 대상 브랜치는 `develop` 이다. 기본 브랜치가 `main` 이라 `gh pr create` 는 `--base develop` 을
-  적어야 한다. 사용자가 릴리즈나 긴급 수정을 지시했을 때만 `main` 을 대상으로 한다.
-- `main` 으로 가는 PR 은 `.claude-plugin/marketplace.json` 의 플러그인 항목 전부의 `version` 을 같은 값으로
-  올린다. `plugin.json` 에는 `version` 을 적지 않는다.
+- 평소 PR 의 대상 브랜치는 `main` 이다. 사용자가 릴리즈나 긴급 수정을 지시했을 때만 `release` 를 대상으로
+  한다(`gh pr create --base release`).
+- `release` 로 가는 PR 은 `.claude-plugin/marketplace.json` 의 플러그인 항목 전부의 `version` 을 같은 값으로
+  올린다. 새 값은 `git show origin/release:.claude-plugin/marketplace.json` 의 버전보다 높게 정하고,
+  어떤 값으로 올릴지 사용자에게 알린다. `plugin.json` 에는 `version` 을 적지 않는다.
 - 버전을 낮추거나 이미 릴리즈한 번호를 다시 쓰지 않는다.
 
 ## 관리 설정(managed settings)을 다시 논하기 전에
