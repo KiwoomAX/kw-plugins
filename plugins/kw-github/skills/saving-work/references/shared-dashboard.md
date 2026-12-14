@@ -42,6 +42,8 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" commit --repo "<작업 폴�
 
 결과의 `other_features` 에 다른 기능이 있으면 그 기능의 변경은 commit 되지 않았다. `switch-feature` 로 그 기능으로 옮겨 따로 commit 한다. 기능별로 따로 올리기를 권한다. 개발자가 그 수정을 함께 올리기로 정했으면 같은 명령에 `--include-others` 를 붙여 다시 commit 한다. 검토 요청을 기다리는 branch 에 commit 하려 하면 `failed` 다. `switch-feature` 로 새 작업 branch 를 만든다.
 
+결과를 보고할 때는 본문 「업로드 전 검토」의 「요청을 마칠 때」와 「올리기 권유」를 그대로 따른다. 개발자가 올리기로 하면 아래 「올리기 흐름」을 한다.
+
 Claude 가 리뷰 결과로 고친 파일은 고친 파일만 `--paths` 로 지정해 commit 한다. 개발자가 다른 기능 폴더에서 아직 끝내지 않은 작업을 commit 에 넣지 않기 위해서다.
 
 ```
