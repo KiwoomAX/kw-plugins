@@ -205,7 +205,7 @@ Ask '점검의 외부 프로그램이 승인된 curl.exe 뿐이다' {
 }
 Ask '점검이 불러오는 업데이트 함수의 외부 프로그램이 승인된 git ls-remote 뿐이다' {
     $lib = Get-CodeOnly (Get-Content (Join-Path $plugin 'scripts\plugin-updates.ps1') -Raw)
-    (@([regex]::Matches($lib, 'ProcessStartInfo\]::new\(([^)]*)\)') | ForEach-Object { $_.Groups[1].Value }) -join ',') -eq "'git'" -and
+    (@([regex]::Matches($lib, 'ProcessStartInfo\]::new\(([^)]*)\)') | ForEach-Object { $_.Groups[1].Value }) -join ',') -eq '$script:GitExe' -and ($lib -match 'GitExe = "[^"]*\\git\.exe"') -and
     ($lib -match "@\('ls-remote', \`$Target\.Url") -and ($lib -notmatch '(?m)^[^#\r\n]*?&\s*[A-Za-z]') -and ($lib -notmatch 'Start-Process|Invoke-WebRequest|Invoke-RestMethod')
 }
 # 점검이 사용하는 네트워크는 최신 버전을 확인하는 요청 하나뿐이다. REST API 는 IP 하나에
@@ -1453,7 +1453,7 @@ Check '설치된 버전이 릴리즈된 버전보다 높으면 내리지 않는�
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Version '0.10.0' -Released '0.9.0'
     ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $late)
 }
-# claude plugin update 는 사용자 범위로 설치한 것만 업데이트한다. 프로젝트 범위까지 보면 매 세션 실패로 나온다.
+# 프로젝트 범위로 설치한 것은 그 프로젝트의 몫이라 훅이 업데이트하지 않는다.
 Check '프로젝트 범위로 설치한 플러그인의 버전은 보지 않는다: 세션 점검 훅' {
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Version '0.2.0' -Released '0.2.0' -ProjectVersion '0.1.0'
     ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $late)
@@ -1462,8 +1462,10 @@ Check '브랜치를 지정할 수 없는 등록은 바꾸게 하지 않는다' {
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Clone 'none' -Source @{ source = 'directory'; path = 'C:\x' }
     ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $refLate)
 }
-Check '폴더를 읽지 못하고 GitHub 도 읽지 못해도 등록 차이는 판정한다' {
-    (Invoke-Scenario -Installed $shaOld -Remote 'fail' -Clone 'none' -Source $noRef) -match $refLate
+Check 'GitHub 에서 release_AX 를 확인하지 못하면 등록을 바꾸게 하지 않는다' {
+    $o = Invoke-Scenario -Installed $shaOld -Remote 'fail' -Clone $shaOld -Source $noRef
+    $h = Invoke-Scenario -Installed $shaOld -Remote 'fail' -Clone $shaOld -Source $noRef -State "updateFails=$(Get-Date -Format 'yyyy-MM-dd');3"
+    ($o -match '사내 설정과 다릅니다') -and ("$o$h" -notmatch $refLate) -and ($h -notmatch '새 릴리즈가 있지만')
 }
 # 그날 3번 실패했거나 제한 시간에 막혔으면 그날은 다시 시도하지 않는다(2026-10-12 사용자 결정).
 $today = Get-Date -Format 'yyyy-MM-dd'
@@ -2197,6 +2199,18 @@ Check '내려받은 마켓플레이스가 GitHub 의 release_AX 가 아니면 0 
 $r = Invoke-SyncScenario -Mk 'inuse' -Steps '1' -RealClone 'ok' -Budget 20
 Check '남은 시간이 모자라면 git 으로 업데이트하지 않는다' { $r.Clone -ne $r.Src }
 # --- 마켓플레이스 등록을 release_AX 로 바꾸기
+# 동기화가 git 으로 GitHub 를 확인하는 주소를 이 PC 안의 저장소로 바꿔 네트워크에 나가지 않게 한다.
+$gh = Join-Path $sy 'gh\KiwoomAX\kw-plugins.git'
+New-Item -ItemType Directory -Force -Path $gh | Out-Null
+& git -C $gh init -q; & git -C $gh -c user.name=t -c user.email=t@t commit -q --allow-empty -m x; & git -C $gh branch -M main
+$env:GIT_CONFIG_COUNT = '1'; $env:GIT_CONFIG_KEY_0 = "url.file:///$((Join-Path $sy 'gh') -replace '\\', '/')/.insteadOf"; $env:GIT_CONFIG_VALUE_0 = 'https://github.com/'
+$r = Invoke-SyncScenario -Ref '' -NoRemote -Steps '1,2'
+Check 'GitHub 에 release_AX 가 없으면 등록을 그대로 두고 실패로 세지 않는다' {
+    (-not $r.KnownRef) -and (-not $r.SettingsRef) -and ($r.Code -eq 0) -and ($r.State -notmatch 'updateFails') -and ($r.Out -notmatch '바꾸지 못했습니다')
+}
+$r = Invoke-SyncScenario -NoRegistration -Steps '1'
+Check 'GitHub 에 release_AX 가 없으면 브랜치를 지정하지 않고 등록한다' { $r.Calls -match '(?m)^plugin marketplace add KiwoomAX/kw-plugins\s*$' }
+& git -C $gh branch release_AX
 $r = Invoke-SyncScenario -Ref '' -UpdateSwitch -NoRemote -Steps '1,2'
 Check '등록이 release_AX 가 아니면 두 등록 파일을 고쳐 release_AX 로 바꾸고 플러그인을 제거하지 않는다' {
     ($r.KnownRef -eq 'release_AX') -and ($r.SettingsRef -eq 'release_AX') -and ($r.Head -eq 'ref: refs/heads/release_AX') -and
@@ -2247,8 +2261,8 @@ Check '단계가 성공하면 확인값을 삭제한다' { $r.State -notmatch 's
 # 다시 호출하지 않는다.
 Check '제한 시간에 중단된 단계도 확인값을 적는다' { $hangRun.State -match '(?m)^stuck-step1=' }
 # 시간이 모자라 시작하지 못한 호출은 실패로 적지 않는다. 원인이 앞 단계에 있다.
-$r = Invoke-SyncScenario -Budget 3 -Sleep 4 -Steps '1'
-Check '시작하지 못해 미룬 단계는 확인값을 적지 않는다' { $r.State -notmatch 'stuck-step1' }
+$r = Invoke-SyncScenario -Budget 9 -Sleep 7 -Steps '1,2'
+Check '시작하지 못해 미룬 단계는 확인값을 적지 않는다' { ($r.Out -match '단계 2 는 다음 세션으로 미뤘습니다') -and ($r.State -notmatch 'stuck-step') }
 # 권장은 플러그인마다 한 번이다. 하나가 실패해도 성공한 것은 기록되고, 실패한 것만 다시 해 본다.
 $r = Invoke-SyncScenario -NoRanOnce -Steps '2' -InstallFail 'playwright@claude-plugins-official'
 Check '권장 설치에 성공한 것만 기록한다' {
@@ -2344,6 +2358,7 @@ Check '남은 마켓플레이스 교체 폴더를 삭제한다' {
 # 이전 단계 8 이 적은 줄을 동기화가 삭제한다. 남기면 읽는 곳이 없는 줄이 상태 파일에 영영 남는다.
 $r = Invoke-SyncScenario -State "python3=redirector`npython3Target=C:\x\python3.exe"
 Check '동기화가 이전 python3 판정 줄을 삭제한다' { $r.State -notmatch '(?m)^python3' }
+Remove-Item Env:\GIT_CONFIG_COUNT, Env:\GIT_CONFIG_KEY_0, Env:\GIT_CONFIG_VALUE_0 -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $sy -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- 출력 스타일 -------------------------------------------------------------

@@ -182,12 +182,14 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 
 **`powershell.exe`를 호출하지 않는다.** 훅도 동기화도 `pwsh`로만 실행된다.
 
-**고친 뒤에는 검사 5개를 모두 실행한다.**
+**고친 뒤에는 검사 7개를 모두 실행한다.**
 
 ```
 pwsh -NoProfile -File tests\test_control_tower.ps1
+pwsh -NoProfile -File tests\test_plugin_updates.ps1
 pwsh -NoProfile -File tests\test_doc_formats.ps1
 pwsh -NoProfile -File tests\test_devops.ps1
 pwsh -NoProfile -File tests\test_dashboard.ps1
 pwsh -NoProfile -File tests\test_design.ps1
+pwsh -NoProfile -File tests\test_github.ps1
 ```

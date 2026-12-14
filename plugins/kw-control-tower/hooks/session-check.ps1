@@ -336,6 +336,7 @@ $quietRules = [System.Collections.ArrayList]::new()
 function Add-QuietRule([string]$Rule) { [void]$quietRules.Add($Rule) }
 $remoteOf = @{}          # 마켓플레이스 이름 → GitHub 의 최신 commit 번호. 동기화에 전달한다
 $updates = [System.Collections.ArrayList]::new()   # 동기화 단계 11 이 업데이트할 다른 마켓플레이스
+$records = @{}           # 동기화 단계 11 이 상태 파일에 적을 값. 빈 값이면 그 줄을 삭제한다
 $script:NetMs = 0        # 훅 자체의 실행 시간에 포함하지 않는 네트워크 시간
 
 # 자동 실행 세션(claude -p, SDK)은 끝날 때 백그라운드 훅을 중단한다. 업데이트 도중에 끊기지 않게 시작하지 않는다.
@@ -380,10 +381,11 @@ try {
     $knownRoot = Get-Prop $known 'marketplaces'; if ($null -eq $knownRoot) { $knownRoot = $known }
     $script:Budget.Files++
     . (Join-PathText $root 'scripts\plugin-updates.ps1')
-    $oursNames = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' })
+    $oursNames = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' }) +
+        @($manifest.retiredMarketplaces | ForEach-Object { Get-Prop $_ 'name' })
     $targets = @(Get-UpdateTargets $settings $knownRoot $installedOf $oursNames)
     foreach ($t in $targets) { $t.Check = Start-RemoteCheck $t }
-    $checkUntil = [datetime]::UtcNow.AddSeconds(3)
+    $checkUntil = [datetime]::UtcNow.AddSeconds(5)
 
     # --- 질문 1과 2. 필수 플러그인이 설치되어 있나, 활성화되어 있나 --------
     # 두 질문은 답이 있는 파일도, 고치는 명령도 다르다. install 은 사용자가 비활성화한 것을
@@ -590,11 +592,12 @@ try {
 
         # 등록이 없는 파일은 마켓플레이스 등록을 보는 질문이 다룬다.
         $refLate = $false
+        $regLate = $false   # 폴더가 아니라 등록 파일이 다른 브랜치를 가리킨다
         $takesRef = $false
         foreach ($reg in @($m.Known, $m.Settings)) {
             if ($wantRef -and (Test-TakesRef $reg)) {
                 $takesRef = $true
-                if ("$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $wantRef) { $refLate = $true }
+                if ("$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $wantRef) { $refLate = $true; $regLate = $true }
             }
         }
         # 등록 파일만 바뀌고 폴더가 이전 브랜치에 남은 PC 도 다시 바꾸게 한다. 동기화는 폴더가 그 브랜치가 아니면
@@ -607,7 +610,7 @@ try {
 
         # 등록을 아직 바꾸지 않은 PC 의 폴더는 다른 브랜치라 비교할 수 없다. 등록을 바꾸면 폴더도 함께 바뀐다.
         $cloneLate = $false
-        if (-not $refLate) {
+        if ($regLate -or -not $refLate) {
             $src = Get-Prop $m.Known 'source'
             if ($null -eq $src) { $src = Get-Prop $m.Settings 'source' }
             $url = Get-RemoteUrl $src
@@ -619,7 +622,10 @@ try {
                 $script:NetMs += $net.ElapsedMilliseconds
                 $sw.Start()
             }
-            if ($remote) {
+            # 그 브랜치가 GitHub 에 아직 없거나 읽지 못했으면 등록을 바꿀 수 없다. 없는 브랜치를 적으면 업데이트가 멈추므로
+            # 그대로 두고, 확인되는 세션에 바꾼다.
+            if ($regLate -and -not $remote) { continue }
+            if ($remote -and -not $regLate) {
                 $remoteOf[$mkName] = $remote
                 $head = Get-MarketplaceHead $mkDir
                 $cloneLate = (-not $head) -or (-not $remote.StartsWith($head) -and -not $head.StartsWith($remote))
@@ -632,7 +638,7 @@ try {
             foreach ($pluginId in @($installedOf.PSObject.Properties.Name)) {
                 if (-not $pluginId.EndsWith("@$mkName")) { continue }
                 foreach ($scope in @(Get-Prop $installedOf $pluginId)) {
-                    # claude plugin update 는 사용자 범위로 설치한 것만 업데이트한다.
+                    # 프로젝트 범위로 설치한 것은 그 프로젝트의 몫이라 사용자 범위만 업데이트한다.
                     if (@($null, 'user') -notcontains (Get-Prop $scope 'scope')) { continue }
                     $ver = "$(Get-Prop $scope 'version')"
                     if (Test-OlderVersion $ver $released) {
@@ -653,7 +659,7 @@ try {
             if ($late.Count -gt 0 -or $cloneLate -or $refLate) {
                 [void]$heldSay.Add('  지금 업데이트하려면 아래를 실행해 주십시오.')
                 [void]$heldSay.Add("      claude plugin marketplace update $mkName")
-                foreach ($l in $late) { [void]$heldSay.Add("      claude plugin update $($l.Id)") }
+                foreach ($l in $late) { [void]$heldSay.Add("      claude plugin update $($l.Id) --scope user") }
             }
             continue
         }
@@ -671,7 +677,7 @@ try {
     if ($refreshed) {
         try { $stale = ([datetime]::Parse($refreshed) -lt [datetime]::Now.AddDays(-14)) } catch { $stale = $true }
     }
-    if ($stale) {
+    if ($stale -and -not $heldToday) {
         Add-Note 1 '내려받은 마켓플레이스를 14일 넘게 업데이트하지 않았습니다.'
     }
 
@@ -820,24 +826,48 @@ try {
     # 클로드 코드의 자동 업데이트는 첫 메시지 뒤 최대 10분 안의 무작위 시각에 실행되고 실패해도 알리지 않는다. 그래서 같은
     # 명령을 동기화가 정해진 시점에 실행하고 결과를 확인한다(2026-12-14 사용자 결정). 업데이트를 마친 commit 번호를
     # 상태 파일의 synced-<이름> 에 적고 GitHub 와 비교한다. 폴더의 commit 번호만 보면 폴더는 새것인데 플러그인 업데이트에
-    # 실패한 PC 를 놓친다. GitHub 를 3초 안에 읽지 못하면 다음 세션에 다시 확인한다.
+    # 실패한 PC 를 놓친다. GitHub 를 5초 안에 읽지 못하면 다음 세션에 다시 확인한다.
+    #
+    # 확인하지 못한 첫 날짜와 마지막으로 알린 날짜는 상태 파일의 unchecked-<이름> 에 둔다. 훅은 파일을 고치지 않으므로 값이
+    # 바뀌는 세션에만 동기화에 맡긴다. 7일 넘게 확인하지 못했거나 등록에 적힌 브랜치가 사라졌으면 하루에 한 번 알린다.
+    $todayText = [datetime]::Now.ToString('yyyy-MM-dd')
     foreach ($t in $targets) {
         $sw.Stop()
         $net = [System.Diagnostics.Stopwatch]::StartNew()
         $refs = Wait-RemoteCheck $t.Check $checkUntil
         $script:NetMs += $net.ElapsedMilliseconds
         $sw.Start()
-        $choice = Get-RemoteChoice $refs $t.Ref
-        $official = $script:OfficialMarketplaces -contains $t.Name
-        if ($null -eq $choice -or -not (Test-UpdateDue $kwState["synced-$($t.Name)"] $choice.Sha $official)) { continue }
-        $day, $n = "$($kwState["fails-$($t.Name)"])" -split ';'
-        if ($day -eq [datetime]::Now.ToString('yyyy-MM-dd') -and [int]$n -ge 3) {
-            foreach ($l in (Get-UpdateFailureLines $t)) { [void]$heldSay.Add($l) }
+        $choice = Get-RemoteChoice $refs $t.Ref (Test-ReleaseRepo $t.Url (Get-Prop $manifest 'releaseBranchRepos'))
+        $key = "unchecked-$($t.Name)"
+        if ($null -eq $choice) {
+            $since, $told = "$($kwState[$key])" -split ';'
+            if (-not $since) { $since = $todayText }
+            $names = @($t.Ids | ForEach-Object { $_.Substring(0, $_.LastIndexOf('@')) }) -join ', '
+            $gone = $refs -and $t.Ref
+            $long = try { [datetime]::ParseExact($since, 'yyyy-MM-dd', $null) -lt [datetime]::Today.AddDays(-7) } catch { $false }
+            if (($gone -or $long) -and $told -ne $todayText -and -not $UpdateOnly) {
+                $told = $todayText
+                if ($gone) { Add-Ask "$names 의 마켓플레이스 등록에 적힌 브랜치 $($t.Ref) 가 GitHub 에 없어 새 버전을 확인하지 못했습니다. 플러그인 담당자에게 문의해 주십시오: $($t.Name)" }
+                else { Add-Ask "$names 의 새 버전을 7일 넘게 확인하지 못했습니다. GitHub 접속과 로그인을 확인해 주십시오: $($t.Name)" }
+            }
+            if ($kwState[$key] -ne "$since;$told") { $records[$key] = "$since;$told" }
             continue
         }
-        [void]$updates.Add(@{ Name = $t.Name; Ref = $choice.Ref; Sha = $choice.Sha; Switch = $choice.Switch; Ids = $t.Ids })
+        if ($kwState[$key]) { $records[$key] = '' }
+        $switch = $choice.Ref -and (@($t.Refs | Where-Object { $_ -ne $choice.Ref }).Count -gt 0)
+        $official = $script:OfficialMarketplaces -contains $t.Name
+        if (-not $switch -and -not (Test-UpdateDue $kwState["synced-$($t.Name)"] $choice.Sha $official)) { continue }
+        $day, $n, $failed = "$($kwState["fails-$($t.Name)"])" -split ';'
+        # 사용자가 직접 업데이트했으면 보류하지 않는다. 동기화가 확인하고 실패 기록을 삭제한다.
+        if ($day -eq $todayText -and [int]$n -ge 3 -and
+            ($switch -or -not (Test-AllCurrent (Join-PathText (Join-PathText $plugins 'marketplaces') $t.Name) $installedOf $t.Ids $choice.Sha))) {
+            foreach ($l in (Get-UpdateFailureLines $t ("$failed" -split ','))) { [void]$heldSay.Add($l) }
+            continue
+        }
+        [void]$updates.Add(@{ Name = $t.Name; Ref = $choice.Ref; Sha = $choice.Sha; Switch = [bool]$switch; Ids = $t.Ids })
     }
     if ($updates.Count -gt 0) { Add-Note 11 "새 버전이 있는 마켓플레이스가 있습니다: $(($updates | ForEach-Object { $_.Name }) -join ', ')" -Update }
+    elseif ($records.Count -gt 0) { Add-Note 11 '마켓플레이스를 확인한 기록을 바꿉니다.' -Update }
 }
 catch {
     # 사용자에게는 아무것도 표시하지 않고 종료한다. 세션 시작을 훅의 사정으로 어지럽히지 않는다.
@@ -999,6 +1029,7 @@ try {
     # 업데이트하지 못했으면 실패 횟수를 센다.
     $env:KWCT_REMOTE_HEAD = (@($remoteOf.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ';')
     $env:KWCT_UPDATES = [System.Text.Json.JsonSerializer]::Serialize($updates.ToArray(), [object[]], (Get-JsonOption))
+    $env:KWCT_RECORDS = [System.Text.Json.JsonSerializer]::Serialize($records, [hashtable], (Get-JsonOption))
     # -Brief 로 호출한다. 동기화는 진행 출력을 기록 파일에 두고 결과만 낸다.
     $out = & pwsh -NoProfile -NonInteractive -File $sync -Brief -Steps ($runSteps -join ',') -BudgetSeconds 60 @(if ($UpdateOnly) { '-UpdateOnly' }) 2>&1
     $syncLog = Join-PathText $cfg 'kw-control-tower.sync.log'

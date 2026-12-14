@@ -18,26 +18,63 @@ $script:OfficialMarketplaces = @(
     'agent-skills', 'anthropic-agent-skills', 'life-sciences', 'knowledge-work-plugins', 'claude-for-legal',
     'claude-for-financial-services', 'financial-services-plugins', 'first-party-plugins', 'claude-tag-plugins')
 
+# 공식이지만 클로드 코드가 값이 없을 때 꺼진 것으로 보는 마켓플레이스다.
+$script:OfficialOffByDefault = @('knowledge-work-plugins', 'first-party-plugins')
+
+# git 은 절대 경로로 실행한다. 작업 폴더에 놓인 같은 이름의 프로그램을 실행하지 않기 위해서다.
+# Get-Command 는 처음 부를 때 135밀리초가 걸려(2026-12-14 측정) PATH 를 직접 본다.
+$script:GitExe = ''
+foreach ($d in "$env:PATH".Split(';')) {
+    $d = $d.Trim('"', ' ')
+    if ($d -match '^[A-Za-z]:\\' -and [System.IO.File]::Exists("$($d.TrimEnd('\'))\git.exe")) { $script:GitExe = "$($d.TrimEnd('\'))\git.exe"; break }
+}
+
+function Test-UpdatesOff {
+    # 사용자가 환경 변수로 자동 업데이트를 모두 껐는지 본다. 클로드 코드와 같은 변수를 쓴다.
+    $on = { param($n) "$([Environment]::GetEnvironmentVariable($n))" -match '^(1|true|yes|on)$' }
+    if (& $on 'FORCE_AUTOUPDATE_PLUGINS') { return $false }
+    return (& $on 'DISABLE_UPDATES') -or (& $on 'DISABLE_AUTOUPDATER') -or (& $on 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC')
+}
+
 function Test-AutoUpdate($Settings, $Known, [string]$Name) {
     # 클로드 코드와 같은 순서로 본다. 전역 설정, 등록 파일, 기본값이다.
     foreach ($reg in @((Get-Prop (Get-Prop $Settings 'extraKnownMarketplaces') $Name), (Get-Prop $Known $Name))) {
         $v = Get-Prop $reg 'autoUpdate'
         if ($null -ne $v) { return ($v -eq $true) }
     }
-    return ($script:OfficialMarketplaces -contains $Name)
+    return ($script:OfficialMarketplaces -contains $Name) -and ($script:OfficialOffByDefault -notcontains $Name)
 }
 
 function Get-UserEntry($InstalledOf, [string]$Id) {
-    # claude plugin update 는 사용자 범위로 설치한 것만 업데이트하므로 그 기록만 본다.
+    # 프로젝트 범위로 설치한 것은 그 프로젝트의 몫이라 사용자 범위의 기록만 본다.
     foreach ($e in @(Get-Prop $InstalledOf $Id)) {
         if ($null -ne $e -and @($null, 'user') -contains (Get-Prop $e 'scope')) { return $e }
     }
     return $null
 }
 
+function Get-SourceUrl($Source) {
+    # 등록의 source 에서 git 주소를 만든다. git 이 주소가 아니라 옵션으로 읽을 수 있는 값은 쓰지 않는다.
+    $url = if (Get-Prop $Source 'repo') { "https://github.com/$(Get-Prop $Source 'repo').git" } else { "$(Get-Prop $Source 'url')" }
+    if ($url -match '^(https://|ssh://|git@|file:///)') { return $url }
+    return $null
+}
+
+function Test-ReleaseRepo([string]$Url, $Repos) {
+    # release_AX 를 배포 브랜치로 쓰기로 한 저장소인지 본다. 목록은 manifest.json 의 releaseBranchRepos 다. 남의 저장소에
+    # 우연히 같은 이름의 브랜치가 있어도 받지 않는다. '/' 로 끝나는 항목은 그 아래 저장소 전부다.
+    $path = if ($Url -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)(.+?)(?:\.git)?/?$') { $Matches[1] } else { '' }
+    foreach ($r in @($Repos)) {
+        if (-not $r) { continue }
+        $text = if ("$r".Contains('://')) { $Url } else { $path }
+        if ($text -eq $r -or ("$r".EndsWith('/') -and $text.StartsWith($r, [StringComparison]::OrdinalIgnoreCase))) { return $true }
+    }
+    return $false
+}
+
 function Get-UpdateTargets($Settings, $Known, $InstalledOf, [string[]]$Skip) {
     # 설치된 플러그인이 있고 자동 업데이트가 켜진 마켓플레이스를 돌려준다. $Skip 은 목록(manifest.json)이 따로 다루는 이름이다.
-    if ($null -eq $InstalledOf) { return }
+    if ($null -eq $InstalledOf -or (Test-UpdatesOff)) { return }
     $byMk = [ordered]@{}
     foreach ($id in @($InstalledOf.PSObject.Properties.Name)) {
         $i = $id.LastIndexOf('@')
@@ -49,33 +86,35 @@ function Get-UpdateTargets($Settings, $Known, $InstalledOf, [string[]]$Skip) {
     }
     foreach ($name in @($byMk.Keys)) {
         if (-not (Test-AutoUpdate $Settings $Known $name)) { continue }
-        $reg = Get-Prop $Known $name
-        if ($null -eq $reg) { $reg = Get-Prop (Get-Prop $Settings 'extraKnownMarketplaces') $name }
-        if (-not (Test-TakesRef $reg)) { continue }
-        $src = Get-Prop $reg 'source'
-        $url = if (Get-Prop $src 'repo') { "https://github.com/$(Get-Prop $src 'repo').git" } else { "$(Get-Prop $src 'url')" }
-        # git 이 주소가 아니라 옵션으로 읽을 수 있는 값은 쓰지 않는다.
-        if ($url -notmatch '^(https://|ssh://|git@|file:///)') { continue }
-        @{ Name = $name; Url = $url; Ref = "$(Get-Prop $src 'ref')"; Ids = @($byMk[$name]) }
+        # 사용자가 고치는 파일은 전역 설정이므로 거기 적힌 브랜치를 등록 파일보다 먼저 본다.
+        $regs = @(@((Get-Prop (Get-Prop $Settings 'extraKnownMarketplaces') $name), (Get-Prop $Known $name)) | Where-Object { Test-TakesRef $_ })
+        if ($regs.Count -eq 0) { continue }
+        $refs = @($regs | ForEach-Object { "$(Get-Prop (Get-Prop $_ 'source') 'ref')" })
+        $url = Get-SourceUrl (Get-Prop $regs[-1] 'source')
+        if (-not $url) { continue }
+        @{ Name = $name; Url = $url; Ref = "$($refs | Where-Object { $_ } | Select-Object -First 1)"; Refs = $refs; Ids = @($byMk[$name]) }
     }
 }
 
 function Start-RemoteCheck($Target) {
     # git ls-remote 를 시작만 하고 기다리지 않는다. 로그인 창과 비밀번호 질문은 열지 않는다.
-    $psi = [System.Diagnostics.ProcessStartInfo]::new('git')
-    foreach ($a in @('ls-remote', $Target.Url, 'HEAD', "refs/heads/$script:ReleaseBranch")) { $psi.ArgumentList.Add($a) }
-    if ($Target.Ref) { $psi.ArgumentList.Add("refs/heads/$($Target.Ref)") }
+    if (-not $script:GitExe) { return $null }   # git 이 없는 PC 다
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($script:GitExe)
+    foreach ($a in @('-c', 'core.askPass=') + @('ls-remote', $Target.Url, 'HEAD', "refs/heads/$script:ReleaseBranch")) { $psi.ArgumentList.Add($a) }
+    if ($Target.Ref) { foreach ($a in @("refs/heads/$($Target.Ref)", "refs/tags/$($Target.Ref)", "refs/tags/$($Target.Ref)^{}")) { $psi.ArgumentList.Add($a) } }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.Environment['GIT_TERMINAL_PROMPT'] = '0'
     $psi.Environment['GCM_INTERACTIVE'] = 'never'
     $psi.Environment['GIT_SSH_COMMAND'] = 'ssh -oBatchMode=yes'
+    # 위 값이 있어도 git 은 askpass 프로그램을 실행해 비밀번호 창을 연다. VS Code 터미널에는 이 변수가 있다.
+    [void]$psi.Environment.Remove('GIT_ASKPASS'); [void]$psi.Environment.Remove('SSH_ASKPASS')
     try {
         $p = [System.Diagnostics.Process]::Start($psi)
         $p.StandardInput.Close()
         return @{ Process = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync() }
-    } catch { return $null }   # git 이 없는 PC 다
+    } catch { return $null }
 }
 
 function Wait-RemoteCheck($Check, [datetime]$Until) {
@@ -87,17 +126,19 @@ function Wait-RemoteCheck($Check, [datetime]$Until) {
     return $Check.Out.Result
 }
 
-function Get-RemoteChoice([string]$Text, [string]$Ref) {
-    # 받을 브랜치와 그 commit 번호를 고른다. 등록에 적힌 브랜치, 배포 브랜치, 기본 브랜치 순서다.
-    # Ref 가 비어 있으면 기본 브랜치다. 적힌 브랜치가 GitHub 에 없으면 다른 브랜치로 바꾸지 않고 $null 을 돌려준다.
+function Get-RemoteChoice([string]$Text, [string]$Ref, [bool]$AllowRelease) {
+    # 받을 브랜치와 그 commit 번호를 고른다. 등록에 적힌 브랜치나 태그, 배포 브랜치, 기본 브랜치 순서다. 배포 브랜치는
+    # $AllowRelease 가 참인 사내 저장소에서만 본다. Ref 가 비어 있으면 기본 브랜치다. 적힌 브랜치가 GitHub 에 없으면
+    # 다른 브랜치로 바꾸지 않고 $null 을 돌려준다.
     $heads = @{}
     foreach ($m in [regex]::Matches("$Text", '(?m)^([0-9a-f]{40})\t(\S+)\r?$')) { $heads[$m.Groups[2].Value] = $m.Groups[1].Value }
     if ($Ref) {
-        if ($heads["refs/heads/$Ref"]) { return @{ Ref = $Ref; Sha = $heads["refs/heads/$Ref"]; Switch = $false } }
+        # 설명이 붙은 태그는 태그 자체의 번호가 아니라 '^{}' 줄의 commit 번호를 쓴다.
+        foreach ($k in @("refs/heads/$Ref", "refs/tags/$Ref^{}", "refs/tags/$Ref")) { if ($heads[$k]) { return @{ Ref = $Ref; Sha = $heads[$k] } } }
         return $null
     }
-    if ($heads["refs/heads/$script:ReleaseBranch"]) { return @{ Ref = $script:ReleaseBranch; Sha = $heads["refs/heads/$script:ReleaseBranch"]; Switch = $true } }
-    if ($heads['HEAD']) { return @{ Ref = ''; Sha = $heads['HEAD']; Switch = $false } }
+    if ($AllowRelease -and $heads["refs/heads/$script:ReleaseBranch"]) { return @{ Ref = $script:ReleaseBranch; Sha = $heads["refs/heads/$script:ReleaseBranch"] } }
+    if ($heads['HEAD']) { return @{ Ref = ''; Sha = $heads['HEAD'] } }
     return $null
 }
 
@@ -124,11 +165,61 @@ function Get-ListedVersion([string]$Dir, [string]$Plugin) {
     return $null
 }
 
-function Get-UpdateFailureLines($Target) {
-    # 업데이트하지 못한 마켓플레이스의 알림이다. 플러그인 이름과 직접 실행할 명령을 적는다.
-    $names = @($Target.Ids | ForEach-Object { $_.Substring(0, $_.LastIndexOf('@')) }) -join ', '
+function Test-Listed([string]$Dir, [string]$Plugin) {
+    # 마켓플레이스 목록에 그 플러그인이 있는지 본다. 목록을 읽지 못하면 있는 것으로 본다.
+    try { $items = @(Get-Prop (Read-Json "$Dir\.claude-plugin\marketplace.json") 'plugins') } catch { return $true }
+    return ($items.Count -eq 0) -or ($null -eq $items[0]) -or (@($items | ForEach-Object { Get-Prop $_ 'name' }) -contains $Plugin)
+}
+
+function Test-SameCommit([string]$A, [string]$B) {
+    # git 이 아닌 공식 마켓플레이스의 번호는 GitHub 의 commit 번호와 앞 12자만 같다.
+    return ($A.Length -ge 12) -and ($B.Length -ge 12) -and ($A.Substring(0, 12) -eq $B.Substring(0, 12))
+}
+
+function Test-AllCurrent([string]$Dir, $InstalledOf, $Ids, [string]$Sha) {
+    # 폴더가 그 commit 이고 설치된 플러그인이 모두 거기 적힌 버전인지 본다. 사용자가 직접 업데이트한 PC 를 알아보는 데 쓴다.
+    if (-not (Test-SameCommit "$(Get-MarketplaceHead $Dir)" $Sha)) { return $false }
+    foreach ($id in @($Ids)) {
+        $plugin = $id.Substring(0, $id.LastIndexOf('@'))
+        if (-not (Test-Listed $Dir $plugin)) { continue }
+        $have = "$(Get-Prop (Get-UserEntry $InstalledOf $id) 'version')"
+        $want = Get-ListedVersion $Dir $plugin
+        $same = if ($want) { $have -eq $want } else { Test-SameCommit $have $Sha }
+        if (-not $same) { return $false }
+    }
+    return $true
+}
+
+function Test-SameContent([string]$A, [string]$B) {
+    # 설치된 폴더 두 개의 내용이 같은지 본다. 버전이 commit 번호인 플러그인은 자기 내용이 그대로여도 번호가 바뀐다.
+    # 클로드 코드가 폴더에 남기는 표시 파일은 비교하지 않는다.
+    if (-not $A -or -not $B -or $A -eq $B -or -not [System.IO.Directory]::Exists($A) -or -not [System.IO.Directory]::Exists($B)) { return $false }
+    $list = { param($d)
+        $m = @{}
+        foreach ($f in [System.IO.Directory]::EnumerateFiles($d, '*', [System.IO.SearchOption]::AllDirectories)) {
+            $rel = $f.Substring($d.TrimEnd('\').Length + 1)
+            if ($rel -notmatch '^(\.in_use|\.orphaned_at|\.git)(\\|$)') { $m[$rel] = [System.IO.FileInfo]::new($f).Length }
+        }
+        $m
+    }
+    try {
+        $x = & $list $A; $y = & $list $B
+        if ($x.Count -ne $y.Count) { return $false }
+        foreach ($k in $x.Keys) { if ($x[$k] -ne $y[$k]) { return $false } }
+        foreach ($k in $x.Keys) {
+            if ((Get-FileHash -LiteralPath "$A\$k").Hash -ne (Get-FileHash -LiteralPath "$B\$k").Hash) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Get-UpdateFailureLines($Target, $Ids) {
+    # 업데이트하지 못한 마켓플레이스의 알림이다. 실패한 플러그인 이름과 직접 실행할 명령을 적는다.
+    $Ids = @($Ids | Where-Object { $_ })
+    if ($Ids.Count -eq 0) { $Ids = $Target.Ids }
+    $names = @($Ids | ForEach-Object { $_.Substring(0, $_.LastIndexOf('@')) }) -join ', '
     "  - $names : 새 버전이 있지만 업데이트하지 못했습니다."
     '  지금 업데이트하려면 아래를 실행해 주십시오.'
     "      claude plugin marketplace update $($Target.Name)"
-    foreach ($id in $Target.Ids) { "      claude plugin update $id" }
+    foreach ($id in $Ids) { "      claude plugin update $id --scope user" }
 }

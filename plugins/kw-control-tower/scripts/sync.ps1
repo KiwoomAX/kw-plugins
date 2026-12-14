@@ -35,6 +35,7 @@ $script:Failed   = New-Object System.Collections.ArrayList
 $script:Moved    = New-Object System.Collections.ArrayList   # 릴리즈된 버전으로 업데이트한 플러그인과 이전 버전
 $script:UpdateFailed = New-Object System.Collections.ArrayList   # 업데이트 실패. Kind 가 plugin 이면 플러그인과 버전, marketplace 면 마켓플레이스 이름
 $script:OtherFailed = New-Object System.Collections.ArrayList   # 업데이트하지 못한 다른 마켓플레이스. kw-plugins 의 실패 횟수와 섞지 않는다
+$script:OutOfTime = $false   # 단계 11 의 마켓플레이스 하나가 제한 시간에 걸렸으면 참
 $script:CallUntil = $null   # 단계 11 이 마켓플레이스 하나에 쓰는 제한 시각
 $script:RefFailed = $false   # 마켓플레이스 등록을 목록의 ref 로 바꾸지 못했으면 참
 $script:Log      = New-Object System.Collections.ArrayList   # -Brief 일 때 화면 대신 모은 진행 출력
@@ -223,16 +224,16 @@ function Invoke-Claude {
     if ($null -ne $script:CallUntil) { $left = [Math]::Min($left, [int][Math]::Floor(($script:CallUntil - (Get-Date)).TotalSeconds)) }
     if ($left -le 0) {
         # 시작하지 않은 호출은 미룬 것이다. 중단된 것으로 적으면 앞 단계 탓에 이 단계가 그날 보류된다.
+        $script:OutOfTime = $true
         Say "제한 시간이 다 되어 실행하지 않았습니다: claude $($ClaudeArgs -join ' ')"
         [void]$script:Deferred.Add($script:Current)
         return $false
     }
     $file = $script:ClaudeExe
     if ($file -like '*.ps1') {
-        # 테스트용 가짜 프로그램이다. 이 프로그램 안에서 실행해 출력과 종료 코드를 그대로 받는다. 한 호출 안에서는 중단할 수 없다.
-        $script:LastOut = @(& $file @ClaudeArgs 2>&1 | ForEach-Object { "$_" })
-        foreach ($l in $script:LastOut) { Say $l }
-        return ($LASTEXITCODE -eq 0)
+        # npm 으로 설치한 PC 에서는 claude 가 .ps1 이다. 같은 프로그램 안에서 실행하면 제한 시간에 중단할 수 없어 따로 실행한다.
+        $ClaudeArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $file) + $ClaudeArgs
+        $file = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
     }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $file
@@ -250,6 +251,7 @@ function Invoke-Claude {
     $ms = if ($left -ge 2000000) { -1 } else { $left * 1000 }
     if (-not $p.WaitForExit($ms)) {
         try { $p.Kill($true) } catch { }
+        $script:OutOfTime = $true
         Say "제한 시간이 다 되어 멈췄습니다: claude $($ClaudeArgs -join ' ')"
         if (-not $Optional) { [void]$script:TimedOutSteps.Add($script:Current) }
         # 쓰기 도중에 중단했으면 설정 파일이 반쯤 쓰였을 수 있다. 읽을 수 있는지 확인하고 형식 오류면 알린다.
@@ -290,10 +292,9 @@ function Update-CloneInPlace([string]$Name, [string]$Ref) {
     $dir = Join-Path (Join-Path $pluginsDir 'marketplaces') $Name
     if (-not (Test-Path -LiteralPath (Join-Path $dir '.git')) -or -not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
     # git 호출은 제한 시간으로 중단할 수 없다. 받아 두기가 멈춰도 제한 시간 안에 끝나도록 남은 시간이 넉넉할 때만 한다.
-    if ((Get-Remaining) -lt 30) { return $false }
+    if ((Get-Remaining) -lt 30) { $script:OutOfTime = $true; return $false }
     $old = "$(& git -C $dir rev-parse HEAD 2>$null)".Trim()
     if (-not $old) { return $false }
-    $env:GIT_TERMINAL_PROMPT = '0'
     # 네트워크가 멈추면 10초 뒤 중단한다. 훅의 제한 시간 안에 끝나야 한다.
     # 처음에 한 브랜치만 받은 폴더에는 다른 브랜치의 자리가 없으므로 받을 곳을 함께 적는다.
     $spec = @(if ($Ref) { "+refs/heads/${Ref}:refs/remotes/origin/${Ref}" })
@@ -329,6 +330,13 @@ function Set-SourceRef($Registration, [string]$Ref) {
     if (-not (Test-TakesRef $Registration) -or "$(Get-Prop $source 'ref')" -eq $Ref) { return $false }
     $source | Add-Member -NotePropertyName 'ref' -NotePropertyValue $Ref -Force
     return $true
+}
+function Test-RemoteBranch([string]$Url, [string]$Ref) {
+    # GitHub 에 그 브랜치가 있는지 본다. 있으면 참, 없으면 거짓, 읽지 못했으면 $null 이다.
+    if (-not $Url) { return $null }
+    $text = Wait-RemoteCheck (Start-RemoteCheck @{ Url = $Url; Ref = '' }) ([datetime]::UtcNow.AddSeconds(10))
+    if (-not $text) { return $null }
+    return ($text -match "(?m)\trefs/heads/$([regex]::Escape($Ref))\r?$")
 }
 function Add-MarketplaceFailure([string]$Name) {
     # 마켓플레이스 하나의 실패는 알림과 실패 횟수에 한 번만 넣는다.
@@ -492,6 +500,12 @@ if ($missing.Count -gt 0) {
 # 프로그램이 실행 중이어도 10분 넘은 것은 멈춘 것으로 보고 삭제한다.
 $syncLock = Join-Path $cfg 'kw-control-tower.sync.lock'
 $lockOwner = Join-Path $syncLock 'owner'
+$env:GIT_TERMINAL_PROMPT = '0'
+if ($Brief) {
+    # 훅이 호출한 실행에서는 git 이 로그인 창이나 비밀번호 창을 열지 않게 한다. 사용자는 무슨 창인지 알 수 없다.
+    $env:GCM_INTERACTIVE = 'never'
+    Remove-Item Env:\GIT_ASKPASS, Env:\SSH_ASKPASS -ErrorAction SilentlyContinue
+}
 if (-not $WhatIfOnly) {
     if (Test-Path -LiteralPath $syncLock) {
         # 확인 직후 다른 창이 잠금 폴더를 삭제했으면 Get-Item 이 오류를 내고 훅이 그 오류를 전달한다. 오류를 무시한다.
@@ -508,7 +522,7 @@ if (-not $WhatIfOnly) {
         }
     }
     try { New-Item -ItemType Directory -Path $syncLock -ErrorAction Stop | Out-Null }
-    catch { Write-Host 'kw-control-tower: 다른 창에서 동기화가 실행 중이라 이번에는 건너뜁니다.'; exit 0 }
+    catch { Write-Host 'kw-control-tower: 다른 창에서 동기화가 실행 중이라 이번에는 건너뜁니다. 그 창에 새 버전 알림이 나오면 이 창에서도 /reload-plugins 를 입력해 주십시오.'; exit 0 }
     $me = [System.Diagnostics.Process]::GetCurrentProcess()
     "$($me.Id)|$($me.StartTime.ToUniversalTime().Ticks)" | Set-Content -LiteralPath $lockOwner -Encoding ascii -NoNewline -ErrorAction SilentlyContinue
 }
@@ -516,7 +530,10 @@ if (-not $WhatIfOnly) {
 try {
 
 # 상태 파일에는 단계가 기억해야 하는 것만 적는다. 라이브러리 목록 확인값(requirements), 마켓플레이스를 업데이트한 시각
-# (refreshed), 권장 기록(suggestedDone), 단계별 실패 확인값(stuck-step<N>)이다. 이전 버전이 적은 ranOnce 는 권장 기록으로 전환할 때만 읽는다.
+# (refreshed), 권장 기록(suggestedDone), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
+# 다른 마켓플레이스는 이름마다 업데이트를 마친 commit 번호(synced-), 하루 실패 횟수와 실패한 플러그인(fails-), 제한 시간에 걸려
+# 남은 업데이트(partial-), GitHub 를 확인하지 못한 날짜(unchecked-)를 적는다.
+# 이전 버전이 적은 ranOnce 는 권장 기록으로 전환할 때만 읽는다.
 $state = @{}
 if (Test-Path -LiteralPath $statePath) {
     foreach ($line in (Get-Content -LiteralPath $statePath -Encoding UTF8)) {
@@ -555,7 +572,8 @@ try {
     $settings = Read-Json $settingsPath
     if ($null -eq $settings) { throw "settings.json 읽기 실패" }
     $known = Read-Json $knownPath
-    Remove-MarketplaceLeftovers $known
+    if (-not $UpdateOnly) { Remove-MarketplaceLeftovers $known }
+    . (Join-Path $root 'scripts\plugin-updates.ps1')
 
     foreach ($mk in @($manifest.marketplaces)) {
         $name = Get-Prop $mk 'name'
@@ -569,6 +587,8 @@ try {
         $inKnown    = ($null -ne (Get-Prop $knownRoot $name))
 
         if (-not $inSettings -and -not $inKnown) {
+            if ($UpdateOnly) { continue }   # 백그라운드에서는 업데이트만 한다
+            if ($ref -and -not $WhatIfOnly -and (Test-RemoteBranch "https://github.com/$repo.git" $ref) -eq $false) { $ref = '' }
             if (Invoke-Claude @('plugin', 'marketplace', 'add', $(if ($ref) { "$repo#$ref" } else { $repo }))) { Note "마켓플레이스를 등록했습니다: $name" }
             else { Fail '1' "마켓플레이스 등록에 실패했습니다: $name" }
             continue
@@ -584,14 +604,14 @@ try {
         $b = Get-Prop $kr $name
 
         $wrote = $false
-        if ($null -ne $a -and (Get-Prop $a 'autoUpdate') -ne $true) {
+        if (-not $UpdateOnly -and $null -ne $a -and (Get-Prop $a 'autoUpdate') -ne $true) {
             if (-not $WhatIfOnly) {
                 $a | Add-Member -NotePropertyName 'autoUpdate' -NotePropertyValue $true -Force
                 Save-Json $settings $settingsPath
             }
             $wrote = $true
         }
-        if ($null -ne $b -and (Get-Prop $b 'autoUpdate') -ne $true) {
+        if (-not $UpdateOnly -and $null -ne $b -and (Get-Prop $b 'autoUpdate') -ne $true) {
             if (-not $WhatIfOnly) {
                 $b | Add-Member -NotePropertyName 'autoUpdate' -NotePropertyValue $true -Force
                 Save-Json $known $knownPath
@@ -602,7 +622,16 @@ try {
 
         # 등록이 목록의 ref 를 받지 않으면 두 등록 파일에 ref 를 적는다. 등록을 지웠다가 다시 만들면 그 마켓플레이스에서
         # 설치한 플러그인이 모두 제거되므로 파일을 고친다. 이어지는 marketplace update 가 폴더를 그 브랜치로 다시 내려받는다.
+        #
+        # 그 브랜치가 GitHub 에 있는 것을 확인했을 때만 적는다. 없는 브랜치를 적으면 그 PC 의 업데이트가 모두 멈춘다.
         $switch = $ref -and -not (Test-MarketplaceRef $name $ref)
+        $regLate = @(@($a, $b) | Where-Object { (Test-TakesRef $_) -and "$(Get-Prop (Get-Prop $_ 'source') 'ref')" -ne $ref })
+        if ($switch -and $regLate.Count -gt 0 -and -not $WhatIfOnly -and
+            (Test-RemoteBranch (Get-SourceUrl (Get-Prop $regLate[-1] 'source')) $ref) -ne $true) {
+            Say "$name : GitHub 에서 $ref 브랜치를 확인하지 못해 등록을 그대로 둡니다."
+            $switch = $false
+            $ref = ''
+        }
         if ($switch -and -not $WhatIfOnly) {
             if (Set-SourceRef $a $ref) { Save-Json $settings $settingsPath }
             if (Set-SourceRef $b $ref) { Save-Json $known $knownPath }
@@ -727,11 +756,11 @@ try {
         if (-not $released -or $null -eq $ipOf) { continue }
         foreach ($pluginId in @($ipOf.PSObject.Properties.Name)) {
             if (-not $pluginId.EndsWith("@$mkName")) { continue }
-            # claude plugin update 는 사용자 범위로 설치한 것만 업데이트한다. 프로젝트 범위까지 보면 매 세션 실패가 된다.
+            # 프로젝트 범위로 설치한 것은 그 프로젝트의 몫이다. --scope 를 적지 않으면 명령이 프로젝트 범위를 먼저 고른다.
             $old = @(Get-Prop $ipOf $pluginId | Where-Object { @($null, 'user') -contains (Get-Prop $_ 'scope') } |
                      ForEach-Object { "$(Get-Prop $_ 'version')" } | Where-Object { Test-OlderVersion $_ $released })
             if ($old.Count -eq 0) { continue }
-            $ok = Invoke-Claude @('plugin', 'update', $pluginId)
+            $ok = Invoke-Claude @('plugin', 'update', $pluginId, '--scope', 'user')
             if ($WhatIfOnly) { continue }
             # 명령의 성공 여부가 아니라 설치 기록의 버전으로 확인한다. 명령이 성공했으면 기록이 바뀔 때까지 3초까지 기다리고,
             # 실패했으면 다른 프로그램이 먼저 업데이트했는지 한 번만 본다.
@@ -1250,16 +1279,21 @@ Save-State
 # ---------------------------------------------------------------- 단계 11
 # 세션 점검 훅이 전달한 마켓플레이스만 업데이트한다. kw-plugins 는 단계 1·2 가 다룬다. 시간이 모자라면 이 단계만
 # 다음 세션으로 밀리도록 맨 마지막에 둔다.
-function Get-InstalledVersion([string]$Id) {
-    try { return "$(Get-Prop (Get-UserEntry (Get-Prop (Read-Json (Join-Path $pluginsDir 'installed_plugins.json')) 'plugins') $Id) 'version')" } catch { return '' }
+function Get-InstalledEntry([string]$Id) {
+    try { return (Get-UserEntry (Get-Prop (Read-Json (Join-Path $pluginsDir 'installed_plugins.json')) 'plugins') $Id) } catch { return $null }
+}
+function Test-OtherRef($T) {
+    # 태그로 고정한 등록은 폴더가 브랜치에 있지 않으므로 commit 번호로 확인한다.
+    if (-not $T.Ref -or (Test-MarketplaceRef $T.Name $T.Ref)) { return $true }
+    return (Test-SameCommit "$(Get-MarketplaceHead (Join-Path (Join-Path $pluginsDir 'marketplaces') $T.Name))" $T.Sha)
 }
 function Update-OtherMarketplace($T) {
-    # 마켓플레이스 하나와 거기서 설치한 플러그인을 업데이트한다. 명령이 성공했다는 출력이 아니라 폴더의 commit 번호와
-    # 설치 기록의 버전으로 확인하고, 모두 맞으면 참을 돌려준다.
+    # 마켓플레이스 하나와 거기서 설치한 플러그인을 업데이트하고, 업데이트하지 못한 플러그인을 돌려준다. 명령이 성공했다는
+    # 출력이 아니라 폴더의 commit 번호와 설치 기록의 버전으로 확인한다.
     $dir = Join-Path (Join-Path $pluginsDir 'marketplaces') $T.Name
     $before = Get-MarketplaceHead $dir
     if ($T.Switch) {
-        # 등록에 브랜치가 없고 GitHub 에 release_AX 가 있으면 등록에 적는다. 이어지는 명령이 폴더를 그 브랜치로 옮긴다.
+        # 훅이 고른 브랜치를 두 등록 파일에 같이 적는다. 이어지는 명령이 폴더를 그 브랜치로 옮긴다.
         $known = Read-Json $knownPath
         $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
         if (Set-SourceRef (Get-Prop $kr $T.Name) $T.Ref) { Save-Json $known $knownPath }
@@ -1268,61 +1302,91 @@ function Update-OtherMarketplace($T) {
     }
     $ok = Invoke-Claude @('plugin', 'marketplace', 'update', $T.Name) -Optional
     $inUse = (-not $ok) -and (($script:LastOut -join "`n") -match 'because it is in use')
-    if ($inUse -or ($ok -and $T.Ref -and -not (Test-MarketplaceRef $T.Name $T.Ref))) { $ok = Update-CloneInPlace $T.Name $T.Ref }
-    if (-not $ok -or ($T.Ref -and -not (Test-MarketplaceRef $T.Name $T.Ref))) { return $false }
-    $done = $T.Sha
+    if ($inUse -or ($ok -and -not (Test-OtherRef $T))) { $ok = Update-CloneInPlace $T.Name $T.Ref }
+    if (-not $ok -or -not (Test-OtherRef $T)) { return @($T.Ids) }
+    $head = Get-MarketplaceHead $dir
     if (Test-Path -LiteralPath (Join-Path $dir '.git')) {
         # 확인한 뒤 GitHub 에 commit 이 더 올라왔으면 폴더가 더 새것이다. 그대로 남아 있을 때만 실패다.
-        $head = Get-MarketplaceHead $dir
-        if (-not $head -or ($head -ne $T.Sha -and $head -eq $before)) { return $false }
+        if (-not $head -or ($head -ne $T.Sha -and $head -eq $before)) { return @($T.Ids) }
         $done = $head
+    } else {
+        # git 이 아닌 공식 마켓플레이스는 GitHub 보다 늦게 바뀔 수 있다. 아직이면 실패가 아니라 받은 commit 까지만 적는다.
+        $done = if (-not $head -or (Test-SameCommit $head $T.Sha)) { $T.Sha } else { $head }
     }
 
-    $allOk = $true
+    $key = "partial-$($T.Name)"
+    $pSha, $pIds = "$($state[$key])" -split ';'
+    $finished = [System.Collections.ArrayList]@(if ($pSha -eq $done) { "$pIds" -split ',' | Where-Object { $_ } })
+    $settings = Read-Json $settingsPath
+    $failed = [System.Collections.ArrayList]::new()
     foreach ($id in @($T.Ids)) {
-        $old = Get-InstalledVersion $id
-        $want = Get-ListedVersion $dir $id.Substring(0, $id.LastIndexOf('@'))
+        if ($finished -contains $id) { continue }
+        $plugin = $id.Substring(0, $id.LastIndexOf('@'))
+        # 마켓플레이스가 목록에서 뺀 플러그인은 업데이트할 것이 없다. 설치된 것은 그대로 둔다.
+        if (-not (Test-Listed $dir $plugin)) { Say "$id : 마켓플레이스 목록에 없어 업데이트하지 않습니다."; continue }
+        $entry = Get-InstalledEntry $id
+        $old = "$(Get-Prop $entry 'version')"; $oldDir = "$(Get-Prop $entry 'installPath')"
+        $want = Get-ListedVersion $dir $plugin
         if ($want -and ($want -eq $old)) { continue }
         # 적힌 버전이 더 낮으면 내리지 않는다.
         if ($want -match '^\d+\.\d+\.\d+$' -and $old -match '^\d+\.\d+\.\d+$' -and [version]$want -lt [version]$old) { continue }
-        $ok = Invoke-Claude @('plugin', 'update', $id) -Optional
-        $new = Get-InstalledVersion $id
+        $ok = Invoke-Claude @('plugin', 'update', $id, '--scope', 'user') -Optional
+        $entry = Get-InstalledEntry $id; $new = "$(Get-Prop $entry 'version')"
         if ($want) {
             $until = [datetime]::UtcNow.AddSeconds($(if ($ok) { 3 } else { 0 }))
-            while ($new -ne $want -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $new = Get-InstalledVersion $id }
+            while ($new -ne $want -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $entry = Get-InstalledEntry $id; $new = "$(Get-Prop $entry 'version')" }
             $ok = ($new -eq $want)
         }
-        if (-not $ok) { $allOk = $false }
+        if ($ok) {
+            [void]$finished.Add($id)
+            $script:Progress = $true
+            $state[$key] = "$done;$($finished -join ',')"
+        } else { [void]$failed.Add($id) }
         if ($new -and $new -ne $old) {
+            Note "플러그인을 새 버전으로 업데이트했습니다: $id" -Moved
+            # 비활성화한 플러그인과 번호만 바뀌고 내용이 같은 플러그인은 알리지 않는다. 다시 불러올 것이 없다.
+            if ((Get-Prop (Get-Prop $settings 'enabledPlugins') $id) -eq $false) { continue }
+            if ($new -notmatch '^\d+\.\d+\.\d+' -and (Test-SameContent $oldDir "$(Get-Prop $entry 'installPath')")) { continue }
             $script:Restart = $true
             [void]$script:Moved.Add(@{ Id = $id; Old = $old; New = $new; Other = $true })
-            Note "플러그인을 새 버전으로 업데이트했습니다: $id" -Moved
         }
     }
     # 업데이트를 마친 commit 번호다. 세션 점검 훅이 GitHub 와 비교한다.
-    if ($allOk) { $state["synced-$($T.Name)"] = "$done;$(Get-Date -Format 'yyyy-MM-dd')" }
-    return $allOk
+    if ($failed.Count -eq 0) {
+        $state["synced-$($T.Name)"] = "$done;$(Get-Date -Format 'yyyy-MM-dd')"
+        $state.Remove($key)
+    }
+    return @($failed)
 }
 Show '11. 자동 업데이트가 켜진 다른 마켓플레이스를 업데이트합니다.'
 if (Want 11) {
     . (Join-Path $root 'scripts\plugin-updates.ps1')
+    $records = "$env:KWCT_RECORDS" | Where-Object { $_ } | ConvertFrom-Json
+    foreach ($r in @($records.PSObject.Properties | Where-Object { $_ -and -not $WhatIfOnly })) {
+        if ($r.Value) { $state[$r.Name] = "$($r.Value)" } else { $state.Remove($r.Name) }
+    }
     foreach ($t in @("$env:KWCT_UPDATES" | Where-Object { $_ } | ConvertFrom-Json)) {
         if ($WhatIfOnly) { Say "$($t.Name) : 마켓플레이스와 플러그인을 업데이트합니다."; continue }
-        if ((Get-Remaining) -lt 5) { [void]$script:Deferred.Add(11); break }
+        $left = Get-Remaining
+        if ($left -lt 5) { [void]$script:Deferred.Add(11); break }
         # 멈춘 저장소 하나가 나머지 시간을 모두 쓰지 않게 한다.
         $script:CallUntil = (Get-Date).AddSeconds(25)
-        $ok = $false
-        try { $ok = Update-OtherMarketplace $t } catch { Say "$($t.Name) : $($_.Exception.Message)" }
+        $script:OutOfTime = $false; $script:Progress = $false
+        $undone = @($t.Ids)
+        try { $undone = @(Update-OtherMarketplace $t) } catch { Say "$($t.Name) : $($_.Exception.Message)" }
         $script:CallUntil = $null
         $key = "fails-$($t.Name)"
-        if ($ok) { $state.Remove($key); continue }
+        if ($undone.Count -eq 0) { $state.Remove($key); continue }
+        # 시간이 모자란 것은 실패가 아니라 미룬 것이다. 끝낸 플러그인은 partial- 에 적혀 있어 다음 세션이 나머지를 이어서 한다.
+        # 25초를 모두 받고도 하나도 끝내지 못했으면 저장소가 멈춘 것이므로 실패로 센다.
+        if ($script:OutOfTime -and ($script:Progress -or $left -lt 30)) { [void]$script:Deferred.Add(11); continue }
         if (-not $UpdateOnly) {
             $today = Get-Date -Format 'yyyy-MM-dd'
             $day, $n = "$($state[$key])" -split ';'
-            $state[$key] = "$today;$(if ($day -eq $today) { [int]$n + 1 } else { 1 })"
+            $state[$key] = "$today;$(if ($day -eq $today) { [int]$n + 1 } else { 1 });$($undone -join ',')"
         }
-        [void]$script:OtherFailed.Add($t)
-        Fail '11' "플러그인을 업데이트하지 못했습니다: $($t.Ids -join ', ')" -Covered
+        [void]$script:OtherFailed.Add(@{ Target = $t; Ids = $undone })
+        Fail '11' "플러그인을 업데이트하지 못했습니다: $($undone -join ', ')" -Covered
     }
 } else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
 Save-State
@@ -1423,7 +1487,7 @@ if ($script:UpdateFailed.Count -gt 0) {
     if ($pluginFails.Count -lt $script:UpdateFailed.Count) { Write-Host '  - kw-control-tower : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.' }
     Write-Host '  지금 업데이트하려면 아래를 실행해 주십시오.'
     foreach ($mk in @($script:UpdateFailed | ForEach-Object { $_.Mk } | Select-Object -Unique)) { Write-Host "      claude plugin marketplace update $mk" }
-    foreach ($u in $pluginFails) { Write-Host "      claude plugin update $($u.Id)" }
+    foreach ($u in $pluginFails) { Write-Host "      claude plugin update $($u.Id) --scope user" }
     # 다음 시도가 언제인지 적는다. 하루 실패 횟수는 마무리에서 셌다.
     if ($script:FailsToday -ge $script:MaxFails) {
         Write-Host '  오늘은 더 시도하지 않습니다. 날짜가 바뀐 뒤 처음 시작하는 세션에서 다시 시도합니다.'
@@ -1435,7 +1499,7 @@ if ($script:UpdateFailed.Count -gt 0) {
 if ($script:OtherFailed.Count -gt 0) {
     Write-Host ''
     if ($script:UpdateFailed.Count -eq 0) { Write-Host 'kw-control-tower: 플러그인 버전 알림' -ForegroundColor Yellow }
-    foreach ($t in $script:OtherFailed) { foreach ($l in (Get-UpdateFailureLines $t)) { Write-Host $l } }
+    foreach ($t in $script:OtherFailed) { foreach ($l in (Get-UpdateFailureLines $t.Target $t.Ids)) { Write-Host $l } }
     Write-Host '  다음 세션을 시작할 때 다시 시도합니다. 하루에 3번 실패하면 다음 날로 미룹니다.'
 }
 

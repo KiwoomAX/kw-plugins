@@ -24,7 +24,9 @@ description: 부서에서 쓸 클로드 코드 플러그인을 만들거나, 이
 | 플러그인 목록 | 저장소의 `.claude-plugin/marketplace.json` |
 | 버전(`1.0.0` 형식) | 플러그인 폴더의 `.claude-plugin/plugin.json`. 두 곳에 적으면 이 값이 우선하므로 한 곳에만 적는다 |
 | 배포 브랜치 | GitHub 저장소의 `release_AX` |
-| 저장소 읽기 권한 | 비공개 저장소이면 직원마다 필요하다. 권한이 없으면 오류 없이 업데이트만 안 된다 |
+| 저장소 읽기 권한 | 비공개 저장소이면 직원마다 필요하다. 권한이 없으면 업데이트되지 않고, 7일이 지나야 직원에게 알림이 나온다 |
+| 저장소 위치 | GitHub 의 `KiwoomAX`. 다른 곳에 두면 `release_AX` 를 자동으로 찾지 않으므로 등록할 때 `#release_AX` 를 꼭 적는다 |
+| 브랜치 보호 | `release_AX` 에 아무나 push 하지 못하게 GitHub 에서 제한한다. 이 브랜치가 바뀌면 전 직원에게 바로 배포된다 |
 
 버전을 올리지 않고 `release_AX` 만 옮기면 이미 설치한 직원에게 가지 않는다.
 세션이 시작될 때 할 작업이 있으면 그 플러그인의 세션 시작 훅에 두고, 여러 번 실행해도 결과가 같게 만든다.
@@ -56,7 +58,11 @@ git push origin <배포할 commit>:refs/heads/release_AX
 
 ## 업데이트가 안 된다고 할 때
 
-1. 그 PC의 `~/.claude/plugins/known_marketplaces.json` 에서 마켓플레이스의 `autoUpdate` 가 `true` 이고 `source.ref` 가 `release_AX` 인지 본다.
+1. 그 PC의 `~/.claude/settings.json` 의 `extraKnownMarketplaces` 를 먼저 보고, 거기 없으면 `~/.claude/plugins/known_marketplaces.json` 을 본다. `autoUpdate` 가 `true` 이고 `source.ref` 가 `release_AX` 여야 한다. 두 파일의 값이 다르면 `settings.json` 이 우선이다.
 2. `git ls-remote <저장소 주소> refs/heads/release_AX` 로 권한과 브랜치를 확인한다.
 3. `release_AX` 에 적힌 버전이 설치된 버전보다 높은지 본다.
+4. 사용자 범위로 설치했는지 본다. 프로젝트 범위로만 설치한 플러그인은 `kw-control-tower` 가 업데이트하지 않는다.
+5. `~/.claude/kw-control-tower.state` 에서 `unchecked-<마켓플레이스>` 는 GitHub 를 확인하지 못하기 시작한 날짜이고, `fails-<마켓플레이스>` 는 그날의 실패 횟수와 플러그인이다.
+
+플러그인을 목록에서 빼거나 이름을 바꾸면 이미 설치한 PC 에는 이전 플러그인이 업데이트 없이 남는다. 새 이름은 직원이 다시 설치해야 하므로 이름은 처음에 정하고 바꾸지 않는다.
 4. `~/.claude/kw-control-tower.sync.log` 에서 11단계의 출력을 본다.

@@ -30,6 +30,7 @@ if ($env:STUB_LOG) { Add-Content -LiteralPath $env:STUB_LOG -Value ($args -join 
 $pd = Join-Path $env:USERPROFILE '.claude\plugins'
 if ($args[1] -eq 'marketplace' -and $args[2] -eq 'update') {
     $n = $args[3]
+    if ($env:STUB_HANG -eq $n) { Start-Sleep 20 }
     if ($env:STUB_MK_FAIL -eq $n) { 'network error'; exit 1 }
     $d = Join-Path $pd "marketplaces\$n"
     $ref = (Get-Content (Join-Path $pd 'known_marketplaces.json') -Raw | ConvertFrom-Json).$n.source.ref
@@ -41,12 +42,18 @@ if ($args[1] -eq 'marketplace' -and $args[2] -eq 'update') {
 if ($args[1] -eq 'update') {
     $id = $args[2]; $p, $n = $id -split '@'
     if ($env:STUB_UP_FAIL -eq $id) { exit 1 }
+    if ($env:STUB_HANG -eq $id) { Start-Sleep 20 }
+    # 진짜 명령처럼 --scope 가 없으면 프로젝트 범위를 먼저 업데이트한다.
+    $sc = if ($args -contains '--scope') { $args[[array]::IndexOf($args, '--scope') + 1] } else { '' }
     $d = Join-Path $pd "marketplaces\$n"
     $v = (Get-Content (Join-Path $d "$p\.claude-plugin\plugin.json") -Raw | ConvertFrom-Json).version
     if (-not $v) { $v = "$(git -C $d rev-parse HEAD)".Substring(0, 12) }
     $f = Join-Path $pd 'installed_plugins.json'
     $j = Get-Content $f -Raw | ConvertFrom-Json
-    foreach ($s in @($j.plugins.$id | Where-Object { $_.scope -ne 'project' })) { $s.version = $v }
+    if (-not $sc) { $sc = if (@($j.plugins.$id | Where-Object { $_.scope -eq 'project' }).Count) { 'project' } else { 'user' } }
+    $to = Join-Path $pd "cache\$n\$p\$v"
+    if (-not (Test-Path $to)) { New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null; Copy-Item (Join-Path $d $p) $to -Recurse }
+    foreach ($s in @($j.plugins.$id | Where-Object { $_.scope -eq $sc })) { $s.version = $v; $s.installPath = $to }
     $j | ConvertTo-Json -Depth 9 | Set-Content $f
 }
 exit 0
@@ -56,6 +63,7 @@ exit 0
 $root = Join-Path $tmp 'root'
 Copy-Item -LiteralPath $plugin -Destination $root -Recurse
 $m = Get-Content (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json
+$m | Add-Member releaseBranchRepos @("file:///$($tmp -replace '\\', '/')/") -Force   # 이 PC 안의 시험용 저장소를 사내 저장소로 본다
 foreach ($k in 'marketplaces', 'required', 'suggested', 'retiredPlugins', 'retiredMarketplaces', 'retiredSkills', 'retiredHooks') { $m.$k = @() }
 Write-Json (Join-Path $root 'manifest.json') $m
 $sync = Join-Path $root 'scripts\sync.ps1'
@@ -66,14 +74,16 @@ if ($b -lt 0) { $b = $text.IndexOf("${mark}마무리") }
 [System.IO.File]::WriteAllText($sync, $text.Substring(0, $a) + $text.Substring($b), $u8)
 
 $g = @('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false')
-function Add-Release($Pc, [string]$Mk, [string]$Branch, [string]$Version) {
+function Add-Release($Pc, [string]$Mk, [string]$Branch, [string]$Version, [string[]]$Names = @("p-$Mk"), [string]$Note = [guid]::NewGuid().ToString()) {
     # 코드 저장소 $Mk 의 $Branch 브랜치에 $Version 을 적은 commit 을 만든다. 빈 값이면 version 을 적지 않는다.
     $src = Join-Path $Pc.Home "src-$Mk"
     & git -C $src checkout -q $Branch 2>$null
     if ($LASTEXITCODE -ne 0) { & git -C $src checkout -q -b $Branch }
-    $pj = @{ name = "p-$Mk"; description = [guid]::NewGuid().ToString() }; if ($Version) { $pj.version = $Version }
-    Write-Json (Join-Path $src "p-$Mk\.claude-plugin\plugin.json") $pj
-    Write-Json (Join-Path $src '.claude-plugin\marketplace.json') @{ name = $Mk; plugins = @(@{ name = "p-$Mk"; source = "./p-$Mk" }) }
+    foreach ($p in $Names) {
+        $pj = [ordered]@{ name = $p; description = $Note }; if ($Version) { $pj.version = $Version }
+        Write-Json (Join-Path $src "$p\.claude-plugin\plugin.json") $pj
+    }
+    Write-Json (Join-Path $src '.claude-plugin\marketplace.json') @{ name = $Mk; description = [guid]::NewGuid().ToString(); plugins = @($Names | ForEach-Object { @{ name = $_; source = "./$_" } }) }
     & git -C $src add -A; & git @g -C $src commit -q -m x
     "$(& git -C $src rev-parse HEAD)".Trim()
 }
@@ -184,6 +194,30 @@ $null = Add-Release $pc 'a' 'release_AX' '1.1.0'; $null = Add-Release $pc 'a' 'm
 $r = Start-Hook $pc
 Check '등록에 적힌 브랜치가 release_AX 보다 먼저다' { ($r.Known.a.source.ref -eq 'main') -and ($r.A -eq '1.2.0') }
 
+$pc = New-Pc -Auto @{ a = $true }
+$null = Add-Release $pc 'a' 'main' '1.1.0'; $null = Start-Hook $pc
+& git -C (Join-Path $pc.Home 'src-a') branch release_AX
+$r = Start-Hook $pc
+Check 'release_AX 를 main 과 같은 commit 에 만들어도 등록에 적는다' { ($r.Known.a.source.ref -eq 'release_AX') -and ($r.Screen -notmatch '업데이트하지 못했습니다') }
+Check '등록을 적은 뒤에는 다시 실행하지 않는다' { (Start-Hook $pc).Calls -eq '' }
+function Add-SettingsRef($Pc, [string]$Ref) {
+    $f = Join-Path $Pc.Home '.claude\settings.json'; $s = Get-Content $f -Raw | ConvertFrom-Json
+    $src = @{ source = 'git'; url = "file:///$((Join-Path $Pc.Home 'src-a') -replace '\\', '/')" }; if ($Ref) { $src.ref = $Ref }
+    $s | Add-Member extraKnownMarketplaces @{ a = @{ source = $src } } -Force; Write-Json $f $s
+}
+$pc = New-Pc -Auto @{ a = $true }; Add-SettingsRef $pc 'stable'
+$null = Add-Release $pc 'a' 'release_AX' '1.1.0'; $null = Add-Release $pc 'a' 'stable' '1.2.0'
+$r = Start-Hook $pc
+$sr = (Get-Content (Join-Path $pc.Home '.claude\settings.json') -Raw | ConvertFrom-Json).extraKnownMarketplaces.a.source.ref
+Check '전역 설정에만 적은 브랜치를 덮어쓰지 않고 그 브랜치를 받는다' { ($sr -eq 'stable') -and ($r.Known.a.source.ref -eq 'stable') -and ($r.A -eq '1.2.0') }
+$pc = New-Pc -Auto @{ a = $true } -Ref 'main'; Add-SettingsRef $pc ''
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$r = Start-Hook $pc
+Check '등록 파일 하나에만 브랜치가 적혀 있어도 업데이트한다' { ($r.A -eq '1.1.0') -and ($r.Screen -notmatch '업데이트하지 못했습니다') }
+$pc = New-Pc -Auto @{ a = $true } -Ref 'v1'
+$null = Add-Release $pc 'a' 'main' '1.1.0'; & git -C (Join-Path $pc.Home 'src-a') tag v1
+Check '태그로 고정한 등록도 태그가 가리키는 commit 을 확인한다' { (Start-Hook $pc).Calls -match 'marketplace update a' }
+
 Write-Host '실패'
 $pc = New-Pc
 $null = Add-Release $pc 'a' 'main' '1.1.0'; $null = Add-Release $pc 'b' 'main' '1.1.0'
@@ -191,7 +225,7 @@ $r = Start-Hook $pc -MkFail 'a'
 Check '한 마켓플레이스가 실패해도 다른 마켓플레이스는 업데이트한다' { ($r.A -eq '1.0.0') -and ($r.B -eq '1.1.0') }
 Check '실패를 플러그인 이름과 명령으로 알리고 kw-plugins 의 실패로 세지 않는다' {
     ($r.Screen -match '(?m)^  - p-a : 새 버전이 있지만 업데이트하지 못했습니다\.$') -and ($r.Screen -match '(?m)^\s+claude plugin marketplace update a$') -and
-        ($r.State -match "(?m)^fails-a=$today;1\s*$") -and ($r.State -notmatch 'updateFails|stuck-step11')
+        ($r.State -match "(?m)^fails-a=$today;1;p-a@a\s*$") -and ($r.State -notmatch 'updateFails|stuck-step11')
 }
 Check '실패 알림이 있어도 /reload-plugins 가 맨 끝이다' { $r.Screen.TrimEnd().EndsWith("$reload$esc[0m") }
 $r = Start-Hook $pc
@@ -200,12 +234,83 @@ $pc = New-Pc -Auto @{ a = $true }
 $null = Add-Release $pc 'a' 'main' '1.1.0'
 $r = Start-Hook $pc -UpFail 'p-a@a'
 Check '플러그인 업데이트 명령이 실패하면 실패로 알리고 /reload-plugins 를 안내하지 않는다' {
-    ($r.Screen -match 'p-a : 새 버전이 있지만') -and ($r.Screen -match '(?m)^\s+claude plugin update p-a@a$') -and ($r.Screen -notmatch 'reload-plugins')
+    ($r.Screen -match 'p-a : 새 버전이 있지만') -and ($r.Screen -match '(?m)^\s+claude plugin update p-a@a --scope user$') -and ($r.Screen -notmatch 'reload-plugins')
 }
 [System.IO.File]::WriteAllText((Join-Path $pc.Home '.claude\kw-control-tower.state'), "fails-a=$today;3`n", $u8)
 $r = Start-Hook $pc
 Check '그날 3번 실패한 마켓플레이스는 실행하지 않고 명령을 알린다' { ($r.Calls -eq '') -and ($r.Screen -match '오늘 업데이트가 막혀') -and ($r.Screen -match 'p-a : 새 버전이 있지만') }
 
+$pc = New-Pc -Auto @{ a = $true }
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$null = Start-Hook $pc
+[System.IO.File]::WriteAllText((Join-Path $pc.Home '.claude\kw-control-tower.state'), "fails-a=$today;3;p-a@a`n", $u8)
+$r = Start-Hook $pc
+Check '보류한 날에 사용자가 직접 업데이트했으면 실패를 알리지 않고 기록을 정리한다' { ($r.Screen -notmatch '업데이트하지 못했습니다|업데이트가 막혀') -and ($r.State -match 'synced-a=') -and ($r.State -notmatch 'fails-a') }
+
+# 플러그인이 여럿인 마켓플레이스
+function Edit-Installed($Pc, [scriptblock]$Do) {
+    $f = Join-Path $Pc.Plugins 'installed_plugins.json'; $j = Get-Content $f -Raw | ConvertFrom-Json; & $Do $j; Write-Json $f $j
+}
+$two = { param($j) $j.plugins | Add-Member 'q@a' @(@{ scope = 'user'; version = '1.0.0'; installPath = 'x' }) -Force }
+$pc = New-Pc -Auto @{ a = $true }; Edit-Installed $pc $two
+$null = Add-Release $pc 'a' 'main' '1.1.0' -Names 'p-a', 'q'
+$r = Start-Hook $pc -UpFail 'q@a'
+Check '일부만 실패하면 실패한 플러그인만 실패로 적는다' {
+    ($r.Screen -match '(?m)^p-a: 버전이 바뀌었습니다') -and ($r.Screen -match '(?m)^  - q : 새 버전이 있지만') -and ($r.Screen -notmatch 'p-a : 새 버전|plugin update p-a')
+}
+$pc = New-Pc -Auto @{ a = $true }; Edit-Installed $pc $two
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$r = Start-Hook $pc
+Check '목록에서 빠진 플러그인은 실패로 세지 않는다' { ($r.A -eq '1.1.0') -and ($r.Screen -notmatch '업데이트하지 못했습니다') -and ($r.State -match 'synced-a=') -and ($r.Calls -notmatch 'q@a') }
+$pc = New-Pc -Auto @{ a = $true }
+Edit-Installed $pc { param($j) $j.plugins.'p-a@a' = @(@{ scope = 'user'; version = '1.0.0'; installPath = 'x' }, @{ scope = 'project'; version = '1.0.0'; installPath = 'x'; projectPath = 'D:\x' }) }
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$r = Start-Hook $pc
+Check '프로젝트 범위에도 설치한 플러그인은 사용자 범위를 업데이트한다' { ($r.A -eq '1.1.0') -and ($r.Screen -notmatch '업데이트하지 못했습니다') }
+$pc = New-Pc -Auto @{ a = $true }
+$s = Get-Content (Join-Path $pc.Home '.claude\settings.json') -Raw | ConvertFrom-Json
+$s | Add-Member enabledPlugins @{ 'p-a@a' = $false }; Write-Json (Join-Path $pc.Home '.claude\settings.json') $s
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$r = Start-Hook $pc
+Check '비활성화한 플러그인은 업데이트하되 알리지 않는다' { ($r.A -eq '1.1.0') -and ($r.Screen -notmatch '버전이 바뀌었습니다|reload-plugins') }
+$pc = New-Pc -Auto @{ a = $true } -Version ''
+$null = Add-Release $pc 'a' 'main' '' -Note 'same'; $null = Start-Hook $pc
+$null = Add-Release $pc 'a' 'main' '' -Note 'same'; $r = Start-Hook $pc
+Check '버전 없는 플러그인은 설치된 내용이 같으면 알리지 않는다' { ($r.Calls -match 'plugin update p-a@a') -and ($r.Screen -notmatch '새 버전으로|reload-plugins') -and ($r.State -match 'synced-a=') }
+
+Write-Host '확인하지 못한 마켓플레이스'
+$pc = New-Pc -Ref 'main'
+Rename-Item (Join-Path $pc.Home 'src-a') 'gone'
+$r = Start-Hook $pc
+Check '확인하지 못한 날짜를 기록하고 바로 알리지는 않는다' { ($r.State -match "(?m)^unchecked-a=$today;\s*$") -and ($r.State -notmatch 'unchecked-b') -and ($r.Screen -notmatch '확인하지 못했습니다') }
+$st = Join-Path $pc.Home '.claude\kw-control-tower.state'
+if (Test-Path $st) { [System.IO.File]::WriteAllText($st, ((Get-Content $st -Raw) -replace "unchecked-a=$today;", 'unchecked-a=2000-01-01;'), $u8) }
+$r = Start-Hook $pc; $r2 = Start-Hook $pc
+Check '7일 넘게 확인하지 못하면 하루에 한 번 알린다' { ($r.Screen -match 'p-a 의 새 버전을 7일 넘게 확인하지 못했습니다') -and ($r2.Screen -notmatch '확인하지 못했습니다') }
+Rename-Item (Join-Path $pc.Home 'gone') 'src-a'
+Check '다시 확인되면 기록을 지운다' { (Start-Hook $pc).State -notmatch 'unchecked-a' }
+$pc = New-Pc -Auto @{ a = $true } -Ref 'gone'
+Check '등록에 적힌 브랜치가 GitHub 에 없으면 알린다' { (Start-Hook $pc).Screen -match '적힌 브랜치 gone 가 GitHub 에 없어' }
+
+Write-Host '제한 시간'
+# 실제로 25초를 기다리지 않도록 제한 시간을 줄인 동기화를 쓴다.
+$fast = $root; $slow = Join-Path $tmp 'root-slow'
+Copy-Item -LiteralPath $root -Destination $slow -Recurse
+$f = Join-Path $slow 'scripts\sync.ps1'
+[System.IO.File]::WriteAllText($f, [System.IO.File]::ReadAllText($f).Replace('AddSeconds(25)', 'AddSeconds(6)'), $u8)
+$pc = New-Pc -Auto @{ a = $true } -Version ''; Edit-Installed $pc $two
+$null = Add-Release $pc 'a' 'main' '' -Names 'p-a', 'q'
+$root = $slow; $env:STUB_HANG = 'q@a'
+$r = Start-Hook $pc
+$env:STUB_HANG = $null
+Check '시간이 모자라면 실패로 세지 않고 끝낸 플러그인을 기억한다' { ($r.State -match 'partial-a=[0-9a-f]{40};p-a@a') -and ($r.State -notmatch 'fails-a|synced-a') -and ($r.Screen -match '다음 세션으로 미뤘습니다') }
+$r = Start-Hook $pc
+Check '다음 세션이 남은 플러그인만 이어서 업데이트한다' { ($r.Calls -match 'plugin update q@a') -and ($r.Calls -notmatch 'plugin update p-a@a') -and ($r.State -match 'synced-a=') -and ($r.State -notmatch 'partial-a') }
+$null = Add-Release $pc 'a' 'main' '' -Names 'p-a', 'q'
+$env:STUB_HANG = 'a'
+$r = Start-Hook $pc
+$env:STUB_HANG = $null; $root = $fast
+Check '하나도 끝내지 못하고 멈춘 마켓플레이스는 실패로 센다' { $r.State -match "fails-a=$today;1" }
 Write-Host '리쥼, 클리어, 컴팩트'
 $pc = New-Pc -Auto @{ a = $true }
 $null = Add-Release $pc 'a' 'main' '1.1.0'
@@ -230,13 +335,34 @@ Write-Host '판정 함수'
 $lib = Join-Path $plugin 'scripts\plugin-updates.ps1'
 if (Test-Path $lib) { . $lib }
 function Get-Prop($Object, [string]$Name) { if ($null -ne $Object -and $Object.PSObject.Properties[$Name]) { $Object.$Name } }
+Check '클로드 코드가 기본으로 끄는 공식 마켓플레이스는 값이 없으면 꺼진 것으로 본다' { -not (Test-AutoUpdate $null $null 'knowledge-work-plugins') -and -not (Test-AutoUpdate $null $null 'first-party-plugins') }
+Check '자동 업데이트를 모두 끄는 환경 변수가 있으면 대상이 없다' {
+    $k = [pscustomobject]@{ a = [pscustomobject]@{ autoUpdate = $true; source = [pscustomobject]@{ source = 'github'; repo = 'o/r' } } }
+    $i = [pscustomobject]@{ 'p@a' = @([pscustomobject]@{ scope = 'user'; version = '1.0.0' }) }
+    function Test-TakesRef($x) { $null -ne $x }
+    $on = @(Get-UpdateTargets $null $k $i @()).Count
+    $env:DISABLE_AUTOUPDATER = '1'
+    try { $off = @(Get-UpdateTargets $null $k $i @()).Count; $env:FORCE_AUTOUPDATE_PLUGINS = '1'; $force = @(Get-UpdateTargets $null $k $i @()).Count }
+    finally { $env:DISABLE_AUTOUPDATER = $null; $env:FORCE_AUTOUPDATE_PLUGINS = $null }
+    ($on -eq 1) -and ($off -eq 0) -and ($force -eq 1)
+}
+Check 'release_AX 는 사내 저장소에서만 찾는다' {
+    $repos = @('KiwoomAX/', 'chshin84/disciplined-coder')
+    (Test-ReleaseRepo 'https://github.com/KiwoomAX/x.git' $repos) -and (Test-ReleaseRepo 'git@github.com:kiwoomax/x.git' $repos) -and (Test-ReleaseRepo 'https://github.com/chshin84/disciplined-coder.git' $repos) -and
+        -not (Test-ReleaseRepo 'https://github.com/other/KiwoomAX/x.git' $repos) -and -not (Test-ReleaseRepo 'https://evil.example/KiwoomAX/x.git' $repos) -and
+        ((Get-RemoteChoice "$('a' * 40)`tHEAD`n$('b' * 40)`trefs/heads/release_AX" '' $false).Ref -eq '')
+}
+Check 'GitHub 확인은 로그인 창을 열지 않는다' {
+    $src = Get-Content $lib -Raw
+    ($src -match 'core\.askPass=') -and ($src -match "Remove\('GIT_ASKPASS'\)") -and ($src -match "Remove\('SSH_ASKPASS'\)")
+}
 Check '공식 마켓플레이스는 값이 없으면 켜진 것으로 본다' { (Test-AutoUpdate $null $null 'claude-plugins-official') -and -not (Test-AutoUpdate $null $null 'x') }
 Check '공식 마켓플레이스는 하루에 한 번만 업데이트한다' {
     (-not (Test-UpdateDue "old;$today" 'new' $true)) -and (Test-UpdateDue 'old;2000-01-01' 'new' $true) -and (Test-UpdateDue "old;$today" 'new' $false) -and -not (Test-UpdateDue 'new;2000-01-01' 'new' $false)
 }
 Check '등록에 적힌 브랜치가 GitHub 에 없으면 다른 브랜치로 바꾸지 않는다' {
     $sha = 'a' * 40
-    ($null -eq (Get-RemoteChoice "$sha`tHEAD`n$sha`trefs/heads/release_AX" 'stable')) -and ((Get-RemoteChoice "$sha`tHEAD" '').Ref -eq '')
+    ($null -eq (Get-RemoteChoice "$sha`tHEAD`n$sha`trefs/heads/release_AX" 'stable')) -and ((Get-RemoteChoice "$sha`tHEAD" '' $true).Ref -eq '')
 }
 
 Get-ChildItem -LiteralPath $tmp -Recurse -Force -File | ForEach-Object { $_.Attributes = 'Normal' }
