@@ -1,4 +1,4 @@
-# 전역 CLAUDE.md 에서 블록 밖에 직접 쓴 원문을 지운다. 지운 줄은 두 곳에 남긴다.
+# 전역 CLAUDE.md 에서 블록 안의 @import 줄만 남기고 나머지를 지운다. 지운 줄은 두 곳에 남긴다.
 #   - 시각을 붙인 백업(고치기 전 파일 전체)
 #   - 옮길내용 폴더의 시각 이름 파일(지운 줄만). 클로드가 읽고 전역 메모리로 옮긴다.
 # 잠금은 잡지 않는다. 동기화 스크립트가 잠금 안에서 이 파일을 dot-source 해 함수를 호출한다.
@@ -9,6 +9,20 @@
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 . (Join-Path $PSScriptRoot 'claude-md-rules.ps1')
+
+# 지울 줄 전체가 앞서 남긴 옮길내용 파일 하나와 같으면 그 파일의 경로를 돌려준다. 없으면 빈 문자열이다.
+# 플러그인이 같은 원문을 세션마다 다시 쓰면 같은 파일이 계속 쌓이므로 확인한다. 처리 상태(.처리중, .done)는 가리지 않는다.
+function Find-MovedCopy {
+    param([string]$MoveDir, [string[]]$Removed)
+    if (-not (Test-Path -LiteralPath $MoveDir -PathType Container)) { return '' }
+    $want = $Removed -join "`n"
+    foreach ($f in @(Get-ChildItem -LiteralPath $MoveDir -File)) {
+        try { $t = [System.IO.File]::ReadAllText($f.FullName).Replace("`r`n", "`n") } catch { continue }
+        $cut = $t.IndexOf("`n`n")   # 첫 줄은 언제 지웠는지 적은 설명이다
+        if ($cut -ge 0 -and $t.Substring($cut + 2).TrimEnd("`n") -ceq $want) { return $f.FullName }
+    }
+    return ''
+}
 
 # 결과 줄을 돌려준다. -WhatIfOnly 이면 파일과 폴더를 만들거나 고치지 않는다.
 function Invoke-ClaudeMdClean {
@@ -28,14 +42,6 @@ function Invoke-ClaudeMdClean {
     $text = Read-ClaudeMdText $Target
     $verdict = Get-ClaudeMdVerdict $text
 
-    # 지우지 않고 남기는 것은 지울 줄이 없어도 알린다.
-    foreach ($l in $verdict.LooseImports) {
-        [void]$result.Add("CLAUDE.md 의 표시 줄 없는 @import 줄은 그대로 두었습니다: $l")
-    }
-    foreach ($n in $verdict.DirtyBlocks) {
-        [void]$result.Add("CLAUDE.md 의 $n 블록 안에 원문이 있어 그대로 두었습니다. 그 플러그인에서 고칠 문제입니다.")
-    }
-
     $count = $verdict.Removed.Count
     if ($count -gt 0) {
         $now = $Now
@@ -53,6 +59,10 @@ function Invoke-ClaudeMdClean {
 
         if ($WhatIfOnly) {
             [void]$result.Insert(0, "[미리보기] 전역 CLAUDE.md 에서 직접 쓴 내용 ${count}줄을 지울 예정입니다.")
+        }
+        elseif ($copy = Find-MovedCopy $MoveDir $verdict.Removed) {
+            [System.IO.File]::WriteAllText($Target, $verdict.Kept, $utf8)
+            [void]$result.Insert(0, "전역 CLAUDE.md 에서 이미 옮긴 내용과 같은 ${count}줄을 지웠습니다. 같은 내용: $copy")
         }
         else {
             New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null

@@ -2101,13 +2101,15 @@ Check '6단계: 공백이 다른 표시 줄의 블록도 알아보고 하나 더
     $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
     @([regex]::Matches($t, '(?m)^[ \t]*#[ \t]*BEGIN[ \t]+AX\b')).Count -eq 1
 }
-# 다른 블록 안에 우리 시작 표시 줄이 끼어 있으면 그 줄부터 끝 표시 줄까지를 한 블록으로 보고 사이의 블록을 지운다. 고치지 않고 실패해야 한다.
+# 다른 블록 안에 우리 시작 표시 줄이 끼어 있으면 삭제 단계가 그 줄만 지운다. 남기면 수리가 그 줄부터 끝 표시 줄까지를 한 블록으로 보고 사이의 블록을 지운다.
 $inner = "# BEGIN disciplined-coder (managed)`n@disciplined-coder/agent-principles.md`n# BEGIN AX old`n# END disciplined-coder`n`n" +
          "# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n# END global-memory`n`n# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n"
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $inner
-Check '6단계: 다른 블록 안에 시작 표시 줄이 끼어 있으면 파일을 고치지 않고 실패한다' {
-    ([System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -ceq $inner) -and ($r.Out -match '짝이 맞지 않거나 다른 블록 안에 있어 파일을 고치지 않았습니다') -and
-    ($r.State -match 'stuck-step6')
+Check '6단계: 다른 블록 안에 낀 시작 표시 줄만 지우고 블록은 모두 남긴다' {
+    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -replace "`r`n", "`n"
+    $t.Contains("# BEGIN disciplined-coder (managed)`n@disciplined-coder/agent-principles.md`n# END disciplined-coder") -and
+    (@([regex]::Matches($t, '(?m)^# BEGIN AX\b')).Count -eq 1) -and (@([regex]::Matches($t, '(?m)^# BEGIN global-memory\b')).Count -eq 1) -and
+    ($r.State -notmatch 'stuck-step6')
 }
 $other = "# BEGIN AX-old`n@x.md`n# END AX-old`n"
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $other
@@ -2132,17 +2134,17 @@ Check '6단계: AX 블록 안에 쓴 원문은 옮길내용 파일에 남고 그
     ($mv.Count -eq 1) -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains('사용자가 블록 안에 쓴 지시') -and
         -not $t.Contains('사용자가 블록 안에 쓴 지시') -and ($r.Out -notmatch '그대로 두었습니다')
 }
-# 다른 플러그인 블록 안의 CP949 줄은 남는다. 수리가 다시 쓸 때 깨진 글자로 바뀌면 안 된다.
+# 블록 안의 CP949 @import 줄은 남고 원문은 옮긴다. 어느 쪽도 깨진 글자로 바뀌면 안 된다.
 try { [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance) } catch { }
 $cp949s = [System.Text.Encoding]::GetEncoding(949)
 $u8s = New-Object System.Text.UTF8Encoding($false)
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMdBytes ([byte[]]($u8s.GetBytes("# BEGIN credit-report (x)`r`n@credit-report/m.md`r`n") +
-    $cp949s.GetBytes("팀 메모 한 줄`r`n") + $u8s.GetBytes("# END credit-report`r`n`r`n") + $cp949s.GetBytes("# 직접 쓴 한글 줄`r`n")))
+    $cp949s.GetBytes("@credit-report/팀메모.md`r`n팀 메모 한 줄`r`n") + $u8s.GetBytes("# END credit-report`r`n`r`n") + $cp949s.GetBytes("# 직접 쓴 한글 줄`r`n")))
 Check '6단계: CP949 줄을 깨진 글자 없이 옮기고 다시 쓴다' {
     $t = (New-Object System.Text.UTF8Encoding($false, $true)).GetString([System.IO.File]::ReadAllBytes((Join-Path $r.Home '.claude\CLAUDE.md')))
     $mv = @(Get-ChildItem -LiteralPath (Join-Path $r.Home '.claude\global-memory\_옮길내용') -File -ErrorAction SilentlyContinue)
-    $t.Contains("@credit-report/m.md`r`n팀 메모 한 줄`r`n# END credit-report") -and -not $t.Contains([string][char]0xFFFD) -and
-        ($mv.Count -eq 1) -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains('# 직접 쓴 한글 줄')
+    $t.Contains("@credit-report/m.md`r`n@credit-report/팀메모.md`r`n# END credit-report") -and -not $t.Contains([string][char]0xFFFD) -and
+        ($mv.Count -eq 1) -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains("팀 메모 한 줄`r`n# 직접 쓴 한글 줄")
 }
 $r = Invoke-SyncScenario -Steps '1,2'
 Check '전달받은 단계는 실행한다' { $r.Ver -eq '0.2.0' }
@@ -2600,17 +2602,17 @@ Check '블록 밖 원문을 지울 줄로 고른다' {
     $v = Get-ClaudeMdVerdict "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# 메모`n내용`n"
     (($v.Removed -join '|') -eq '# 메모|내용') -and $v.Kept.Contains('@kw-ax/claude-md-ko.md') -and -not $v.Kept.Contains('내용')
 }
-Check '블록 밖 @import 줄은 남기고 알린다' {
+Check '블록 밖 @import 줄도 지울 줄로 고른다' {
     $v = Get-ClaudeMdVerdict "@notes/a.md`n본문`n"
-    (($v.Removed -join '|') -eq '본문') -and (($v.LooseImports -join '|') -eq '@notes/a.md') -and $v.Kept.Contains('@notes/a.md')
+    (($v.Removed -join '|') -eq '@notes/a.md|본문') -and ($v.Kept -eq '')
 }
-Check '블록 안 원문은 남기고 블록 이름을 알린다' {
+Check '다른 플러그인 블록 안에서도 @import 줄만 남긴다' {
     $v = Get-ClaudeMdVerdict "# BEGIN foo (x)`n@a.md`n원문`n# END foo`n"
-    ($v.Removed.Count -eq 0) -and (($v.DirtyBlocks -join '|') -eq 'foo') -and $v.Kept.Contains('원문')
+    (($v.Removed -join '|') -eq '원문') -and ($v.Kept -ceq "# BEGIN foo (x)`n@a.md`n# END foo`n")
 }
-Check '짝 없는 시작 표시 줄은 지우고 뒤 @import 는 남긴다' {
+Check '짝 없는 시작 표시 줄과 그 뒤 @import 줄을 지운다' {
     $v = Get-ClaudeMdVerdict "# BEGIN AX 설치`n@kw-ax/claude-md-ko.md`n"
-    (($v.Removed -join '|') -eq '# BEGIN AX 설치') -and ($v.LooseImports -contains '@kw-ax/claude-md-ko.md')
+    (($v.Removed -join '|') -eq '# BEGIN AX 설치|@kw-ax/claude-md-ko.md') -and ($v.Kept -eq '')
 }
 Check '짝 없는 끝 표시 줄은 지운다' {
     $v = Get-ClaudeMdVerdict "# END foo`n"
@@ -2618,11 +2620,20 @@ Check '짝 없는 끝 표시 줄은 지운다' {
 }
 Check '공백 변형 표시 줄도 블록으로 본다' {
     $v = Get-ClaudeMdVerdict "#   BEGIN disciplined-coder (managed — do not edit)  `n@x.md`n#END disciplined-coder (managed — do not edit)`n"
-    ($v.Removed.Count -eq 0) -and $v.DirtyBlocks.Count -eq 0
+    ($v.Removed.Count -eq 0) -and $v.Kept.Contains('@x.md')
 }
-Check '블록 안에 낀 시작 표시 줄은 블록 안 원문이다' {
+Check '블록 안에 다른 블록이 통째로 있으면 안쪽 블록을 남긴다' {
     $v = Get-ClaudeMdVerdict "# BEGIN a`n# BEGIN b`n@x.md`n# END b`n# END a`n"
-    ($v.Removed.Count -eq 0) -and ($v.DirtyBlocks -contains 'a')
+    (($v.Removed -join '|') -eq '# BEGIN a|# END a') -and ($v.Kept -ceq "# BEGIN b`n@x.md`n# END b`n")
+}
+Check '블록 안에 짝 없는 시작 표시 줄만 끼어 있으면 그 줄만 지운다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN a`n@x.md`n# BEGIN b`n# END a`n"
+    (($v.Removed -join '|') -eq '# BEGIN b') -and ($v.Kept -ceq "# BEGIN a`n@x.md`n# END a`n")
+}
+Check '끝 표시 줄이 빠진 블록이 다른 블록을 삼키지 않는다' {
+    $v = Get-ClaudeMdVerdict "# BEGIN AX 설치`n@old.md`n# BEGIN dc`n@dc.md`n# END dc`n# BEGIN AX 설치`n@kw-ax/claude-md-ko.md`n# END AX 설치`n"
+    (($v.Removed -join '|') -eq '# BEGIN AX 설치|@old.md') -and
+        ($v.Kept -ceq "# BEGIN dc`n@dc.md`n# END dc`n`n# BEGIN AX 설치`n@kw-ax/claude-md-ko.md`n# END AX 설치`n")
 }
 Check 'CRLF 와 BOM 이 있어도 판정이 같고 CRLF 를 유지한다' {
     $lf   = "# BEGIN a`n@x.md`n# END a`n`n메모`n"
@@ -2644,16 +2655,15 @@ Check '블록 사이 빈 줄은 하나로 맞춘다' {
 }
 Check 'AX·전역 메모리 블록 안 원문은 지울 줄로 고르고 블록은 남긴다' {
     $v = Get-ClaudeMdVerdict "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n사용자가 블록 안에 쓴 지시`n# END AX 설치`n`n# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n메모 한 줄`n# END global-memory`n"
-    (($v.Removed -join '|') -eq '사용자가 블록 안에 쓴 지시|메모 한 줄') -and $v.DirtyBlocks.Count -eq 0 -and
+    (($v.Removed -join '|') -eq '사용자가 블록 안에 쓴 지시|메모 한 줄') -and
         ($v.Kept -ceq "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n# END global-memory`n")
 }
-Check '이름이 비슷한 블록(AX-old) 안 원문은 다른 플러그인 블록처럼 알리기만 한다' {
-    $v = Get-ClaudeMdVerdict "# BEGIN AX-old`n원문`n# END AX-old`n"
-    ($v.Removed.Count -eq 0) -and (($v.DirtyBlocks -join '|') -eq 'AX-old') -and $v.Kept.Contains('원문')
+Check '지운 @import 줄을 옮기는 방법을 클로드에게 지시한다' {
+    $hookCode.Contains('연결된 파일은 그대로 있다') -and $hookCode.Contains('그 파일은 고치거나 지우지 마라')
 }
 Check '빈 입력은 빈 판정이다' {
     $v = Get-ClaudeMdVerdict ''
-    ($v.Kept -eq '') -and $v.Removed.Count -eq 0 -and $v.LooseImports.Count -eq 0 -and $v.DirtyBlocks.Count -eq 0
+    ($v.Kept -eq '') -and $v.Removed.Count -eq 0
 }
 Check '전역 메모리 블록 문구' {
     (Get-GlobalMemoryBlock) -ceq ("# BEGIN global-memory (자동 생성 블록이므로 직접 고치지 마십시오)`n@global-memory/MEMORY.md`n# END global-memory")
@@ -2754,13 +2764,33 @@ Check '삭제: 미리보기는 아무것도 바꾸지 않는다' {
         $h1 -eq (Get-FileHash -LiteralPath $fx.Target).Hash -and (Get-DirCount $fx.Backup) -eq 0 -and (Get-DirCount $fx.Move) -eq 0 -and $out.Count -ge 1
     } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
 }
-Check '삭제: 표시 줄 없는 @import 줄은 남기고 알린다' {
+Check '삭제: 표시 줄 없는 @import 줄은 지우고 옮길내용에 남기며 연결된 파일은 그대로 둔다' {
     $fx = New-CleanFixture "@notes/a.md`n직접 쓴 줄`n$cleanBlocks"
     try {
+        $note = Join-Path (Split-Path -Parent $fx.Target) 'notes\a.md'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $note) | Out-Null
+        [System.IO.File]::WriteAllText($note, '연결된 내용')
         $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
         $now = [System.IO.File]::ReadAllText($fx.Target)
-        $now.Contains('@notes/a.md') -and -not $now.Contains('직접 쓴 줄') -and
-            ($out -contains 'CLAUDE.md 의 표시 줄 없는 @import 줄은 그대로 두었습니다: @notes/a.md')
+        $moved = [System.IO.File]::ReadAllText(@(Get-ChildItem -LiteralPath $fx.Move -File)[0].FullName)
+        -not $now.Contains('@notes/a.md') -and -not $now.Contains('직접 쓴 줄') -and $moved.Contains('@notes/a.md') -and
+            ([System.IO.File]::ReadAllText($note) -ceq '연결된 내용') -and ($out[0] -match '직접 쓴 내용 2줄을 지웠습니다')
+    } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
+}
+Check '삭제: 이미 옮긴 내용이 블록에 다시 생기면 지우기만 하고 파일을 더 만들지 않는다' {
+    $again = "# BEGIN foo (x)`n@a.md`n플러그인이 다시 쓰는 줄`n# END foo`n"
+    $fx = New-CleanFixture $again
+    try {
+        [void]@(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        Get-ChildItem -LiteralPath $fx.Move -File | Rename-Item -NewName { $_.Name + '.done' }
+        [System.IO.File]::WriteAllText($fx.Target, $again)
+        $out = @(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        $same = (Get-DirCount $fx.Move) -eq 1 -and (Get-DirCount $fx.Backup) -eq 1 -and
+            -not [System.IO.File]::ReadAllText($fx.Target).Contains('다시 쓰는 줄') -and ($out[0] -match '이미 옮긴 내용과 같은 1줄')
+        # 한 줄이라도 새로 생기면 전처럼 남긴다.
+        [System.IO.File]::WriteAllText($fx.Target, "새로 쓴 줄`n$again")
+        [void]@(Invoke-ClaudeMdClean -Target $fx.Target -BackupDir $fx.Backup -MoveDir $fx.Move)
+        $same -and (Get-DirCount $fx.Move) -eq 2 -and (Get-DirCount $fx.Backup) -eq 2
     } finally { Remove-Item -LiteralPath $fx.Root -Recurse -Force }
 }
 Check '삭제: 같은 시각에 다시 실행해도 앞서 남긴 파일을 덮어쓰지 않는다' {

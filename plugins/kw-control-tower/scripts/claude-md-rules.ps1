@@ -4,16 +4,15 @@
 # 세션 점검 훅이 세션마다 불러오므로 PowerShell 명령(New-Object, Get-Date, Test-Path, Get-ChildItem, Sort-Object)
 # 대신 .NET 을 직접 호출한다. 명령을 처음 쓰면 그 명령이 든 모듈을 불러와 훅이 느려진다(session-check.ps1 의 주석).
 #
-# 규칙: 플러그인이 관리하는 시작 표시 줄(# BEGIN 이름)과 끝 표시 줄(# END 이름) 사이의 블록,
-# 그리고 블록 밖의 @import 줄만 남긴다. 그 밖의 원문은 지울 줄이다.
+# 규칙: 시작 표시 줄(# BEGIN 이름)과 끝 표시 줄(# END 이름) 사이의 블록만 남기고, 블록 안에는 @import 줄만 남긴다.
+# 블록 밖의 모든 줄(@import 줄 포함)과 블록 안의 원문은 지울 줄이다. 모든 플러그인의 블록에 같게 적용한다
+# (2026-12-14 사용자 결정). @import 줄을 지워도 그 줄이 연결한 파일은 건드리지 않는다.
 
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $script:BeginPattern = '^\s*#\s*BEGIN\s+(\S+)'
 $script:EndPattern   = '^\s*#\s*END\s+(\S+)'
 $script:ImportPattern = '^\s*@\S+'
-# 동기화가 템플릿으로 통째로 다시 쓰는 블록 이름. 이 블록 안의 원문은 알리기만 하면 수리 때 사라진다.
-$script:OwnBlocks = @('AX', 'global-memory')
 
 # 전역 메모리 블록의 세 줄. 동기화가 이 문구로 CLAUDE.md 에 블록을 넣는다.
 function Get-GlobalMemoryBlock {
@@ -27,10 +26,6 @@ function Get-GlobalMemoryBlock {
 # CLAUDE.md 본문을 줄 단위로 읽어 남길 내용과 지울 줄을 구분한다.
 #   Kept         남길 내용. 원래 줄바꿈 방식을 유지하고 블록 사이 빈 줄은 하나다.
 #   Removed      지울 줄(빈 줄 제외). 짝 없는 표시 줄도 여기 들어간다.
-#   LooseImports 블록 밖에 있는 @import 줄. 지우지 않고 남기되 알린다.
-#   DirtyBlocks  안에 @import 가 아닌 원문이 있는 블록 이름. 지우지 않고 남기되 알린다.
-#                단, 컨트롤 타워가 수리 때 통째로 다시 쓰는 블록($script:OwnBlocks)은 다르다. 그 블록 안의 원문은
-#                남겨도 수리가 지우므로 Removed 로 보내 백업과 옮길내용 파일에 남기고, Kept 에서는 그 줄만 뺀다.
 #   NewLine      "`r`n" 또는 "`n"
 function Get-ClaudeMdVerdict {
     param([string]$Text)
@@ -47,11 +42,7 @@ function Get-ClaudeMdVerdict {
     if ($Text -eq '') { $lines = @() }
 
     $removed = [System.Collections.Generic.List[string]]::new()
-    $loose   = [System.Collections.Generic.List[string]]::new()
-    $dirty   = [System.Collections.Generic.List[string]]::new()
-    # 남길 덩어리. 블록 하나 또는 이어진 블록 밖 @import 줄이 한 덩어리다.
-    $units   = [System.Collections.Generic.List[object]]::new()
-    $lastWasLoose = $false
+    $units   = [System.Collections.Generic.List[object]]::new()   # 남길 블록
 
     $i = 0
     while ($i -lt $lines.Count) {
@@ -59,46 +50,38 @@ function Get-ClaudeMdVerdict {
 
         if ($line -cmatch $script:BeginPattern) {
             $name = $Matches[1]
-            # 같은 이름의 끝 표시 줄을 앞에서부터 찾는다. 사이에 낀 다른 표시 줄은 블록 안 원문이다.
+            # 같은 이름의 끝 표시 줄을 앞에서부터 찾는다. 그 전에 같은 이름의 시작 표시 줄이나 짝이 맞는 다른 블록이
+            # 나오면 이 줄은 끝 표시 줄을 잃은 것이다. 그대로 묶으면 안쪽 블록까지 이 블록의 내용이 된다.
             $end = -1
+            $opened = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             for ($j = $i + 1; $j -lt $lines.Count; $j++) {
-                if ($lines[$j] -cmatch $script:EndPattern -and $Matches[1] -ceq $name) { $end = $j; break }
+                if ($lines[$j] -cmatch $script:BeginPattern) {
+                    if ($Matches[1] -ceq $name) { break }
+                    [void]$opened.Add($Matches[1])
+                }
+                elseif ($lines[$j] -cmatch $script:EndPattern) {
+                    if ($Matches[1] -ceq $name) { $end = $j; break }
+                    if ($opened.Contains($Matches[1])) { break }
+                }
             }
             if ($end -lt 0) {
                 [void]$removed.Add($line)
                 $i++
                 continue
             }
-            $block = @($lines[$i..$end])
-            $own = $script:OwnBlocks -ccontains $name
-            $isDirty = $false
             $keepBlock = [System.Collections.Generic.List[string]]::new()
-            [void]$keepBlock.Add($block[0])
-            for ($k = 1; $k -lt $block.Count - 1; $k++) {
-                $raw = ($block[$k].Trim() -ne '' -and $block[$k] -notmatch $script:ImportPattern)
-                if ($raw -and $own) { [void]$removed.Add($block[$k]); continue }
-                if ($raw) { $isDirty = $true }
-                [void]$keepBlock.Add($block[$k])
+            [void]$keepBlock.Add($line)
+            for ($k = $i + 1; $k -lt $end; $k++) {
+                if ($lines[$k] -match $script:ImportPattern) { [void]$keepBlock.Add($lines[$k]) }
+                elseif ($lines[$k].Trim() -ne '') { [void]$removed.Add($lines[$k]) }
             }
-            [void]$keepBlock.Add($block[$block.Count - 1])
-            if ($isDirty) { [void]$dirty.Add($name) }
+            [void]$keepBlock.Add($lines[$end])
             [void]$units.Add($keepBlock.ToArray())
-            $lastWasLoose = $false
             $i = $end + 1
             continue
         }
 
-        if ($line -cmatch $script:EndPattern) {
-            [void]$removed.Add($line)
-        }
-        elseif ($line -match $script:ImportPattern) {
-            [void]$loose.Add($line)
-            if ($lastWasLoose) { $units[$units.Count - 1] = @($units[$units.Count - 1]) + $line }
-            else { [void]$units.Add(@($line)); $lastWasLoose = $true }
-        }
-        elseif ($line.Trim() -ne '') {
-            [void]$removed.Add($line)
-        }
+        if ($line.Trim() -ne '') { [void]$removed.Add($line) }
         $i++
     }
 
@@ -111,8 +94,8 @@ function Get-ClaudeMdVerdict {
     [pscustomobject]@{
         Kept         = [string]$kept
         Removed      = [string[]]@($removed)
-        LooseImports = [string[]]@($loose)
-        DirtyBlocks  = [string[]]@($dirty)
+
+
         NewLine      = $newLine
     }
 }

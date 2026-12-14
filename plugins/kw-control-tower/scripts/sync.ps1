@@ -963,7 +963,7 @@ try {
         # 둘을 한 변수로 두면, 메모리에서 고친 뒤 그 고친 것과 결과를 비교하게 되어
         # "이미 같다" 로 끝나고 파일은 고쳐지지 않는다.
         # 삭제 뒤의 파일을 다시 읽는다. 미리보기는 파일이 그대로이므로 지운 뒤의 모양을 판정 함수로 계산한다.
-        # 줄마다 UTF-8 또는 CP949 로 읽는다(Read-ClaudeMdText). 다른 플러그인 블록 안에 남은 CP949 줄을 UTF-8 로만
+        # 줄마다 UTF-8 또는 CP949 로 읽는다(Read-ClaudeMdText). 블록 안에 남은 CP949 @import 줄을 UTF-8 로만
         # 읽으면 깨진 글자로 바뀐 채 다시 쓰인다.
         $fileNow = ''
         if (Test-Path -LiteralPath $target) { $fileNow = Read-ClaudeMdText $target }
