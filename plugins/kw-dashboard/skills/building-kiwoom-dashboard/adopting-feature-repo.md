@@ -363,7 +363,7 @@ Remove-Item -Recurse -Force "$env:TEMP\kw-intake-chrome" -ErrorAction SilentlyCo
 
 ## 11. 배포 확인
 
-개발자에게 Jenkins 에서 중앙 레포 잡의 `main` 을 수동 빌드(Build Now)하라고 안내하라. 빌드가 성공하면 배포된 대시보드 주소에서 아래를 확인하게 하고 답을 받아라.
+개발자에게 AX 지원 문의 화면(`https://115.71.30.60/ax/`)으로 중앙 레포 `main` 의 배포를 요청하게 하라(`deploying-kiwoom-service` 스킬 「AX 팀에 요청하기」의 배포 요청). 새 AX 서버의 Jenkins 는 AX 팀만 열 수 있다. AX 팀 답변의 빌드가 성공하면 배포된 대시보드 주소에서 아래를 확인하게 하고 답을 받아라.
 
 | 확인 항목 | 통과 기준 |
 |---|---|
@@ -395,14 +395,8 @@ python "${CLAUDE_SKILL_DIR}/scripts/cleanup_check.py" --central "<중앙 레포 
 
 `status` 가 `failed` 이면 조회가 실패한 점검을 통과로 보지 말고 멈춰라. `intake` 가 비어 있으면(`null`) `main` 에서 이전 commit 을 찾지 못한 상태다. `detail` 을 알리고 멈춰라.
 
-**남은 배포 항목.** 기능 레포의 `docker-compose.yml` 에서 `container_name` 을 읽고 포트 등록부를 조회하라.
-
-```powershell
-$q = '{"query":"select port, container, repo from kw_deploy.port where repo = ''<기능 레포 이름>'' or container = ''<container_name>''"}'
-Invoke-RestMethod -Uri 'http://192.7.9.45:8700/v1/query/all-dict' -Method Post -ContentType 'application/json' -Body $q
-```
-
-결과가 있거나, 개발자가 Jenkins 에서 기능 레포 이름의 잡을 찾으면 AX팀에 정리를 요청하라고 안내하라.
+**남은 배포 항목.** 기능 레포의 `docker-compose.yml` 에서 `container_name` 을 읽어라. 그 이름이 있거나, 기능 레포를
+따로 배포한 적이 있으면 컨테이너 이름과 기능 레포 이름을 적어 AX팀에 배포 정리를 요청하라고 안내하라.
 
 **이슈 처분.** kw-github 는 개발자에게 이슈를 말하지 않지만, 이 단계는 개발자가 직접 처분을 정해야 한다. 그래서 이 단계에서만 「GitHub 에 적어 둔 할 일 목록(이슈)」이라고 한 번 풀어 말하라. 「앞으로 할 일」 이슈는 중앙 레포로 옮기기(`gh issue transfer <번호> KiwoomAX/<중앙 레포> -R KiwoomAX/<기능 레포>`), 닫기, 레포와 함께 삭제하기 중 개발자가 고르게 하라. 옮겨도 이슈 타입은 유지된다.
 

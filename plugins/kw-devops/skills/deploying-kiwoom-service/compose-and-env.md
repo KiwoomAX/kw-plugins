@@ -4,7 +4,7 @@ SKILL.md 의 3단계에서 연다. 배포 설정 파일(KiwoomAX `kiwoom-deploy.
 
 ## compose 틀
 
-아래 틀을 그대로 두고 이름·포트·경로만 바꾼다. 안 쓰는 줄은 지운다 — 주석까지 그대로 옮겨
+아래 틀을 그대로 두고 이름·경로만 바꾼다. 안 쓰는 줄은 지운다 — 주석까지 그대로 옮겨
 붙이지 않는다.
 
 **compose 파일이 이미 있으면 새로 만들지 않고 그 파일을 고친다.** 서비스 정의가 두 곳에 생기면
@@ -27,15 +27,13 @@ services:
         GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-108948292}
       secrets:                              # 빌드 때만 보인다. 컨테이너에는 들어가지 않는다
         - ghpem
-    ports:
-      - "<배정한 호스트 포트>:<컨테이너 포트>"
     env_file:
       - .env                                # 파이프라인이 자격증명에서 복원한다
     environment:
       - SERVICE_NAME=kiwoom-<이름>
     restart: unless-stopped
     healthcheck:                            # 배포 성공 판정. 실패하면 직전 버전으로 되돌린다
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:<컨테이너 포트>/')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -46,8 +44,10 @@ secrets:
     file: ./certs/kiwoom.pem
 ```
 
-프론트엔드(nginx)면 `build.args` 로 `VITE_*` 를 넘기고 `ports` 를 `"<호스트>:80"` 으로 두며
-`healthcheck` 는 `["CMD", "wget", "-qO-", "http://127.0.0.1/"]` 로 바꾼다. `localhost` 로 적으면 컨테이너
+`ports:` 는 두지 않는다. 이미 있는 compose 에 있으면 지운다(SKILL.md 2단계). 앱이 `8000` 이 아닌 포트로 들으면
+healthcheck 주소의 `8000` 을 그 포트로 바꾼다.
+
+프론트엔드(nginx)면 `build.args` 로 `VITE_*` 를 넘기고 `healthcheck` 는 `["CMD", "wget", "-qO-", "http://127.0.0.1/"]` 로 바꾼다. `localhost` 로 적으면 컨테이너
 안에서 `::1` 로 먼저 풀려, IPv4 에만 붙은 nginx 가 거부하고 늘 unhealthy 가 된다.
 
 ## 환경변수
@@ -223,7 +223,7 @@ mkdir -p /home/chshin84/opt/<저장소 이름>/data
 
 ## 이미 도는 서비스를 넘겨받을 때
 
-1단계의 `--find` 가 「뜬다」를 출력했으면 이 서비스는 Jenkins 밖에서 이미 실행 중이다. 두 가지가 달라진다.
+1단계에서 이미 도는 서비스로 판정했으면 이 서비스는 Jenkins 밖에서 이미 실행 중일 수 있다. 두 가지가 달라진다.
 
 **지금 쓰는 경로를 짐작하지 않는다.** 담당자는 서버를 볼 수 없고, README 나 폴더 구조로 추측한
 경로가 틀리면 첫 배포가 자료 없는 화면을 띄운다. AX 팀에 「`<컨테이너>` 가 지금 쓰는 마운트 경로를
@@ -241,12 +241,12 @@ docker inspect <컨테이너> --format '{{range .Mounts}}{{.Source}} -> {{.Desti
 
 **첫 배포가 지금 도는 컨테이너를 내린다.** Deploy 는 `conflictContainers`(기본값은 `healthContainer`)에
 적힌 이름의 컨테이너를 어느 프로젝트 것이든 지우고 새로 띄운다. 새 컨테이너가 헬스 검사를 통과하면
-그대로 넘겨받은 것이다. 사용자에게 「수동 빌드를 누르는 순간 지금 화면이 잠깐 내려갔다 다시 뜬다」고
+그대로 넘겨받은 것이다. 사용자에게 「AX 팀이 빌드하는 순간 지금 화면이 잠깐 내려갔다 다시 뜬다」고
 미리 알린다.
 
 **대시보드는 화면이 바로 돌아오지 않는다.** `gatewayServices` 로 호스트 포트가 사라지므로, AX 팀이 게이트웨이 경로와
-기존 포트 전환을 마칠 때까지 기존 주소가 열리지 않는다. 사용자에게 그렇게 알리고, 수동 빌드는 AX 팀과 전환 날짜를
-맞춘 뒤 누른다.
+기존 포트 전환을 마칠 때까지 기존 주소가 열리지 않는다. 사용자에게 그렇게 알리고, 배포 요청에 전환 날짜를
+적는다.
 
 **KiwoomAX 는 다르다.** KiwoomAX 파이프라인은 다른 프로젝트의 컨테이너를 지우지 않는다. 지금 도는 컨테이너를 이 저장소
 배포가 띄운 것이 아니면 첫 배포가 이름 충돌이나 `배포 구성 문제` 로 멈춘다. 그때는 AX 팀에 그 컨테이너 정리를 요청한다.

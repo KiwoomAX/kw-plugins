@@ -45,9 +45,10 @@ Assert "the control tower does not require $PluginId" ($null -ne $manifest -and 
 
 Write-Host '--- skill ---'
 $md = Join-Path $SkillDir 'SKILL.md'
-$py = Join-Path $SkillDir 'scripts/pick_port.py'
 Assert 'SKILL.md ships' (Test-Path $md)
-Assert 'pick_port.py ships under scripts/' (Test-Path $py)
+# New AX server deploys clear every service's ports and route by gateway path or container name,
+# so the port picker and its registry are gone and the skill writes no host port.
+Assert 'the port picker is gone' (-not (Test-Path (Join-Path $SkillDir 'scripts/pick_port.py')))
 $text = if (Test-Path $md) { [IO.File]::ReadAllText($md) } else { '' }
 $name = ([regex]::Match($text, '(?m)^name:\s*(\S+)\s*$')).Groups[1].Value
 Assert 'frontmatter name matches the folder' ($name -eq 'deploying-kiwoom-service')
@@ -66,8 +67,9 @@ $allText = $text + "`n" + $refText
 # ${CLAUDE_SKILL_DIR} in SKILL.md only; a reference file opened with Read keeps
 # the literal text. So every call lives in SKILL.md and goes through it.
 Assert 'no skill file points at a personal skills folder' (-not ($allText -match '~/\.claude'))
-$calls = [regex]::Matches($text, '(?m)^python\b.*pick_port\.py.*$')
-Assert 'every pick_port.py call goes through CLAUDE_SKILL_DIR' ($calls.Count -gt 0 -and @($calls | Where-Object { $_.Value -notmatch '\$\{CLAUDE_SKILL_DIR\}/scripts/pick_port\.py' }).Count -eq 0)
+Assert 'no skill file calls the port picker or its registry' (-not ($allText -match 'pick_port|kw_deploy|:8700'))
+Assert 'the compose template publishes no host port' (-not ($allText -match '(?m)^\s+ports:\s*$'))
+Assert 'SKILL.md fixes the container ports at 80 and 8000' ($text -match '화면\(nginx\) `80`' -and $text -match '백엔드 `8000`')
 # env-<조직> reads as env-KiwoomAX; the real credential ids are env-ax and env-am.
 $composeText = [IO.File]::ReadAllText((Join-Path $SkillDir 'compose-and-env.md'))
 Assert 'the org credential is named env-ax or env-am where it is introduced' (($text -match 'env-ax') -and ($composeText -match 'env-ax'))
@@ -81,20 +83,18 @@ Assert 'no skill file calls python3' (-not ($allText -match '\bpython3\b'))
 Assert 'skill documents carry no build-history notes' (-not ($allText -match '\b20\d\d-\d\d-\d\d\b|\(실측|실측\)|쓰던 때|섞여 있던'))
 
 # AX 팀 요청은 모두 AX 지원 문의 화면으로 안내한다. 메일로 보내는 길은 없다.
-Assert 'SKILL.md sends AX-team requests to the inquiry screen' ($text -match [regex]::Escape('`http://192.7.9.45/ax/`'))
+Assert 'SKILL.md sends AX-team requests to the inquiry screen' ($text -match [regex]::Escape('`https://115.71.30.60/ax/`'))
+# 배포는 새 AX 서버로 간다. 임시 서버 주소(Jenkins 9090·문의 화면·대시보드)를 안내하지 않는다.
+Assert 'no skill file points at the temp server' (-not ($allText -match '192\.7\.9\.45'))
 # /ax/inquiry 는 관리자 메뉴에만 있는 주소라 일반 담당자에게는 「없는 주소」가 나온다.
-Assert 'no skill file sends people to the admin-only inquiry address' (-not ($allText -match [regex]::Escape('192.7.9.45/ax/inquiry')))
-foreach ($kind in @('스케줄 등록', '게이트웨이 등록')) {
+Assert 'no skill file sends people to the admin-only inquiry address' (-not ($allText -match [regex]::Escape('/ax/inquiry')))
+foreach ($kind in @('배포', '스케줄 등록', '게이트웨이 등록')) {
     Assert "$kind goes to the infra inquiry type" ($text -match "(?m)^\| $kind \|.*「제공 인프라」 유형")
 }
 Assert 'no skill file mails AX-team requests' (-not ($allText -match '메일|request-ax|outlook-email|SMTP'))
 Assert 'the mail script is gone' (-not (Test-Path (Join-Path $SkillDir 'scripts/request-ax.ps1')))
 Assert 'env registration goes to the env inquiry type' ($text -match [regex]::Escape('「환경변수(env) 등록」'))
 Assert 'a key file is still turned into a base64 env line' ($refText -match 'ToBase64String')
-# The port is registered with the container_name the compose file actually carries, before push.
-# Registering at step 5 left days between picking and registering, and two people could pick the same port.
-Assert 'the port is registered right after compose is written' ($text -match '방금 쓴 compose 의 `container_name` 으로')
-Assert 'an abandoned deploy tells the owner to ask for the row to be removed' ($text -match '배포를 그만두면 이 줄이\s+등록부에 남')
 # A copy with no remote (a zip download) once got a fresh repo while the org already had one.
 # Two repos with the same Jenkinsfile make two jobs that tear down each other's container.
 Assert 'step 1 reads the existing origin before anything else' ($text -match '(?m)^git remote get-url origin')
@@ -102,22 +102,6 @@ Assert 'a new repo is created only in github-repo.md, and private' (-not ($text 
 Assert 'no skill file force-pushes' (-not ($allText -match '(?m)^\s*git push\b.*(--force|-f\b)'))
 # A copy that already has .git on master would track origin/main from master, and the step-4 push is refused.
 Assert 'joining an existing repo points HEAD at main before reset' ($refText -match '(?s)git symbolic-ref HEAD refs/heads/main.*?git reset origin/main')
-
-Write-Host '--- pick_port.py --check ---'
-# Offline self-check: band arithmetic and the enum values the DB constraint holds.
-$null = & python $py --check 2>&1 | Out-String
-Assert 'pick_port.py --check exits 0' ($LASTEXITCODE -eq 0)
-
-# A tool call reads stdout through a pipe. On a Korean Windows PC without
-# PYTHONUTF8 that pipe is cp949, which has no en dash or em dash, and the script
-# printed both and died after the network work was done. PYTHONIOENCODING forces
-# the same encoding on any machine; --check prints the band label.
-$env:PYTHONIOENCODING = 'cp949'
-try {
-    $null = & python $py --check 2>&1 | Out-String
-    $cpCode = $LASTEXITCODE
-} finally { Remove-Item Env:PYTHONIOENCODING }
-Assert 'pick_port.py prints on a cp949 console' ($cpCode -eq 0)
 
 # docker-compose.jenkins.yml is written only when there are bind mounts, so most new services have none.
 $lvPath = Join-Path $SkillDir 'local-verify.md'

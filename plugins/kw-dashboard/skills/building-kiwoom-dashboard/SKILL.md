@@ -39,7 +39,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 
 ## 핵심: 화면 안의 주소
 
-운영 대시보드는 포트가 아니라 게이트웨이 80번의 경로 `/<접두어>/` 아래에서 열린다(예: 임원실 `http://192.7.9.45/exec/`).
+운영 대시보드는 포트가 아니라 게이트웨이의 경로 `/<접두어>/` 아래에서 열린다(예: 임원실 `https://115.71.30.60/exec/`).
 로컬 실행(`npm run dev`)은 접두어가 `/` 라 아래 규칙을 어겨도 동작하고, 운영에서만 실패한다. 접두어가 빠진 `/api/`·`/data/`
 요청은 404 이고, 그림과 링크는 로그인 페이지를 받는다. 그래서 그림은 404 없이 깨진 채로 보인다.
 
@@ -107,14 +107,6 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    `gh` 가 로그인 오류를 내면 멈추고 담당자에게 `gh auth login` 을 직접 실행하라고 알린다. **목록을 보지 못한
    채로 새 repo 를 만들지 않는다.**
 
-   **배포까지 마친 대시보드는 포트 등록부에도 적혀 있다.** 담당자가 볼 권한이 없어 위 목록에 안 보이는 repo 를
-   여기서 찾는다. `repo` 칸이 repo 이름이다. 등록부에 닿지 못하면 그것만 알리고 위 목록으로 판단한다.
-
-   ```powershell
-   $q = '{"query":"select port, container, repo from kw_deploy.port where service_type = ''dashboard'' order by port"}'
-   Invoke-RestMethod -Uri 'http://192.7.9.45:8700/v1/query/all-dict' -Method Post -ContentType 'application/json' -Body $q
-   ```
-
 3. **찾은 repo 확인.** 찾은 repo 가 있으면 주소와 마지막 push 시각을 보여 주고 「이 본부의 대시보드가
    맞습니까」라고 묻는다. 맞다고 하면 받아서 그 폴더에서 이어서 작업한다. 받은 폴더에 `src/frontend/src/shell/`
    이 있으면 「조직 이름 적기」로 가고, 없으면 옛 대시보드이므로 「이미 만든 대시보드를 옮길 때」로 간다.
@@ -123,9 +115,9 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    gh repo clone KiwoomAX/<찾은 이름>
    ```
 
-   **포트 등록부에서만 찾았으면 받지 못한다.** `gh repo list` 에 안 보이고 등록부에만 있는 repo 는 담당자에게
-   볼 권한이 없어 `gh repo clone` 이 `Could not resolve to a Repository` 로 실패한다. 등록부에는 마지막 push 시각도
-   없다. 「GitHub 코드 저장소는 있으나 볼 권한이 없다」고 알리고 AX 팀에 권한을 요청하라고 한 뒤 멈춘다. 새로 만들지 않는다.
+   **운영 중인 대시보드가 목록에 없으면 받지 못한다.** 이 본부 대시보드가 `https://115.71.30.60/<접두어>/` 로 이미 열리는데
+   `gh repo list` 에 안 보이면 담당자에게 볼 권한이 없는 것이다. 「GitHub 코드 저장소는 있으나 볼 권한이 없다」고 알리고
+   AX 팀에 권한을 요청하라고 한 뒤 멈춘다. 새로 만들지 않는다.
 
    **담당자가 모른다고 하면 만들지 않고 멈춘다.** 이 본부의 대시보드를 전에 만든 사람에게 GitHub 코드 저장소 주소를
    물어보라고 알린다. 확신 없이 만들면 둘이 된다.
@@ -155,7 +147,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    ```
 
    설치할 목록은 `pyproject.toml` 의 `dependencies` 에 적혀 있다. 그 목록이 늘면 늘어난 것도 함께 설치한다.
-7. **서버 배포.** 서버 배포는 `deploying-kiwoom-service` 스킬로 한다. 대시보드는 게이트웨이 80번의 `/<접두어>/` 로 연다.
+7. **서버 배포.** 서버 배포는 `deploying-kiwoom-service` 스킬로 한다. 대시보드는 게이트웨이의 `/<접두어>/` 로 열고, 빌드와 경로 등록은 그 스킬의 배포 요청으로 AX 팀에 맡긴다.
    접두어(영문 소문자 한 단어)를 담당자와 정해 compose 의 화면 서비스 `build.args.BASE_PATH` 에 `/<접두어>/` 로 적고,
    배포 설정의 `gatewayServices` 에 화면 서비스를 적는다. 게이트웨이 경로 등록과 접근 권한은 AX 팀에 요청한다(「사람이 지키는 것」).
    `auth`·`assets`·`images`·`fonts`·`api`·`data` 는 접두어로 쓰지 못하고, 이미 쓰는 접두어는 AX 팀에 확인한다.

@@ -4,7 +4,7 @@
     python cleanup_check.py --check                 # 가짜 레포(fixture)로 자체 시험
 
 점검마다 action 을 낸다. pass 는 통과, confirm 은 개발자에게 목록을 보여 주고 처분을 받아야 함, stop 은 삭제 안내를 멈춤이다.
-조회가 실패한 점검은 stop 이고 status 는 failed 다. 포트 등록부와 Jenkins 잡 검색은 이 스크립트가 하지 않는다.
+조회가 실패한 점검은 stop 이고 status 는 failed 다. Jenkins 잡 검색은 이 스크립트가 하지 않는다.
 """
 from __future__ import annotations
 
