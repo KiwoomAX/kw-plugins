@@ -1,0 +1,142 @@
+{
+  "lens": "lens-adversarial",
+  "read": [
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-08-version-release-design.md",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\hooks\\session-check.ps1",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\hooks\\hooks.json",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\manifest.json",
+    "D:\\projects\\disciplined-coder\\hooks\\update_check_sessionstart.sh",
+    "D:\\projects\\disciplined-coder\\hooks\\hooks.json",
+    "D:\\projects\\disciplined-coder\\scripts\\_ensure_current.sh",
+    "D:\\projects\\disciplined-coder\\scripts\\_ensure_autoupdate.sh",
+    "D:\\projects\\disciplined-coder\\scripts\\scaffold.sh",
+    "D:\\projects\\disciplined-coder\\.claude-plugin\\marketplace.json",
+    "D:\\projects\\disciplined-coder\\.claude-plugin\\plugin.json"
+  ],
+  "issues": [
+    {
+      "where": "「동기화 11단계」 첫 불릿(63행)",
+      "type": "failure-mode",
+      "claim": "실패 횟수만 마켓플레이스별로 나누고, 동기화에 이미 있는 단계별 보류 장치(stuck-step<N>)를 11단계에서 어떻게 할지 적지 않았다. 11단계의 claude 호출 하나가 제한 시간에 중단되거나 Fail '11' 이 -NoStuck 없이 호출되면 stuck-step11 이 적히고, 세션 점검 훅은 그날 11단계 전체를 호출하지 않는다. Invoke-Claude 는 호출 하나에 남은 시간 전부를 주므로, 멈춘 마켓플레이스 하나가 뒤 순서 마켓플레이스의 시간도 모두 쓴다. 호출별 상한이나 순서 변경이 없어 다음 날에도 같은 순서로 되풀이된다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "**실패를 마켓플레이스마다 따로 센다.** 상태 파일의 `fails-<마켓플레이스>` 에 날짜와 횟수를 적고, 3번 실패한 날에는 그 마켓플레이스만 건너뛴다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "if ($script:TimedOutSteps -contains $n) { $state[\"stuck-step$n\"] = Get-StuckPrint $root $n; continue }",
+      "principle": "대상 문서 「실패로 보는 결과」: 한 부서 플러그인의 고장이 kw-plugins 나 다른 플러그인의 업데이트를 멈추는 것",
+      "consequence": "부서 저장소 하나가 응답하지 않으면 disciplined-coder 를 포함해 11단계가 맡은 모든 플러그인의 업데이트가 그날 멈춘다. 목록에서 그 뒤에 있는 플러그인은 날짜가 바뀌어도 계속 밀린다."
+    },
+    {
+      "where": "「확인 시점」 표의 리쥼·클리어·컴팩트 행(85행)과 87행",
+      "type": "contradiction",
+      "claim": "백그라운드 실행이 '업데이트 확인만' 한다고 적었지만, 함께 실행하는 동기화 2단계는 업데이트 전용이 아니다. 2단계는 빠진 필수·권장 플러그인을 설치하고, 사용자가 비활성화한 필수 플러그인을 다시 활성화한다. 그런데 -UpdateOnly 는 새 버전을 설치했을 때만 출력하므로 이 변경을 알리지 않는다. 같은 문서 77행(설치·활성화 때도 안내 줄을 낸다)과도 상충한다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "| 리쥼, 클리어, 컴팩트 | 백그라운드(`async`) | 업데이트 확인만(질문 11과 19, 동기화 1·2·11단계) |",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "Note \"비활성화되어 있던 필수 플러그인을 다시 활성화했습니다: $id\"",
+      "principle": "sync.ps1 머리 주석: 사용자가 비활성화한 것을 다시 활성화했으면 그것을 따로 적는다",
+      "consequence": "세션 중에 필수 플러그인을 비활성화한 사용자가 /clear 나 컴팩트를 했을 때 kw-plugins 에 새 릴리즈가 있으면, 알림 없이 그 플러그인이 다시 활성화된다."
+    },
+    {
+      "where": "「등록 파일」 44행(등록 판정 기준)",
+      "type": "failure-mode",
+      "claim": "등록 여부를 이미 설치된 버전의 폴더에서 판정한다. 등록 파일이 없던 버전을 설치한 PC 는 파일이 든 새 버전을 다른 방법으로 한 번 받아야 컨트롤 타워의 대상이 된다. 반대로 어느 릴리즈가 이 파일을 빠뜨리거나 형식을 틀리면, 그 버전을 받은 PC 는 고친 다음 버전도 받지 못한다. 문서에는 이 첫 전환과 회복 방법이 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "설치 기록(`installed_plugins.json`)에 있는 사용자 범위 플러그인의 설치 폴더에 이 파일이 있으면 등록된 것이다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "counterpart": "플러그인 폴더에 등록 파일 하나를 두면 컨트롤 타워가 그 플러그인을 업데이트한다. 등록하는 명령이나 컨트롤 타워의 변경은 필요 없다.",
+      "principle": "대상 문서 「왜 바꾸나」의 목표 첫 항목",
+      "consequence": "이미 배포한 부서 플러그인(예: credit-report)에 개발자가 등록 파일을 추가해 릴리즈해도, 기존 설치 PC 는 컨트롤 타워로 그 릴리즈를 받지 못한다. 개발자는 등록이 끝났다고 안내받는다."
+    },
+    {
+      "where": "「등록 파일」 표의 afterUpdate 행(42행)과 「동기화 11단계」 65행",
+      "type": "failure-mode",
+      "claim": "afterUpdate 는 컨트롤 타워가 직접 업데이트했을 때만, 성공 여부와 관계없이 한 번 실행된다. 클로드 코드의 자동 업데이트나 사용자의 직접 명령이 먼저 새 버전을 설치하면 버전이 같아져 11단계가 요청되지 않으므로 실행되지 않는다. 실패하거나 10초에 중단되어도 같은 이유로 다시 실행되지 않는다. 문서는 이 한계를 부서 개발자에게 알리는 내용도 정하지 않았다. 남는다는 기록 파일도 다음 동기화가 덮어쓴다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "새 버전을 설치한 직후 한 번 실행할 스크립트(`.ps1` 또는 `.sh`).",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "다른 세션이나 자동 업데이트, disciplined-coder 가 같은 파일을 동시에 고칠 수 있어 → 원문: # 다른 세션, 자동 업데이트, disciplined-coder 가 같은 파일을 동시에 고칠 수 있어, 쓰는 도중이라 읽지 못하면 다시 읽는다.",
+      "principle": "대상 문서 「등록 파일」의 afterUpdate 정의",
+      "consequence": "afterUpdate 로 설정이나 파일을 옮기는 부서 플러그인은 일부 PC 에서 새 버전 코드와 이전 설정이 섞인 채 남고, 화면에는 업데이트 성공만 나온다. disciplined-coder 는 scaffold.sh 를 세션 시작 훅으로도 실행하므로 스스로 회복하지만 다른 플러그인에는 그런 보장이 없다."
+    },
+    {
+      "where": "「등록 파일」 48행 마지막 문장",
+      "type": "contradiction",
+      "claim": "버전이 없는 플러그인을 클로드 코드의 자동 업데이트에 맡긴다고 했지만, 컨트롤 타워는 autoUpdate 가 true 가 아닌 등록을 비활성화로 본다. 11단계에는 부서 마켓플레이스의 autoUpdate 를 활성화하는 동작이 없다. 값이 없는 부서 마켓플레이스에서는 맡길 자동 업데이트가 꺼져 있다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "항목에 버전이 없으면 컨트롤 타워는 그 플러그인을 업데이트하지 않고 클로드 코드의 자동 업데이트에 둔다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\hooks\\session-check.ps1",
+      "counterpart": "if (($a -ne $true) -or ($b -ne $true)) { [void]$offAuto.Add($name) }",
+      "principle": "session-check.ps1 질문 5의 판정 기준(값이 없으면 비활성화)",
+      "consequence": "marketplace.json 에 버전을 빠뜨린 부서 플러그인은 등록 파일이 있어도 컨트롤 타워와 자동 업데이트 양쪽에서 업데이트되지 않고, 그 사실을 알리는 줄도 없다."
+    },
+    {
+      "where": "「세션 점검 훅」 55행(git ls-remote)과 44행(설치 폴더마다 등록 파일 읽기)",
+      "type": "contradiction",
+      "claim": "훅의 지킬 조건은 승인된 외부 프로그램을 curl.exe 하나로, 네트워크 요청을 우리 마켓플레이스로 한정하고, 읽는 파일을 늘릴 때도 사용자에게 먼저 묻게 한다. 설계는 git 을 새로 실행하고, 외부 마켓플레이스에 요청하고, 설치된 플러그인 수만큼 파일을 더 읽는다. 문서에는 이 세 가지에 대한 승인 기록이나 조건 변경이 없다. 선행 문서는 파일 1개가 늘 때도 승인을 기록했다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "그래서 `git ls-remote` 를 쓴다. 모든 마켓플레이스를 동시에 실행하고 전체를 3초까지만 기다린다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\hooks\\session-check.ps1",
+      "counterpart": "# - 네트워크에는 우리 마켓플레이스의 최신 commit 을 확인하는 요청만 내보낸다.",
+      "principle": "session-check.ps1 머리 주석 「점검의 지킬 조건」, 2026-12-08 설계 「버전 읽기」의 승인 기록",
+      "consequence": "구현하면 훅이 스스로 정한 조건 3가지를 위반한다. 등록된 부서 플러그인이 있는 PC 는 새 세션마다 최대 3초를 더 기다리는데 이 비용을 승인받았는지 문서로 확인할 수 없다."
+    },
+    {
+      "where": "「알림」 78행",
+      "type": "gap",
+      "claim": "실패 알림의 형식을 바꾸지 않는다고 했지만, 지금 형식은 kw-plugins 이름과 문구가 코드에 고정되어 있고 보류 알림은 ours 마켓플레이스만 돈다. 11단계에서 부서 플러그인이나 disciplined-coder 가 실패하거나 그날 보류됐을 때 무엇을 어떤 이름으로 낼지 정한 곳이 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "- 실패 알림의 형식은 바꾸지 않는다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "if ($pluginFails.Count -lt $script:UpdateFailed.Count) { Write-Host '  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.' }",
+      "principle": "대상 문서 87행: 실패는 다음 새 세션이 알린다",
+      "consequence": "기존 형식을 그대로 쓰면 부서 플러그인의 실패가 kw-plugins 의 실패로 표시된다. 쓰지 않으면 실패를 알리는 줄이 없다."
+    },
+    {
+      "where": "「확인 시점」 87행의 무출력 규칙과 실패 횟수의 관계",
+      "type": "failure-mode",
+      "claim": "백그라운드 실행도 동기화 1·2·11단계를 거치므로 하루 실패 횟수를 함께 쓴다. 컴팩트나 /clear 를 세 번 하는 동안 실패하거나 한 번 제한 시간에 막히면 출력 없이 하루 한도를 채운다. 백그라운드 실패를 횟수에서 뺄지 정하지 않았다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "새 버전을 설치하지 않았으면 실패했더라도 아무것도 내지 않는다. 실패는 다음 새 세션이 알린다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "$script:FailsToday = if ($cut.Count -gt 0) { $script:MaxFails } elseif ($day -eq $today) { [int]$n + 1 } else { 1 }",
+      "principle": "session-check.ps1 질문 11: 업데이트하지 못했어도 세션마다 동기화를 다시 호출한다(2026-10-12 사용자 결정)",
+      "consequence": "네트워크가 잠시 불안정한 동안 컴팩트가 반복되면, 그날 새 세션은 재시도하지 않고 보류 알림만 낸다. 하루 3번 기회를 사용자가 모르는 사이에 쓴다."
+    },
+    {
+      "where": "「disciplined-coder」 92행의 scripts/plugin-updates.ps1",
+      "type": "gap",
+      "claim": "disciplined-coder 가 자체 업데이트를 멈추는 조건이 scripts/plugin-updates.ps1 의 존재인데, 이 파일이 무엇을 하는지, 누가 만드는지가 문서 어디에도 없다. 「동기화 11단계」는 새 기능을 1·2단계의 함수와 함께 쓴다고만 적는다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "설치된 `kw-control-tower` 의 폴더에 `scripts/plugin-updates.ps1` 이 있고 전역 설정에서 활성화되어 있으면 맡을 수 있는 것이다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "counterpart": "1단계와 2단계가 쓰는 함수를 함께 쓴다.",
+      "principle": "체크리스트 공백: 산출물 형태와 저장 위치",
+      "consequence": "11단계를 sync.ps1 안에만 구현하면 disciplined-coder 는 컨트롤 타워가 없다고 보고 계속 직접 업데이트한다. 두 훅이 동시에 업데이트하고 /reload-plugins 안내도 두 번 나온다. 두 저장소가 파일 이름 하나로 연결되므로 나중에 이름을 바꿔도 같은 결과가 된다."
+    },
+    {
+      "where": "「세션 점검 훅」 52행과 55~56행, 「등록 파일」 표의 ref 행",
+      "type": "gap",
+      "claim": "ref 는 플러그인마다 적는데 등록 변경과 commit 비교는 마켓플레이스마다 한 번 한다. 한 마켓플레이스의 플러그인 두 개가 서로 다른 ref 를 적었을 때 어느 값을 쓸지 정하지 않았다. 등록 스크립트의 확인 항목에도 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "등록된 플러그인을 마켓플레이스별로 묶어 다음을 본다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "counterpart": "| `ref` | 예 | PC가 받을 브랜치. 이 브랜치에 올린 것이 릴리즈한 것이다 |",
+      "principle": "대상 문서 「등록 파일」의 ref 정의",
+      "consequence": "한 저장소에 플러그인을 여러 개 둔 부서에서 값이 다르면, 먼저 읽힌 플러그인의 브랜치가 마켓플레이스 전체에 적용된다. 다른 플러그인은 자기가 릴리즈로 정하지 않은 브랜치의 내용을 받는다."
+    },
+    {
+      "where": "「세션 점검 훅」 54행과 56행의 '등록 파일'·'등록'",
+      "type": "drift",
+      "claim": "문서는 '등록 파일'을 kw-auto-update.json 으로 정의했는데, 54행의 '두 등록 파일'은 known_marketplaces.json 과 settings.json 을 가리킨다. 56행의 '등록에 ref 가 없고'도 마켓플레이스 등록을 뜻하지만, 정의대로 읽으면 ref 가 필수인 kw-auto-update.json 을 가리킨다. 한 이름이 두 대상을 가리키고, 이 문서에는 두 파일의 이름이 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "두 등록 파일 중 하나라도 `autoUpdate` 가 `false` 이면 그 마켓플레이스는 보지 않는다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "counterpart": "플러그인 폴더의 맨 위(`.claude-plugin` 폴더 옆)에 `kw-auto-update.json` 을 둔다.",
+      "principle": "체크리스트 드리프트",
+      "consequence": "구현자가 autoUpdate 나 ref 를 kw-auto-update.json 에서 찾으면, 사용자가 꺼 둔 마켓플레이스를 업데이트하는 '실패로 보는 결과'가 생긴다. 부서 개발자용 스킬이 같은 말을 쓰면 개발자도 두 파일을 혼동한다."
+    }
+  ],
+  "notes": "MODE 는 design 으로 지정되어 그대로 따랐다. CRITERIA 파일은 모두 열었다. 실패 모드, 과설계, 비가역, 위험, 모순, 공백, 드리프트, 스코프를 각각 검토했다. 과설계, 비가역, 스코프에서는 상대편을 댈 수 있는 지적이 없었다. afterUpdate 지적의 counterpart 원문은 sync.ps1 262행의 '# 다른 세션, 자동 업데이트, disciplined-coder 가 같은 파일을 동시에 고칠 수 있어, 쓰는 도중이라 읽지 못하면 다시 읽는다.' 이다. 그 칸의 '원문:' 앞 글은 인용이 아니므로 무시하라. 기록 파일을 덮어쓴다는 근거는 sync.ps1 1277행 '기록은 매번 덮어쓴다' 이다. 확인하지 못한 사실: 클로드 코드가 외부 마켓플레이스의 autoUpdate 기본값을 실제로 꺼짐으로 처리하는지는 실행해 보지 않았고, session-check.ps1 질문 5와 disciplined-coder 의 _ensure_autoupdate.sh 가 값이 없으면 켜야 한다고 전제하는 것만 확인했다. credit-report 저장소는 열지 않았으므로 지금 등록 파일이나 버전이 있는지 모른다. 이슈로 올리지 않은 사항: 2026-12-08 설계의 비목표 '세션 점검 훅의 실행 시점은 바꾸지 않는다'(35행)를 이 설계가 바꾸는데, 대체한다는 문장이 대상 문서에 없다. 그 이유였던 재시작 필요는 /reload-plugins 전환으로 이미 없어졌다."
+}

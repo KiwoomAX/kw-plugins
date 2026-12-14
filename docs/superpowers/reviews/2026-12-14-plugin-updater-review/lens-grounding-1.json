@@ -1,0 +1,133 @@
+{
+  "lens": "lens-grounding",
+  "read": [
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-08-version-release-design.md",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-09-06-control-tower-design.md (225-334, 415-439행과 검색 결과)",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\hooks\\session-check.ps1",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\hooks\\hooks.json",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\manifest.json",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\README.md",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\style-guide.md",
+    "D:\\projects\\kw-plugins\\.worktrees\\first-release\\tests\\test_control_tower.ps1 (190-264, 1055-1084, 2550-2574행)",
+    "docs_dl\\hooks.md (1305-1404, 4382-4496행)",
+    "docs_dl\\plugins-reference.md (193-204, 675-704행)",
+    "docs_dl\\plugin-marketplaces.md (검색 결과만)",
+    "docs_dl\\loading.md (335-444행)",
+    "docs_dl\\host-marketplace.md, docs_dl\\discover-plugins.md (자동 업데이트 검색 결과만)",
+    "D:\\projects\\disciplined-coder\\hooks\\hooks.json",
+    "D:\\projects\\disciplined-coder\\hooks\\update_check_sessionstart.sh",
+    "D:\\projects\\disciplined-coder\\scripts\\_ensure_current.sh (앞 257행)",
+    "D:\\projects\\disciplined-coder\\scripts\\scaffold.sh",
+    "D:\\projects\\disciplined-coder\\.claude-plugin\\marketplace.json",
+    "D:\\projects\\disciplined-coder\\.claude-plugin\\plugin.json",
+    "D:\\projects\\disciplined-coder\\docs\\superpowers\\decisions\\2026-12-14-copy-rules-on-update.md",
+    "C:\\Users\\CHSHIN\\.claude\\plugins\\known_marketplaces.json",
+    "C:\\Users\\CHSHIN\\.claude\\plugins\\installed_plugins.json (검색 결과)",
+    "C:\\Users\\CHSHIN\\.claude\\plugins\\marketplaces\\credit-report\\.claude-plugin\\marketplace.json",
+    "C:\\Users\\CHSHIN\\.claude\\plugins\\cache\\credit-report\\credit-report\\1.6.0\\.claude-plugin\\plugin.json"
+  ],
+  "issues": [
+    {
+      "where": "「세션 점검 훅」 2번",
+      "type": "contradiction",
+      "claim": "점검 단계에서 git 을 실행하고 우리 마켓플레이스가 아닌 부서 저장소에 네트워크 요청을 보낸다. 세션 점검 훅의 지킬 조건은 승인된 외부 프로그램을 curl.exe 하나로, 네트워크를 우리 마켓플레이스 확인으로 한정하고, 새로 늘릴 때 사용자에게 먼저 묻게 한다. 설계는 이 조건이 바뀐다는 것도, 사용자 승인 여부도 적지 않았다. 새로 읽는 파일(kw-auto-update.json, 부서 marketplace.json)도 같은 조건의 대상이다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "그래서 `git ls-remote` 를 쓴다. 모든 마켓플레이스를 동시에 실행하고 전체를 3초까지만 기다린다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-09-06-control-tower-design.md",
+      "counterpart": "승인된 것은 최신 버전을 확인하는 `curl.exe` 하나다. 프로그램 하나를 실행하는 시간은 여전히 길므로 `claude`와 `git`과 `python`은 동기화에서만 호출한다.",
+      "principle": "2026-09-06-control-tower-design.md 「세션 점검 훅의 제한이 이 설계에서 가장 중요한 제약이다」, session-check.ps1 머리 주석 6-9행",
+      "consequence": "승인 기록 없이 구현하면 지킬 조건과 코드가 서로 다르게 남는다. 등록된 플러그인이 있는 PC 는 고칠 것이 없는 새 세션에서도 git 실행을 최대 3초 기다린다."
+    },
+    {
+      "where": "「버전은 그 마켓플레이스의 marketplace.json 에서…」(48행)",
+      "type": "contradiction",
+      "claim": "marketplace.json 항목의 버전만 본다고 적었다. 클로드 코드는 plugin.json 의 version 을 먼저 쓰고, 설치 기록에도 그 값을 적는다. 두 값이 다르거나 plugin.json 에만 있을 때 질문 19와 11단계가 어떻게 하는지 없다. register-plugin.ps1 이 개발자 PC 에서 확인할 뿐이고 직원 PC 의 동작은 정해지지 않았다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "버전은 그 마켓플레이스의 `marketplace.json` 에서 플러그인 항목의 `version` 으로 본다.",
+      "counterpart_file": "C:\\Users\\CHSHIN\\AppData\\Local\\Temp\\claude\\s\\594203034284\\scratchpad\\docs_dl\\plugins-reference.md",
+      "counterpart": "* **`version`**: the manifest's `version` overrides the entry's",
+      "principle": "plugins-reference.md 「Metadata precedence」",
+      "consequence": "부서가 marketplace.json 만 올리고 plugin.json 에 낮은 version 을 남기면 설치 기록이 목표 버전에 도달하지 못한다. 그러면 매 세션 11단계가 실패하고 하루 3번 실패 뒤 보류되는 일이 날마다 되풀이된다."
+    },
+    {
+      "where": "「버전은 … 클로드 코드의 자동 업데이트에 둔다」(48행)",
+      "type": "contradiction",
+      "claim": "항목에 버전이 없으면 클로드 코드의 자동 업데이트가 대신 처리한다고 전제한다. 부서 마켓플레이스의 자동 업데이트는 기본으로 비활성화되어 있고, 설계에는 그 값을 활성화하는 동작이 없다. 이 PC 의 부서 플러그인 credit-report 가 이 조건에 해당한다. 버전이 plugin.json(1.6.0)에만 있고 marketplace.json 항목에는 없으며, known_marketplaces.json 항목에 autoUpdate 도 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "항목에 버전이 없으면 컨트롤 타워는 그 플러그인을 업데이트하지 않고 클로드 코드의 자동 업데이트에 둔다.",
+      "counterpart_file": "C:\\Users\\CHSHIN\\AppData\\Local\\Temp\\claude\\s\\594203034284\\scratchpad\\docs_dl\\host-marketplace.md",
+      "counterpart": "Background auto-update is off for your marketplace by default, and `marketplace.json` has no field to turn it on.",
+      "principle": "host-marketplace.md 「Turn on auto-update」, loading.md 「Which marketplaces and plugins auto-update」",
+      "consequence": "등록 파일을 두었어도 항목에 버전이 없는 부서 플러그인은 컨트롤 타워도 클로드 코드도 업데이트하지 않는다. 설계에는 이 상태를 직원 PC 에서 알리는 동작도 없다. 등록 파일이 생기기 전에 설치한 PC 도 같다. 설치 폴더에 등록 파일이 없고 자동 업데이트도 비활성화되어 있어, 사용자가 한 번 직접 업데이트해야 등록된다."
+    },
+    {
+      "where": "「동기화 11단계」 실패를 따로 센다",
+      "type": "omission",
+      "claim": "실패한 마켓플레이스만 건너뛴다고 적었지만, 기존 동기화에는 단계 전체를 그날 보류하는 확인값(stuck-step<N>)이 따로 있다. claude 호출이 제한 시간에 걸리거나 일반 Fail 이 나면 이 값이 적히고, 훅은 그 단계를 그날 호출하지 않는다. 11단계를 이 장치에서 제외한다는 내용이 없다. 또 claude 호출 하나가 남은 제한 시간 전부를 기다리는 구조인데 마켓플레이스별 제한 시간도 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "3번 실패한 날에는 그 마켓플레이스만 건너뛴다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "if ($script:TimedOutSteps -contains $n) { $state[\"stuck-step$n\"] = Get-StuckPrint $root $n; continue }",
+      "principle": "이 설계의 「실패로 보는 결과」 첫 항목, sync.ps1 마무리와 session-check.ps1 915-917행",
+      "consequence": "한 부서의 저장소가 응답하지 않아 호출이 중단되면 stuck-step11 이 적혀 그날 나머지 부서 플러그인의 업데이트도 모두 보류된다. 설계가 실패로 정한 결과다."
+    },
+    {
+      "where": "「알림」 마지막 항목",
+      "type": "omission",
+      "claim": "실패 알림의 형식을 바꾸지 않는다고 적었다. 지금 형식은 실패한 마켓플레이스가 무엇이든 'kw-plugins' 로 적도록 고정되어 있고, 훅의 보류 알림(session-check.ps1 633·635행)도 같다. 부서 플러그인의 실패를 어떤 이름과 문구로 알리는지 정해지지 않았다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "- 실패 알림의 형식은 바꾸지 않는다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\plugins\\kw-control-tower\\scripts\\sync.ps1",
+      "counterpart": "if ($pluginFails.Count -lt $script:UpdateFailed.Count) { Write-Host '  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.' }",
+      "principle": "sync.ps1 마무리의 버전 알림(1323-1341행)",
+      "consequence": "형식을 그대로 쓰면 부서 플러그인의 실패가 kw-plugins 의 실패로 표시된다."
+    },
+    {
+      "where": "「알림」 예시와 첫 항목",
+      "type": "contradiction",
+      "claim": "kw-plugins 전체의 업데이트를 'kw-control-tower' 줄로 적는다. 앞선 사용자 결정은 버전을 kw_plugins 하나로 하고 변화도 그 이름으로 출력하라는 것이다. 이 결정을 바꾼다는 설명이나 새 사용자 결정이 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "- kw-plugins 의 플러그인은 버전이 모두 같으므로 `kw-control-tower` 한 줄로 대표한다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-08-version-release-design.md",
+      "counterpart": "버전은 지금부터 kw_plugins 하나로만 해줘. 변화도 그런식으로 출력해.",
+      "principle": "2026-12-08-version-release-design.md 「목적」과 「알림 형식」",
+      "consequence": "성공 알림은 kw-control-tower, 형식을 바꾸지 않는 실패 알림은 kw-plugins 로 적혀 같은 버전이 두 이름으로 나온다."
+    },
+    {
+      "where": "「알림」 문구 전체",
+      "type": "contradiction",
+      "claim": "업데이트 안내의 첫 줄을 없애고 마지막 줄을 새 문구로 바꾼다. 용어 기준 문서는 이 첫 줄을 두 플러그인이 합의해 그대로 두는 문구로 정하고 함께 바꾸라고 한다. 설계에는 이 합의를 바꾼다는 내용, 용어 기준 문서의 수정, disciplined-coder 자체 안내(컨트롤 타워가 없는 PC 에서 계속 쓰임)의 문구 처리가 없다. 훅은 이 첫 줄과 글자가 같을 때만 '다시 켜지 말고 /reload-plugins 를 안내하라'는 지시를 클로드에게 붙이는데, 그 판정의 변경도 없다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "/reload-plugins 를 입력해 주십시오.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\style-guide.md",
+      "counterpart": "합의한 형식이라 두 플러그인이 함께 바꿔야 한다.",
+      "principle": "style-guide.md 「그대로 두는 말」, session-check.ps1 842·861행($restartLine)",
+      "consequence": "문구만 바꾸면 session-check.ps1 861행의 조건이 맞지 않아 클로드에게 주는 안내 지시가 빠진다."
+    },
+    {
+      "where": "「확인 시점」과 「시험」(문서 전체에 수정 파일 목록이 없음)",
+      "type": "omission",
+      "claim": "질문 19, 11단계, 훅의 두 번째 등록은 기존 시험과 문서가 고정한 조건을 깨뜨리는데, 함께 고칠 시험과 문서가 적혀 있지 않다. 대상은 다음과 같다. SessionStart 등록이 1개이고 startup 인지 보는 시험(2560-2563행), README 의 '18가지'와 '단계는 10개'를 세는 시험(1063-1071행), 2026-09-06 설계의 질문 표 행 수를 세는 시험(245-256행)과 단계 수 시험(1055-1062행), README 「세션 시작이 느려지지 않게 한 것」 표(훅 1개, 시작할 때만, git 을 호출하지 않음, 요청 1개), README 「새 사내 플러그인을 추가하려면」의 '이 코드 저장소 안에 둔다'.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "같은 훅 파일을 `-UpdateOnly` 로 한 번 더 등록한다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\tests\\test_control_tower.ps1",
+      "counterpart": "(@($j.hooks.SessionStart).Count -eq 1) -and ($j.hooks.SessionStart[0].matcher -eq 'startup')",
+      "principle": "test_control_tower.ps1 의 검사, README 「세션 시작이 느려지지 않게 한 것」, 2026-12-08 설계의 비목표 '세션 점검 훅의 실행 시점은 바꾸지 않는다'",
+      "consequence": "설계대로 구현하면 위 시험이 실패한다. README 는 부서 개발자에게 새 구조와 다른 방법(이 저장소 안에 두기)만 안내한다."
+    },
+    {
+      "where": "「disciplined-coder」 둘째 항목",
+      "type": "omission",
+      "claim": "disciplined-coder 가 자체 확인을 멈추는 조건이 scripts/plugin-updates.ps1 의 존재인데, 이 파일이 무엇을 하는지, 누가 만들고 호출하는지가 이 문서의 다른 곳에 없다. 저장소에도 이 파일이 없다. 11단계는 sync.ps1 의 단계로만 설명되어 있다.",
+      "file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "evidence": "설치된 `kw-control-tower` 의 폴더에 `scripts/plugin-updates.ps1` 이 있고 전역 설정에서 활성화되어 있으면 맡을 수 있는 것이다.",
+      "counterpart_file": "D:\\projects\\kw-plugins\\.worktrees\\first-release\\docs\\superpowers\\specs\\2026-12-14-plugin-updater-design.md",
+      "counterpart": "1단계와 2단계가 쓰는 함수를 함께 쓴다.",
+      "principle": "같은 문서의 「동기화 11단계」와 대조",
+      "consequence": "구현자가 이 파일을 만들지 않으면 disciplined-coder 는 컨트롤 타워가 맡지 못한다고 보고 자체 확인을 계속한다. 그러면 없애려던 중복 업데이트와 중복 안내가 남는다."
+    }
+  ],
+  "notes": "모드: spec(호출자 지정). 문서 타입 표를 받지 않아 doc_type 은 내지 않았다. 검토 관점은 누락, 모순, 근거 없음, 불일치, 스키마, 형식, 제약, 호환이다. CRITERIA 파일은 모두 열었다. 2026-09-06 설계는 관련 절만, plugin-marketplaces.md 는 검색 결과만 읽었다.\n\n[요청한 사실 확인 결과]\n1) 질문 번호와 단계 번호: 맞다. 훅의 마지막은 질문 18, 동기화의 마지막은 단계 10 이므로 다음은 19와 11이다.\n2) updateFails: 'YYYY-MM-DD;횟수' 형식이다. 단계 2 를 요청받고 KWCT_REMOTE_HEAD 가 있을 때, 또는 등록 바꾸기에 실패했을 때만 센다. 단계 1·2 가 제한 시간에 막히면 바로 3 으로 적고, 성공하면 삭제한다. 11단계가 이 값을 건드리지 않으려면 공용 목록 $script:UpdateFailed, $script:RefFailed, Add-MarketplaceFailure 를 쓰지 않아야 하고, 부서의 최신 commit 번호를 KWCT_REMOTE_HEAD 에 넣지 않아야 한다. 단계 2 가 그 변수의 모든 이름을 검사하기 때문이다. 설계는 결과만 적고 이 조건은 적지 않았다.\n3) 백그라운드 훅의 출력: 설계의 설명이 hooks.md 와 맞다(화면에 나오지 않고 다음 대화 턴에 클로드에게 전달, -p 에서는 종료 때 중단). SDK 도 같다는 내용은 문서에서 확인하지 못했다. 문서에는 async 훅에 timeout 이 적용되지 않는다는 것과, 직전에 받은 것과 같은 SessionStart 출력은 생략될 수 있다는 것도 있다.\n4) 버전 결정: plugin.json, marketplace.json 항목, commit 번호 순서다. 비교에 쓰는 기존 함수 Get-ReleasedVersion 은 한 마켓플레이스의 모든 플러그인 버전이 같을 때만 값을 돌려준다. 버전이 서로 다른 플러그인을 둔 부서 마켓플레이스에는 그대로 쓸 수 없다.\n5) 사용자 범위: 기존 코드는 scope 가 없거나 'user' 인 기록을 사용자 범위로 본다. 이 PC 의 설치 기록은 검색 결과에서 모두 user 였다.\n6) --plugin-dir: 설계에 언급이 없다. 문서상 --plugin-dir 로 불러온 플러그인은 같은 이름의 설치된 플러그인을 대신한다. 그 세션에서는 설치된 쪽만 업데이트되므로 /reload-plugins 안내가 실행 중인 코드와 맞지 않을 수 있다. disciplined-coder 의 조건도 설치된 컨트롤 타워만 보므로, --plugin-dir 로 다른 버전의 컨트롤 타워를 쓰는 세션에서는 판정이 실제와 다를 수 있다. disciplined-coder 의 _ensure_current.sh 는 이런 세션을 폴더 이름으로 구분한다.\n\n[맞는 것으로 확인한 주장] 윈도우와 무관하게 ls-remote 0.55초는 2026-09-06 설계의 530~650밀리초와 맞는다. disciplined-coder 는 지금 startup 에서 자체 확인과 안내를 하고, scripts/scaffold.sh 는 CLAUDE_PLUGIN_ROOT 를 받아 실행되며, marketplace.json 에만 version 이 있다.\n\n[근거가 부족해 지적하지 않은 우려]\n- '등록 파일'이 kw-auto-update.json 과 마켓플레이스 등록 파일 2개(known_marketplaces.json, settings.json)를 모두 가리킨다. '두 등록 파일 중 하나라도'와 '형식이 틀린 등록 파일'이 서로 다른 대상이다.\n- -UpdateOnly 는 동기화 단계 2 를 실행하는데, 단계 2 는 업데이트 외에 필수 플러그인 설치, 다시 활성화, 권장 플러그인 설치도 한다. '업데이트 확인만'이라는 설명과 범위가 다르다.\n- SessionStart 에는 fork 도 있다. 설계의 확인 시점 표에는 없고, 의도한 제외인지 적혀 있지 않다.\n- 2026-12-08 설계는 실행 시점을 startup 으로 유지한다고 했고 2026-09-06 설계는 외부 마켓플레이스를 보지 않는다고 했다. 새 설계가 2026-12-14 결정으로 이 둘을 바꾸는 것으로 보이지만, 바뀐다는 문장은 없다.\n- 401 확인, 흰색 볼드체 표시, 0.55초 측정은 실행 기록을 받지 않아 확인하지 못했다.\n- 사용자 원문의 '자동으로 등록'과 '개발자에게 설명'은 등록 파일 방식과 making-team-plugin 스킬로 다루고 있어 누락으로 보지 않았다."
+}
