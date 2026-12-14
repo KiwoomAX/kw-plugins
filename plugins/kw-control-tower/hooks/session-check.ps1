@@ -4,8 +4,8 @@
 # 점검의 지킬 조건은 5가지다.
 # - 세션 시작에 실행되는 훅은 이것 하나다.
 # - 외부 프로그램을 새로 호출하려면 개발할 때 사용자에게 먼저 묻는다. 승인된 것은
-#   최신 버전을 확인하는 curl.exe 하나다(2026-09-25 사용자 승인).
-# - 네트워크에는 우리 마켓플레이스의 최신 버전을 확인하는 요청만 내보낸다.
+#   최신 commit 을 확인하는 curl.exe 하나다(2026-09-25 사용자 승인).
+# - 네트워크에는 우리 마켓플레이스의 최신 commit 을 확인하는 요청만 내보낸다.
 # - 읽는 파일을 새로 늘리려면 개발할 때 사용자에게 먼저 묻는다.
 # - 훅 자체의 실행 시간이 200밀리초를 넘으면 그 값을 kw-control-tower.slow 에 남긴다.
 #   네트워크 시간은 훅 자체의 실행 시간에 포함하지 않는다.
@@ -201,8 +201,8 @@ function Read-GitIdentity([string]$Path) {
 }
 
 function Get-MarketplaceHead {
-    # 내려받은 마켓플레이스의 버전을 디스크에서 읽는다.
-    # git 으로 내려받은 마켓플레이스는 HEAD 가 가리키는 ref 파일에 체크포인트 번호가 있고,
+    # 내려받은 마켓플레이스의 commit 번호를 디스크에서 읽는다.
+    # git 으로 내려받은 마켓플레이스는 HEAD 가 가리키는 ref 파일에 commit 번호가 있고,
     # git 이 아닌 마켓플레이스는 .gcs-sha 파일 하나에 적어 둔다. 두 형식이 모두 쓰이므로 둘 다 읽는다.
     param([string]$Dir)
     $g = Join-PathText $Dir '.git'
@@ -226,13 +226,37 @@ function Get-MarketplaceHead {
     return $null
 }
 
+function Get-ReleasedVersion {
+    # 내려받은 마켓플레이스에서 릴리즈된 버전을 읽는다. 플러그인 항목의 version 이 모두 있고 모두 같고
+    # MAJOR.MINOR.PATCH 형식일 때만 그 값이고, 아니면 $null 이다. 동기화(sync.ps1)에도 같은 함수가 있다.
+    param([string]$Dir)
+    $items = @(Get-Prop (Read-Json (Join-PathText $Dir '.claude-plugin\marketplace.json')) 'plugins')
+    if ($items.Count -eq 0) { return $null }
+    $first = "$(Get-Prop $items[0] 'version')"
+    if ($first -notmatch '^\d+\.\d+\.\d+$') { return $null }
+    foreach ($i in $items) { if ("$(Get-Prop $i 'version')" -ne $first) { return $null } }
+    return $first
+}
+
+function Get-OldVersionText {
+    # 알림에 적을 업데이트 전 버전이다. 플러그인마다 다르면 가장 낮은 값을 쓰고, 버전 형식이 아닌 값
+    # (버전을 쓰기 전에 설치되어 commit 번호가 적힌 플러그인)이 있으면 '이전 버전' 으로 적는다.
+    # 동기화(sync.ps1)에도 같은 함수가 있다.
+    param([string[]]$Versions)
+    $low = $null
+    foreach ($v in $Versions) {
+        if ($v -notmatch '^\d+\.\d+\.\d+$') { return '이전 버전' }
+        if ($null -eq $low -or [version]$v -lt [version]$low) { $low = $v }
+    }
+    if ($null -eq $low) { return '이전 버전' }
+    return $low
+}
+
 function Get-RemoteUrl {
-    # 마켓플레이스 등록의 source 에서 코드 저장소 주소를 만든다. 최신 버전을 확인할 수 없는
+    # 마켓플레이스 등록의 source 에서 코드 저장소 주소를 만든다. 최신 commit 을 확인할 수 없는
     # 형식이면 $null 이다. github 이면 코드 저장소 이름으로 만들고, https 주소면 그대로 쓴다.
-    # 브랜치나 태그를 지정한 마켓플레이스도 $null 이다. GitHub 의 기본 브랜치와 비교하면 매 세션
-    # 다르다고 나와 동기화가 되풀이된다.
     param($Source)
-    if ($null -eq $Source -or (Get-Prop $Source 'ref')) { return $null }
+    if ($null -eq $Source) { return $null }
     $repo = Get-Prop $Source 'repo'
     if ((Get-Prop $Source 'source') -eq 'github' -and $repo) { return "https://github.com/$repo.git" }
     $url = Get-Prop $Source 'url'
@@ -241,7 +265,8 @@ function Get-RemoteUrl {
 }
 
 function Get-RemoteHead {
-    # GitHub 코드 저장소의 기본 브랜치에 있는 최신 버전을 읽는다. 읽을 수 없으면 $null 이다.
+    # GitHub 코드 저장소에서 지정한 브랜치(없으면 기본 브랜치)의 최신 commit 번호를 읽는다. 읽을 수 없거나
+    # 그 브랜치가 없으면 $null 이다.
     #
     # REST API 대신 git 이 쓰는 info/refs 를 curl.exe 로 읽는다. 점검이 외부 프로그램을
     # 호출하지 않는다는 지킬 조건의 유일한 예외다. 근거와 측정값은 설계 문서의 「GitHub의 최신 버전은 git의
@@ -250,14 +275,15 @@ function Get-RemoteHead {
     # curl.exe 는 시스템 프록시를 읽지 않으므로 명시적 프록시만 있는 망에서는 실패하고,
     # 그때는 내려받은 마켓플레이스와 비교한다.
     #
-    # 응답의 첫 ref 줄은 '<길이 4자><sha> HEAD\0<기능 목록>' 이다. ' HEAD' 바로 앞의
-    # 40자를 읽으므로 길이 접두사가 sha 에 섞이지 않는다. 비공개 코드 저장소의 401 은 -f 가
+    # 응답의 첫 ref 줄은 '<길이 4자><sha> HEAD\0<기능 목록>' 이고, 그다음 줄은 '<길이 4자><sha> refs/heads/<브랜치>' 다.
+    # 이름 바로 앞의 40자를 읽으므로 길이 접두사가 sha 에 섞이지 않는다. 비공개 코드 저장소의 401 은 -f 가
     # 실패로 돌려주고 그때도 $null 이다.
-    param([string]$Url)
+    param([string]$Url, [string]$Ref)
+    $want = if ($Ref) { "refs/heads/$([regex]::Escape($Ref))(\x00|\n|`$)" } else { 'HEAD' }
     try {
         $text = (& curl.exe -s -f -m 2 "$Url/info/refs?service=git-upload-pack" 2>$null) -join "`n"
         if ($LASTEXITCODE -ne 0) { return $null }
-        $m = [regex]::Match($text, '([0-9a-f]{40}) HEAD')
+        $m = [regex]::Match($text, "([0-9a-f]{40}) $want")
         if ($m.Success) { return $m.Groups[1].Value }
     } catch { }
     return $null
@@ -281,7 +307,7 @@ function Add-Ask([string]$Text, [string]$Hint) {
 # 언급하지 않고 해당하는 작업을 할 때만 지키도록 Send-Hook 이 머리말을 붙인다.
 $quietRules = [System.Collections.ArrayList]::new()
 function Add-QuietRule([string]$Rule) { [void]$quietRules.Add($Rule) }
-$remoteOf = @{}          # 마켓플레이스 이름 → 최신 버전. 동기화에 전달한다
+$remoteOf = @{}          # 마켓플레이스 이름 → GitHub 의 최신 commit 번호. 동기화에 전달한다
 $script:NetMs = 0        # 훅 자체의 실행 시간에 포함하지 않는 네트워크 시간
 
 try {
@@ -477,76 +503,92 @@ try {
         Add-Note 7 "더 이상 쓰지 않는 훅 연결이 남아 있습니다: $($staleH -join ', ')"
     }
 
-    # --- 질문 11. 우리 마켓플레이스의 설치된 플러그인이 최신 버전이 아닌가 ---
-    # 자동 업데이트가 활성화되어 있어도 설치된 플러그인이 최신 버전이 아닐 수 있어 직접 확인한다.
+    # --- 질문 11. 우리 마켓플레이스의 설치된 플러그인이 릴리즈된 버전인가 ---
+    # 자동 업데이트가 활성화되어 있어도 업데이트되지 않을 수 있어 직접 확인한다.
     # 외부 마켓플레이스는 보지 않는다. 외부의 것을 언제 업데이트할지는 사용자가 정한다.
     #
-    # GitHub 의 최신 버전과 비교한다. 내려받은 마켓플레이스는 자동 업데이트가 실행되어야 바뀌는데,
-    # 자동 업데이트는 세션 시작 뒤에 늦게 실행되거나 실행되지 않는다. 최신 버전을 확인할 수 없거나
-    # 마켓플레이스가 브랜치나 태그를 지정했으면 내려받은 마켓플레이스와 비교한다. 지정한 ref 를
-    # GitHub 의 기본 브랜치와 비교하면 매 세션 다르다고 나와 동기화가 되풀이된다.
+    # 3가지를 본다. 등록이 목록의 ref(release)를 받는지, 내려받은 마켓플레이스가 GitHub 의 release 최신
+    # commit 인지, 설치된 버전이 내려받은 마켓플레이스에 적힌 버전과 같은지다. commit 번호는 폴더를
+    # 업데이트할지 정할 때만 쓰고, 플러그인을 업데이트할지는 버전으로만 정한다. 근거는
+    # docs/superpowers/specs/2026-12-08-version-release-design.md 에 있다.
     #
-    # 지난 세션에 같은 최신 버전으로 업데이트하지 못했어도 세션마다 동기화를 다시 호출한다(2026-10-12
-    # 사용자 결정). 일시적인 실패로 업데이트가 멈추지 않게 하기 위해서다. 다만 그날 3번 실패했거나
-    # 제한 시간에 막혔으면 동기화가 updateFails 에 날짜와 횟수를 적고, 점검은 그날 업데이트를 건너뛴다.
-    # 날짜가 바뀌면 다시 시도한다.
+    # 업데이트하지 못했어도 세션마다 동기화를 다시 호출한다(2026-10-12 사용자 결정). 일시적인 실패로
+    # 업데이트가 멈추지 않게 하기 위해서다. 다만 그날 3번 실패했거나 제한 시간에 막혔으면 동기화가
+    # updateFails 에 날짜와 횟수를 적고, 점검은 그날 업데이트를 건너뛴다. 날짜가 바뀌면 다시 시도한다.
     $fDay, $fN = "$($kwState['updateFails'])" -split ';'
     $heldToday = ($fDay -eq [datetime]::Now.ToString('yyyy-MM-dd')) -and ([int]$fN -ge 3)
-    $behind = [System.Collections.ArrayList]::new()
-    $cloneLate = $false
     foreach ($mk in @($manifest.marketplaces)) {
         if ((Get-Prop $mk 'ours') -ne $true) { continue }
         $mkName = Get-Prop $mk 'name'
-        if (-not $mkName -or $null -eq $installedOf) { continue }
-        $head = Get-MarketplaceHead (Join-PathText (Join-PathText $plugins 'marketplaces') $mkName)
+        if (-not $mkName) { continue }
+        $wantRef = "$(Get-Prop $mk 'ref')"
+        $mkDir = Join-PathText (Join-PathText $plugins 'marketplaces') $mkName
         $m = Test-Marketplace $settings $known $mkName
-        $src = Get-Prop $m.Known 'source'
-        if ($null -eq $src) { $src = Get-Prop $m.Settings 'source' }
-        $url = Get-RemoteUrl $src
-        $remote = $null
-        if ($url) {
-            $sw.Stop()
-            $net = [System.Diagnostics.Stopwatch]::StartNew()
-            $remote = Get-RemoteHead $url
-            $script:NetMs += $net.ElapsedMilliseconds
-            $sw.Start()
+
+        # 등록이 없는 파일은 마켓플레이스 등록을 보는 질문이 다룬다.
+        $refLate = $false
+        foreach ($reg in @($m.Known, $m.Settings)) {
+            if ($null -ne $reg -and "$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $wantRef) { $refLate = $true }
         }
-        $target = if ($remote) { $remote } else { $head }
-        if (-not $target) { continue }
-        if ($remote) { $remoteOf[$mkName] = $remote }
-        # 내려받은 마켓플레이스가 최신 버전이 아닐 때만 마켓플레이스 업데이트(단계 1)가 필요하다.
-        if ($remote -and $head -and -not $remote.StartsWith($head) -and -not $head.StartsWith($remote)) { $cloneLate = $true }
+
+        # 등록을 아직 바꾸지 않은 PC 의 폴더는 다른 브랜치라 비교할 수 없다. 등록을 바꾸면 폴더도 함께 바뀐다.
+        $cloneLate = $false
+        if (-not $refLate) {
+            $src = Get-Prop $m.Known 'source'
+            if ($null -eq $src) { $src = Get-Prop $m.Settings 'source' }
+            $url = Get-RemoteUrl $src
+            $remote = $null
+            if ($url) {
+                $sw.Stop()
+                $net = [System.Diagnostics.Stopwatch]::StartNew()
+                $remote = Get-RemoteHead $url $wantRef
+                $script:NetMs += $net.ElapsedMilliseconds
+                $sw.Start()
+            }
+            if ($remote) {
+                $remoteOf[$mkName] = $remote
+                $head = Get-MarketplaceHead $mkDir
+                $cloneLate = (-not $head) -or (-not $remote.StartsWith($head) -and -not $head.StartsWith($remote))
+            }
+        }
 
         $late = [System.Collections.ArrayList]::new()
-        foreach ($pluginId in @($installedOf.PSObject.Properties.Name)) {
-            if (-not $pluginId.EndsWith("@$mkName")) { continue }
-            foreach ($scope in @(Get-Prop $installedOf $pluginId)) {
-                $sha = Get-Prop $scope 'gitCommitSha'
-                if (-not $sha) { continue }
-                if (-not $target.StartsWith($sha) -and -not $sha.StartsWith($target)) {
-                    [void]$late.Add(@{ Id = $pluginId; Sha = $sha })
-                    break
+        $released = if ($null -ne $installedOf) { Get-ReleasedVersion $mkDir } else { $null }
+        if ($released) {
+            foreach ($pluginId in @($installedOf.PSObject.Properties.Name)) {
+                if (-not $pluginId.EndsWith("@$mkName")) { continue }
+                foreach ($scope in @(Get-Prop $installedOf $pluginId)) {
+                    $ver = "$(Get-Prop $scope 'version')"
+                    if ($ver -ne $released) {
+                        [void]$late.Add(@{ Id = $pluginId; Ver = $ver })
+                        break
+                    }
                 }
             }
         }
-        if ($heldToday) {
-            $to = $target.Substring(0, 7)
-            foreach ($l in $late) { [void]$heldSay.Add("  - $($l.Id) : $($l.Sha.Substring(0, 7)) → $to") }
-            [void]$heldSay.Add('  지금 업데이트하려면 아래를 실행해 주십시오.')
-            [void]$heldSay.Add("      claude plugin marketplace update $mkName")
-            foreach ($l in $late) { [void]$heldSay.Add("      claude plugin update $($l.Id)") }
-        } else {
-            foreach ($l in $late) { [void]$behind.Add($l.Id) }
-        }
-    }
-    if ($behind.Count -gt 0) {
-        Add-Note $(if ($cloneLate) { @(1, 2) } else { @(2) }) "설치된 플러그인이 최신 버전이 아닙니다: $([System.Linq.Enumerable]::Distinct([string[]]$behind) -join ', ')"
-    }
 
+        if ($heldToday) {
+            if ($late.Count -gt 0) {
+                $old = Get-OldVersionText @($late | ForEach-Object { $_.Ver })
+                $names = @($late | ForEach-Object { $_.Id.Substring(0, $_.Id.IndexOf('@')) }) -join ', '
+                [void]$heldSay.Add("  - kw-plugins : $old → $released 업데이트에 실패했습니다: $names")
+            }
+            if ($cloneLate -or $refLate) { [void]$heldSay.Add('  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.') }
+            if ($late.Count -gt 0 -or $cloneLate -or $refLate) {
+                [void]$heldSay.Add('  지금 업데이트하려면 아래를 실행해 주십시오.')
+                [void]$heldSay.Add("      claude plugin marketplace update $mkName")
+                foreach ($l in $late) { [void]$heldSay.Add("      claude plugin update $($l.Id)") }
+            }
+            continue
+        }
+        if ($refLate) { Add-Note @(1, 2) "마켓플레이스 등록이 release 를 받지 않습니다: $mkName" }
+        if ($cloneLate) { Add-Note @(1, 2) '내려받은 마켓플레이스가 GitHub 의 release 와 다릅니다.' }
+        if ($late.Count -gt 0) { Add-Note 2 "설치된 플러그인이 릴리즈된 버전이 아닙니다: $(@($late | ForEach-Object { $_.Id }) -join ', ')" }
+    }
     # --- 질문 12. 내려받은 마켓플레이스를 오래 업데이트하지 않았나 -----------
-    # 최신 버전을 확인할 수 없는 PC 에서는 내려받은 마켓플레이스가 낡았는지 알 수 없으므로
+    # 최신 commit 을 확인할 수 없는 PC 에서는 내려받은 마켓플레이스가 낡았는지 알 수 없으므로
     # 마지막으로 업데이트한 시각을 본다. 동기화가 업데이트할 때마다 그 시각을 적으므로, 코드
-    # 저장소에 새 체크포인트가 없어 내려받은 마켓플레이스가 바뀌지 않을 때에도 이 질문이
+    # 저장소에 새 commit 이 없어 내려받은 마켓플레이스가 바뀌지 않을 때에도 이 질문이
     # 되풀이되지 않는다.
     $refreshed = $kwState['refreshed']
     $stale = $true
@@ -821,8 +863,8 @@ if (-not (Test-Exists $sync)) {
 }
 
 try {
-    # 점검이 확인한 최신 버전을 전달한다. 동기화는 그 버전까지 업데이트하지 못했으면 상태 파일에
-    # 적고, 점검은 다음 세션에 그것을 보고 같은 실패로 동기화를 다시 호출하지 않는다.
+    # 점검이 확인한 GitHub 의 최신 commit 번호를 전달한다. 동기화는 내려받은 마켓플레이스를 그 commit 까지
+    # 업데이트하지 못했으면 실패 횟수를 센다.
     $env:KWCT_REMOTE_HEAD = (@($remoteOf.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ';')
     # -Brief 로 호출한다. 동기화는 진행 출력을 기록 파일에 두고 결과만 낸다.
     $out = & pwsh -NoProfile -NonInteractive -File $sync -Brief -Steps ($runSteps -join ',') -BudgetSeconds 60 2>&1

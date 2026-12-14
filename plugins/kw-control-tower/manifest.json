@@ -1,8 +1,8 @@
 ﻿{
-  "_comment": "이 파일이 목록이다. 무엇을 설치하고 무엇을 정리할지는 이 파일을 기준으로 한다. 새 플러그인을 추가하는 일은 여기에 한 줄을 추가하고 체크포인트로 저장해 GitHub 에 업로드하는 것이다. 각 PC에서는 다음 세션이 시작할 때 세션 점검 훅이 그 변경을 찾아 즉시 동기화한다.",
+  "_comment": "이 파일이 목록이다. 무엇을 설치하고 무엇을 정리할지는 이 파일을 기준으로 한다. 새 플러그인을 추가하는 일은 여기에 한 줄을 추가해 main 에 병합하는 것이다. release 에 릴리즈하면 각 PC에서 다음 세션이 시작할 때 세션 점검 훅이 그 변경을 찾아 즉시 동기화한다. 마켓플레이스의 ref 는 PC 가 받을 브랜치다.",
 
   "marketplaces": [
-    { "name": "kiwoom-ax", "repo": "KiwoomAX/kw-plugins", "ours": true },
+    { "name": "kiwoom-ax", "repo": "KiwoomAX/kw-plugins", "ours": true, "ref": "release" },
     { "name": "claude-plugins-official", "repo": "anthropics/claude-plugins-official" },
     { "name": "anthropic-agent-skills", "repo": "anthropics/skills" },
     { "name": "chshin-tools", "repo": "chshin84/disciplined-coder" }
