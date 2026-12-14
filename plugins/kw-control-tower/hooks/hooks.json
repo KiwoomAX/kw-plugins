@@ -67,6 +67,17 @@
         ]
       },
       {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/claude-md-guard.ps1"],
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "WebFetch",
         "hooks": [
           {

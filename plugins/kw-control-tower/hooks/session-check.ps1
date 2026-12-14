@@ -34,6 +34,14 @@ $script:U8 = [System.Text.UTF8Encoding]::new($false)
 function Join-PathText([string]$Parent, [string]$Child) { return $Parent.TrimEnd('\') + '\' + $Child }
 function Test-Exists([string]$Path) { return [System.IO.File]::Exists($Path) -or [System.IO.Directory]::Exists($Path) }
 
+# 블록 하나를 찾는 정규식. 동기화의 Set-ManagedBlock 과 같은 규칙이다. 표시 줄 앞뒤 공백을 받고, 이름 뒤는
+# 공백이나 줄 끝이어야 한다. 규칙이 다르면 동기화가 고칠 것이 없는 파일을 이 훅이 매 세션 고칠 것으로 본다.
+function Get-BlockPattern([string]$Name) {
+    $ws = '[^\S\r\n]'
+    $n = [regex]::Escape($Name)
+    return "(?ms)^$ws*#$ws*BEGIN$ws+$n(?=\s|`$).*?^$ws*#$ws*END$ws+$n(?=\s|`$)[^\r\n]*"
+}
+
 function Get-CheapHash {
     # MD5 를 직접 호출한다. Get-FileHash 보다 9배 빠르다(8ms 대 72ms).
     # 파일이 바뀌었는지만 구분하므로 암호 강도는 필요 없다.
@@ -318,6 +326,13 @@ try {
 
     $cfg     = Join-PathText $userHome '.claude'
     $plugins = Join-PathText $cfg 'plugins'
+    # 전역 CLAUDE.md 판정 함수(동기화와 삭제 스크립트가 같은 파일을 쓴다)와 지운 원문을 모아 두는 폴더.
+    # 폴더 확인은 Send-Hook 이 한다. Send-Hook 을 거치는 종료 경로(고칠 것이 없는 세션, 동기화 단계 생략, 동기화 호출 전후)에서는 모두 처리 지시가 나간다. 목록을 읽을 수 없어 끝나는 경로와 오류로 끝나는 경로는 훅 출력을 내지 않으므로 지시도 나가지 않는다.
+    $moveDir  = Join-PathText (Join-PathText $cfg 'global-memory') '_옮길내용'
+    $rulesLib = Join-PathText $root 'scripts\claude-md-rules.ps1'
+    $script:Budget.Files++
+    $hasRules = Test-Exists $rulesLib
+    if ($hasRules) { . $rulesLib }
 
     $manifest = Read-Json (Join-PathText $root 'manifest.json')
     if ($null -eq $manifest) { exit 0 }   # 목록을 읽을 수 없으면 아무 말도 하지 않는다
@@ -457,7 +472,7 @@ try {
     if ((Test-Exists $tpl) -and (Test-Exists $mem)) {
         $now   = $memText
         $block = Get-AxBlock
-        $re    = '(?ms)^#\s*BEGIN AX\b.*?^#\s*END AX[^\r\n]*'
+        $re    = Get-BlockPattern 'AX'
         $found = [regex]::Match($now, $re)
         $norm  = { param($t) ($t -replace "`r`n", "`n").Trim() }
         $howMany = @([regex]::Matches($now, $re)).Count
@@ -469,6 +484,22 @@ try {
             Add-Note 6 "CLAUDE.md 에 AX 블록이 $howMany 개 있습니다."
         } elseif ((& $norm $found.Value) -ne (& $norm $block)) {
             Add-Note 6 'CLAUDE.md 의 AX 블록이 배포된 것과 다릅니다.'
+        }
+    }
+    # 같은 질문에서 전역 메모리도 확인한다. 위에서 읽은 $memText 를 다시 읽지 않는다.
+    # 블록 밖 원문은 동기화가 지우고 클로드가 전역 메모리로 옮긴다. 목차 파일이 지워지면 @import 가
+    # 알리지 않고 아무것도 불러오지 않으므로 목차 파일도 본다.
+    if ($hasRules -and (Test-Exists $mem)) {
+        if (@((Get-ClaudeMdVerdict $memText).Removed).Count -gt 0) {
+            Add-Note 6 'CLAUDE.md 에 블록 밖 원문이 있습니다.'
+        }
+        $gmRe = Get-BlockPattern 'global-memory'
+        if (@([regex]::Matches($memText, $gmRe)).Count -ne 1) {
+            Add-Note 6 'CLAUDE.md 에 전역 메모리 블록이 없거나 여러 개입니다.'
+        }
+        $script:Budget.Files++
+        if (-not (Test-Exists (Join-PathText (Join-PathText $cfg 'global-memory') 'MEMORY.md'))) {
+            Add-Note 6 '전역 메모리 목차가 없습니다.'
         }
     }
 
@@ -782,7 +813,16 @@ $say = [System.Collections.ArrayList]::new()
 $syncLog = $null   # 동기화를 호출했으면 그 진행 기록 파일. 클로드에게만 알린다.
 $restartLine = 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
 function Send-Hook {
-    if ($say.Count -eq 0 -and $quietRules.Count -eq 0) { return }
+    # 전역 CLAUDE.md 에서 지운 원문을 클로드가 전역 메모리로 옮기게 하는 지시. 화면 알림과 따로 정하고
+    # 사용자 화면(systemMessage)에는 넣지 않는다. 낼 말이 없는 세션에서도 나간다.
+    # 자동 실행 세션(claude -p, SDK)에는 내지 않는다(2026-12-14 사용자 결정). 맡은 작업의 결과에 옮긴 내용이 섞인다.
+    # 파일은 그대로 남아 다음 대화형 세션이 옮긴다. 값이 없거나 모르는 값이면 대화형으로 보고 낸다.
+    $pending = @()
+    if (-not "$env:CLAUDE_CODE_ENTRYPOINT".StartsWith('sdk-', [StringComparison]::Ordinal)) {
+        try { $pending = Get-PendingMoves $moveDir ([datetime]::Now) } catch { }
+    }
+    if ($null -eq $pending) { $pending = @() }
+    if ($say.Count -eq 0 -and $quietRules.Count -eq 0 -and $pending.Count -eq 0) { return }
     $ctx = @()
     $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart' } }
     if ($say.Count -gt 0) {
@@ -798,6 +838,9 @@ function Send-Hook {
     }
     if ($quietRules.Count -gt 0) {
         $ctx += '다음 규칙은 사용자에게 먼저 언급하지 말고, 해당하는 작업을 할 때만 지켜라. ' + ($quietRules -join ' ')
+    }
+    if ($pending.Count -gt 0) {
+        $ctx += '전역 CLAUDE.md 에서 지운 원문이 `{0}` 에 있다. 사용자의 첫 요청을 처리하기 전에 먼저 파일 이름 끝에 `.처리중` 을 붙여 다른 세션이 같은 파일을 처리하지 않게 하라. 이름을 바꾸지 못하면 다른 세션이 맡은 것이니 처리하지 마라. 파일을 읽고, 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리와 같은 행동을 같은 방향으로 지시하는 내용만 버려라. 플러그인 지시와 다르거나 플러그인 지시에 예외를 두는 내용은 사용자의 결정이므로 남겨라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 끝나면 이름 끝을 `.done` 으로 바꿔라. 무엇을 옮겼는지, 무엇을 어떤 근거(파일과 행)로 버렸는지 사용자에게 표로 알려라.' -f ($pending -join ', ')
     }
     $out.hookSpecificOutput.additionalContext = $ctx -join "`n`n"
     # ConvertTo-Json 대신 System.Text.Json 으로 쓴다. 이유는 위 Join-PathText 의 주석과 같다.
