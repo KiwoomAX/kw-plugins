@@ -51,7 +51,6 @@ Build → Record → Deploy → Health check → Rollback(실패했을 때만) �
 | 빌드는 `FAILURE` 인데 서비스는 잘 돈다 | 새 버전이 헬스에 실패해 직전 버전으로 되돌아갔다 | 로그의 `Rollback:` 줄과 빌드 설명을 확인하고 `=== 실패 로그 ===` 로 원인을 고친다 |
 | push 했는데 몇 시간째 배포가 안 된다 | 정상이다. 새 AX 서버는 AX 팀이 빌드를 실행할 때만 배포한다 | SKILL.md 「AX 팀에 요청하기」의 배포 요청을 보냈는지 본다 |
 | AX 팀이 잡이 없다고 답한다 | `main` 에 배포 설정 파일(KiwoomAX 는 `kiwoom-deploy.yml`, KiwoomAM 은 `Jenkinsfile`)이 없다 | 파일 이름과 브랜치를 본다 |
-| push 했는데 잡조차 안 보인다 | `main` 이 아니거나 배포 설정 파일이 없다 | 조직 폴더는 `main` 의 배포 설정 파일(KiwoomAX `kiwoom-deploy.yml`, KiwoomAM `Jenkinsfile`)만 발견한다 |
 | Health check 가 기다리지 않고 바로 실패한다 | 빌드하는 서비스 어디에도 healthcheck 가 없다 | compose 나 Dockerfile 에 넣는다 |
 | 컨테이너는 뜨는데 앱이 import 에 실패한다 | DooD 에서 상대경로 마운트가 빈 디렉터리로 덮였다 | override 에 `volumes: !reset []` |
 | 배포는 성공했는데 기능 하나가 조용히 빠졌다 | `!reset []` 이 살려야 할 절대경로 마운트까지 지웠다 | `!override` 로 그것만 다시 적는다 |
