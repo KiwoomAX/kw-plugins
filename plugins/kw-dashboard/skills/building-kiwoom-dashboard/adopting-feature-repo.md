@@ -395,14 +395,8 @@ python "${CLAUDE_SKILL_DIR}/scripts/cleanup_check.py" --central "<중앙 레포 
 
 `status` 가 `failed` 이면 조회가 실패한 점검을 통과로 보지 말고 멈춰라. `intake` 가 비어 있으면(`null`) `main` 에서 이전 commit 을 찾지 못한 상태다. `detail` 을 알리고 멈춰라.
 
-**남은 배포 항목.** 기능 레포의 `docker-compose.yml` 에서 `container_name` 을 읽고 포트 등록부를 조회하라.
-
-```powershell
-$q = '{"query":"select port, container, repo from kw_deploy.port where repo = ''<기능 레포 이름>'' or container = ''<container_name>''"}'
-Invoke-RestMethod -Uri 'http://192.7.9.45:8700/v1/query/all-dict' -Method Post -ContentType 'application/json' -Body $q
-```
-
-결과가 있거나, 개발자가 Jenkins 에서 기능 레포 이름의 잡을 찾으면 AX팀에 정리를 요청하라고 안내하라.
+**남은 배포 항목.** 기능 레포의 `docker-compose.yml` 에서 `container_name` 을 읽어라. 그 이름이 있거나, 개발자가
+Jenkins 에서 기능 레포 이름의 잡을 찾으면 컨테이너 이름과 기능 레포 이름을 적어 AX팀에 배포 정리를 요청하라고 안내하라.
 
 **이슈 처분.** kw-github 는 개발자에게 이슈를 말하지 않지만, 이 단계는 개발자가 직접 처분을 정해야 한다. 그래서 이 단계에서만 「GitHub 에 적어 둔 할 일 목록(이슈)」이라고 한 번 풀어 말하라. 「앞으로 할 일」 이슈는 중앙 레포로 옮기기(`gh issue transfer <번호> KiwoomAX/<중앙 레포> -R KiwoomAX/<기능 레포>`), 닫기, 레포와 함께 삭제하기 중 개발자가 고르게 하라. 옮겨도 이슈 타입은 유지된다.
 

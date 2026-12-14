@@ -55,5 +55,5 @@ Build → Record → Deploy → Health check → Rollback(실패했을 때만) �
 | Health check 가 기다리지 않고 바로 실패한다 | 빌드하는 서비스 어디에도 healthcheck 가 없다 | compose 나 Dockerfile 에 넣는다 |
 | 컨테이너는 뜨는데 앱이 import 에 실패한다 | DooD 에서 상대경로 마운트가 빈 디렉터리로 덮였다 | override 에 `volumes: !reset []` |
 | 배포는 성공했는데 기능 하나가 조용히 빠졌다 | `!reset []` 이 살려야 할 절대경로 마운트까지 지웠다 | `!override` 로 그것만 다시 적는다 |
-| 나중에 뜨는 컨테이너가 포트 충돌로 종료된다 | 앞사람이 등록부에 안 넣었다 | `pick_port.py` 로 다시 세고 「뜨는데 등록이 없다」 줄을 넣는다 |
+| 나중에 뜨는 컨테이너가 포트 충돌로 종료된다 | compose 에 `ports:` 가 남아 다른 서비스와 같은 호스트 포트를 쓴다 | `ports:` 를 지우고 다시 push 한다(SKILL.md 2단계) |
 | 첫 빌드가 `Prepare secrets` 단계에서 자격증명 `env-<서비스>` 를 찾지 못하고 멈춘다 | AX 팀이 이 저장소의 자격증명을 아직 만들지 않았다 | 문의 서비스에서 등록 완료 답변을 받은 뒤 Build Now 를 다시 누른다. 문의하지 않았으면 SKILL.md 의 「AX 팀에 요청하기」대로 안내한다 |
