@@ -277,7 +277,7 @@ function Update-CloneInPlace([string]$Name, [string]$Ref) {
     # 그 폴더를 사용 중이면 이름 변경만 실패한다. 2026-10-12 에 이 PC 에서 VS Code 가 내려받은 마켓플레이스의 SKILL.md 를
     # 열어 둔 채 폴더와 .git 을 사용 중이어서 그렇게 됐다. 폴더 안 파일 쓰기는 막히지 않으므로 내려받은 마켓플레이스 안에서 git 으로 업데이트한다.
     #
-    # $Ref 를 주면 폴더가 어느 브랜치에 있든 그 브랜치로 옮긴다. 마켓플레이스 등록을 release 로 바꿀 때도 쓴다.
+    # $Ref 를 주면 폴더가 어느 브랜치에 있든 그 브랜치로 옮긴다. 마켓플레이스 등록을 release_AX 로 바꿀 때도 쓴다.
     #
     # 백업은 업데이트하기 전의 commit 번호다. 받아 둔 commit 의 마켓플레이스 파일에 형식 오류가 있거나 업데이트한 뒤 형식 오류가 생기면 그 commit 으로
     # 되돌린다. 내려받은 마켓플레이스에서 직접 수정한 것은 지켜야 할 대상이 아니다(2026-10-12 사용자 결정).
@@ -763,7 +763,7 @@ try {
             if (-not $head -or (-not $remoteOf[$mkName].StartsWith($head) -and -not $head.StartsWith($remoteOf[$mkName]))) {
                 Add-MarketplaceFailure $mkName
                 # 실패로도 적는다. 설치기의 '완료하지 못한 것' 에 남고 종료 코드가 1 이 된다.
-                Fail '2' "마켓플레이스를 GitHub 의 release 로 업데이트하지 못했습니다: $mkName" -Covered
+                Fail '2' "마켓플레이스를 GitHub 의 release_AX 로 업데이트하지 못했습니다: $mkName" -Covered
             }
             # 이 스크립트의 이전 버전은 GitHub 의 같은 최신 commit 으로 실패하면 이 항목을 적고 새 버전이 생길 때까지 재시도하지 않았다.
             # 이제 세션마다 다시 시도하므로(2026-10-12 사용자 결정) 남은 기록을 삭제한다.

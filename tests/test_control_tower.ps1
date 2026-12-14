@@ -112,9 +112,9 @@ Check 'marketplace.json 의 플러그인 항목 버전은 모두 없거나 모�
     $u = @($v | Select-Object -Unique)
     ($v.Count -ge 6) -and ($u.Count -eq 1) -and (($u[0] -eq '') -or ($u[0] -match '^\d+\.\d+\.\d+$'))
 }
-Check 'manifest.json 의 우리 마켓플레이스가 release 를 기준으로 한다' {
+Check 'manifest.json 의 우리 마켓플레이스가 release_AX 를 기준으로 한다' {
     $mf = Get-Content (Join-Path $plugin 'manifest.json') -Raw | ConvertFrom-Json
-    (@($mf.marketplaces | Where-Object { $_.ours -eq $true -and $_.ref -eq 'release' }).Count -eq 1)
+    (@($mf.marketplaces | Where-Object { $_.ours -eq $true -and $_.ref -eq 'release_AX' }).Count -eq 1)
 }
 # 따옴표 하나가 빠져도 스크립트 전체가 실행되지 않고, 동기화는 모든 PC 에서 한꺼번에 멈춘다.
 # 리뷰 화면에서 제안을 반영하면 이 검사를 거치지 않고 병합될 수 있으므로 문법부터 따로 본다.
@@ -1158,11 +1158,11 @@ Check '동기화는 packed-refs 만 있는 마켓플레이스에서도 commit �
     $d = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-pr-" + [guid]::NewGuid().ToString('n').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $d '.git\refs\heads') | Out-Null
     try {
-        'ref: refs/heads/release' | Set-Content (Join-Path $d '.git\HEAD')
-        "# pack-refs with: peeled fully-peeled sorted`n$a refs/heads/main`n$b refs/heads/release" | Set-Content (Join-Path $d '.git\packed-refs')
+        'ref: refs/heads/release_AX' | Set-Content (Join-Path $d '.git\HEAD')
+        "# pack-refs with: peeled fully-peeled sorted`n$a refs/heads/main`n$b refs/heads/release_AX" | Set-Content (Join-Path $d '.git\packed-refs')
         . ([scriptblock]::Create($fn))
         $packed = Get-MarketplaceHead $d
-        $a | Set-Content (Join-Path $d '.git\refs\heads\release')
+        $a | Set-Content (Join-Path $d '.git\refs\heads\release_AX')
         ($packed -eq $b) -and ((Get-MarketplaceHead $d) -eq $a)
     } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -1232,15 +1232,15 @@ Check 'ref 를 주면 info/refs 의 refs/heads/<ref> 줄을 읽고, 그 줄이 �
     $fn = [regex]::Match($hookSrc, '(?s)function Get-RemoteHead \{.*?\n\}').Value
     $a = 'c875eb136526601501928d8cb888b258cf04f366'; $b = '811b47e87fec64c141e23ef69634eafb638b4d40'
     $first = "001e# service=git-upload-pack`n0000" + "0155$a HEAD`0multi_ack symref=HEAD:refs/heads/main`n"
-    $with = $first + "003f$a refs/heads/main`n0042$b refs/heads/release`n0000"
-    $without = $first + "003f$a refs/heads/main`n0046$b refs/heads/release-old`n0000"
+    $with = $first + "003f$a refs/heads/main`n0042$b refs/heads/release_AX`n0000"
+    $without = $first + "003f$a refs/heads/main`n0046$b refs/heads/release_AX-old`n0000"
     $got = & {
         $script:body = $with
         function curl.exe { $global:LASTEXITCODE = 0; $script:body -split "`n" }
         . ([scriptblock]::Create($fn))
-        "$(Get-RemoteHead 'https://x/y.git' 'release')"; "$(Get-RemoteHead 'https://x/y.git' '')"
+        "$(Get-RemoteHead 'https://x/y.git' 'release_AX')"; "$(Get-RemoteHead 'https://x/y.git' '')"
         $script:body = $without
-        "$(Get-RemoteHead 'https://x/y.git' 'release')"
+        "$(Get-RemoteHead 'https://x/y.git' 'release_AX')"
     }
     ($got -join '|') -eq "$b|$a|"
 }
@@ -1287,7 +1287,7 @@ New-Item -ItemType Directory -Force -Path $scn | Out-Null
 if ($env:KWCT_STUB -eq 'fail') { exit 22 }
 $sha = $env:KWCT_STUB
 $main = if ($env:KWCT_STUB_MAIN) { $env:KWCT_STUB_MAIN } else { $sha }
-[Console]::Out.Write("001e# service=git-upload-pack`n0000" + "0155$main HEAD`0multi_ack symref=HEAD:refs/heads/main`n003f$main refs/heads/main`n0042$sha refs/heads/release`n0000")
+[Console]::Out.Write("001e# service=git-upload-pack`n0000" + "0155$main HEAD`0multi_ack symref=HEAD:refs/heads/main`n003f$main refs/heads/main`n0042$sha refs/heads/release_AX`n0000")
 exit 0
 '@ | Set-Content -LiteralPath $stub -Encoding UTF8
 $shaOld = 'c875eb136526601501928d8cb888b258cf04f366'
@@ -1314,13 +1314,13 @@ function New-Root([string]$Leaf, [string]$Sync, [string]$Day) {
 function Invoke-Scenario {
     # 가짜 홈을 만들고 훅을 실행해 사용자에게 보일 본문을 돌려준다.
     #
-    # 기본값은 업데이트할 것이 없는 PC 다. 내려받은 마켓플레이스는 GitHub 의 release 와 같은 commit 이고,
+    # 기본값은 업데이트할 것이 없는 PC 다. 내려받은 마켓플레이스는 GitHub 의 release_AX 와 같은 commit 이고,
     # 릴리즈된 버전과 설치된 버전은 모두 0.1.0 이다. -Clone 'none' 은 내려받은 폴더가 없는 PC,
     # -Released 'none' 은 마켓플레이스 파일이 없는 PC, 'mixed' 는 항목마다 버전이 다른 PC 다.
     # -SettingsSource 를 주면 settings.json 에도 우리 마켓플레이스를 그 source 로 등록한다.
-    # -RemoteMain 은 GitHub 의 main 이 release 와 다를 때의 commit 번호다.
-    param([string]$Installed, [string]$Remote, [hashtable]$Source = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins'; ref = 'release' },
-          [hashtable]$SettingsSource, [string]$RemoteMain, [string]$Released = '0.1.0', [string]$CloneBranch = 'release', [string]$ProjectVersion,
+    # -RemoteMain 은 GitHub 의 main 이 release_AX 와 다를 때의 commit 번호다.
+    param([string]$Installed, [string]$Remote, [hashtable]$Source = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins'; ref = 'release_AX' },
+          [hashtable]$SettingsSource, [string]$RemoteMain, [string]$Released = '0.1.0', [string]$CloneBranch = 'release_AX', [string]$ProjectVersion,
           [string]$Clone, [string]$State, [string]$Seen, [string]$Version = '0.1.0', [string]$Leaf = 'c875eb136526',
           [string]$Other, [string]$OtherUpdated, [switch]$NoGh, [string]$Sync,
           [string]$GitConfig, [switch]$Context, [string]$Day = 'Monday', [string[]]$Leftover = @(),
@@ -1390,8 +1390,8 @@ function Invoke-Scenario {
     } catch { return $txt }
 }
 $late = '설치된 플러그인이 릴리즈된 버전이 아닙니다'
-$mkLate = '내려받은 마켓플레이스가 GitHub 의 release 와 다릅니다'
-$refLate = '마켓플레이스 등록이 release 를 받지 않습니다'
+$mkLate = '내려받은 마켓플레이스가 GitHub 의 release_AX 와 다릅니다'
+$refLate = '마켓플레이스 등록이 release_AX 를 받지 않습니다'
 $noRef = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins' }
 
 Check '릴리즈된 버전과 설치된 버전이 다르면 알린다' {
@@ -1414,7 +1414,7 @@ Check '마켓플레이스만 다르면 업데이트를 요청하고 버전 알�
 Check '내려받은 마켓플레이스의 commit 번호를 읽지 못하면 마켓플레이스 차이로 본다' {
     (Invoke-Scenario -Installed $shaOld -Remote $shaNew -Clone 'none') -match $mkLate
 }
-Check 'main 이 앞서 있어도 release 와 같으면 업데이트하지 않는다' {
+Check 'main 이 앞서 있어도 release_AX 와 같으면 업데이트하지 않는다' {
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -RemoteMain $shaOld
     ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $mkLate) -and ($o -notmatch $late)
 }
@@ -1423,19 +1423,19 @@ Check '릴리즈된 버전을 읽지 못하면 버전 비교를 하지 않는다
     $b = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Released 'mixed'
     ($a -match '사내 설정과 다릅니다') -and ($b -match '사내 설정과 다릅니다') -and ("$a$b" -notmatch $late)
 }
-Check '두 등록 파일 중 하나라도 release 를 받지 않으면 등록을 바꾸게 한다' {
-    $rel = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins'; ref = 'release' }
+Check '두 등록 파일 중 하나라도 release_AX 를 받지 않으면 등록을 바꾸게 한다' {
+    $rel = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins'; ref = 'release_AX' }
     ((Invoke-Scenario -Installed $shaNew -Remote $shaNew -Source $noRef) -match "${refLate}: kiwoom-ax") -and
     ((Invoke-Scenario -Installed $shaNew -Remote $shaNew -SettingsSource $noRef) -match $refLate) -and
     ((Invoke-Scenario -Installed $shaNew -Remote $shaNew -SettingsSource $rel) -notmatch $refLate)
 }
-# 등록을 아직 바꾸지 않은 PC 의 폴더는 main 이다. release 와 비교하면 main 에 병합할 때마다 다르다고 나온다.
-Check '등록이 release 가 아니면 GitHub 와 폴더를 비교하지 않는다' {
+# 등록을 아직 바꾸지 않은 PC 의 폴더는 main 이다. release_AX 와 비교하면 main 에 병합할 때마다 다르다고 나온다.
+Check '등록이 release_AX 가 아니면 GitHub 와 폴더를 비교하지 않는다' {
     $o = Invoke-Scenario -Installed $shaOld -Remote $shaNew -Clone $shaOld -Source $noRef
     ($o -match $refLate) -and ($o -notmatch $mkLate)
 }
 # 등록 파일만 바뀌고 폴더가 main 에 남은 PC 다. 놓치면 동기화가 플러그인 업데이트를 매 세션 조용히 건너뛴다.
-Check '등록은 release 인데 폴더가 다른 브랜치이면 다시 바꾸게 한다' {
+Check '등록은 release_AX 인데 폴더가 다른 브랜치이면 다시 바꾸게 한다' {
     ((Invoke-Scenario -Installed $shaNew -Remote $shaNew -CloneBranch 'main') -match $refLate) -and
     ((Invoke-Scenario -Installed $shaNew -Remote 'fail' -Clone $shaOld -CloneBranch 'main') -match $refLate)
 }
@@ -1932,13 +1932,13 @@ $script:ScenarioIds = @('kw-control-tower@kiwoom-ax', 'kw-doc-formats@kiwoom-ax'
 function Invoke-SyncScenario {
     # 가짜 홈에서 떼어 낸 동기화를 실행하고 출력과 상태 파일과 설치된 플러그인의 버전을 돌려준다.
     #
-    # 기본은 등록이 release 이고 설치된 버전과 내려받은 마켓플레이스가 0.1.0 인 PC 다. 가짜 claude 가 0.2.0 으로 업데이트한다.
+    # 기본은 등록이 release_AX 이고 설치된 버전과 내려받은 마켓플레이스가 0.1.0 인 PC 다. 가짜 claude 가 0.2.0 으로 업데이트한다.
     # -Ref 는 두 등록 파일과 폴더의 브랜치다(빈 값이면 ref 없는 이전 등록과 main 폴더). -SettingsRef 는 settings.json 쪽만
     # 다르게 둔다. -UpdateSwitch 는 marketplace update 가 폴더를 등록의 ref 로 옮기는 진짜 동작을 흉내 낸다.
     # -NoRemote 는 세션 점검 훅이 GitHub 를 읽지 못했거나 읽지 않은 세션이다.
     param([string]$Mk = 'ok', [string]$Up = 'ok', [string]$State = '', [switch]$Brief, [string]$Steps = '', [int]$Budget = 0, [int]$Sleep = 0, [string]$Bin = '',
           [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
-          [string[]]$Leftover = @(), [string]$Ref = 'release', [string]$SettingsRef, [switch]$NoRegistration, [switch]$UpdateSwitch,
+          [string[]]$Leftover = @(), [string]$Ref = 'release_AX', [string]$SettingsRef, [switch]$NoRegistration, [switch]$UpdateSwitch,
           [switch]$NoRemote, [string]$OldVersion = '0.1.0', [string]$Released = '0.1.0', [string]$UpPartial = '', [string]$ProjectVersion, [hashtable]$Source,
           [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code, [byte[]]$ClaudeMdBytes = $null, [string]$NewGuide)
     if (-not $PSBoundParameters.ContainsKey('SettingsRef')) { $SettingsRef = $Ref }
@@ -1975,7 +1975,7 @@ function Invoke-SyncScenario {
     @{ name = 'kiwoom-ax'; plugins = @($vs | ForEach-Object { @{ name = 'p'; version = $_ } }) } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $mkFile.FullName 'marketplace.json')
     if ($RealClone) {
         # git 으로 실제로 내려받은 마켓플레이스를 둔다. 원본 코드 저장소의 첫 commit 에서 $branch 브랜치만
-        # 내려받은 뒤 원본의 release 에만 2번째 commit 을 만든다.
+        # 내려받은 뒤 원본의 release_AX 에만 2번째 commit 을 만든다.
         # $RealClone 이 'badjson' 이면 2번째 commit 의 마켓플레이스 파일이 JSON 형식이 아니다.
         $src = Join-Path $h 'src'; $mkDir = Split-Path -Parent $g
         Remove-Item -LiteralPath $mkDir -Recurse -Force
@@ -1985,9 +1985,9 @@ function Invoke-SyncScenario {
         '{"name":"kiwoom-ax"}' | Set-Content (Join-Path $src '.claude-plugin\marketplace.json')
         & git -C $src add -A; & git @git -C $src commit -q -m one 2>&1 | Out-Null
         & git -C $src branch -M main 2>&1 | Out-Null   # 기본 브랜치 이름은 PC 의 git 설정마다 다르다
-        & git -C $src branch release 2>&1 | Out-Null
+        & git -C $src branch release_AX 2>&1 | Out-Null
         & git clone -q --single-branch --branch $branch "file:///$($src -replace '\\', '/')" $mkDir 2>&1 | Out-Null
-        & git -C $src checkout -q release 2>&1 | Out-Null
+        & git -C $src checkout -q release_AX 2>&1 | Out-Null
         $(if ($RealClone -eq 'badjson') { '{ broken' } else { '{"name":"kiwoom-ax","v":2}' }) | Set-Content (Join-Path $src '.claude-plugin\marketplace.json')
         & git -C $src add -A; & git @git -C $src commit -q -m two 2>&1 | Out-Null
     }
@@ -2183,39 +2183,39 @@ Check '받아 둔 체크포인트의 마켓플레이스 파일에 형식 오류�
 }
 $r = Invoke-SyncScenario -Mk 'fail' -Steps '1' -RealClone 'ok'
 Check '폴더가 사용 중이어서가 아닌 실패에는 git 으로 업데이트하지 않는다' { $r.Clone -ne $r.Src }
-# 내려받은 마켓플레이스가 이전 릴리즈라 단계 2 가 업데이트할 것이 없다고 본 실행도 GitHub 의 release 까지
+# 내려받은 마켓플레이스가 이전 릴리즈라 단계 2 가 업데이트할 것이 없다고 본 실행도 GitHub 의 release_AX 까지
 # 업데이트하지 못했으면 실패해야 재시도가 멈추지 않는다.
 $r = Invoke-SyncScenario -Steps '2'
-Check '내려받은 마켓플레이스가 GitHub 의 release 가 아니면 0 이 아닌 코드로 종료한다' { ($r.Ver -eq '0.1.0') -and ($r.Code -ne 0) }
+Check '내려받은 마켓플레이스가 GitHub 의 release_AX 가 아니면 0 이 아닌 코드로 종료한다' { ($r.Ver -eq '0.1.0') -and ($r.Code -ne 0) }
 $r = Invoke-SyncScenario -Mk 'inuse' -Steps '1' -RealClone 'ok' -Budget 20
 Check '남은 시간이 모자라면 git 으로 업데이트하지 않는다' { $r.Clone -ne $r.Src }
-# --- 마켓플레이스 등록을 release 로 바꾸기
+# --- 마켓플레이스 등록을 release_AX 로 바꾸기
 $r = Invoke-SyncScenario -Ref '' -UpdateSwitch -NoRemote -Steps '1,2'
-Check '등록이 release 가 아니면 두 등록 파일을 고쳐 release 로 바꾸고 플러그인을 제거하지 않는다' {
-    ($r.KnownRef -eq 'release') -and ($r.SettingsRef -eq 'release') -and ($r.Head -eq 'ref: refs/heads/release') -and
-    ($r.Out -match '마켓플레이스 등록을 release 로 바꿨습니다') -and ($r.Calls -notmatch 'marketplace remove|plugin uninstall')
+Check '등록이 release_AX 가 아니면 두 등록 파일을 고쳐 release_AX 로 바꾸고 플러그인을 제거하지 않는다' {
+    ($r.KnownRef -eq 'release_AX') -and ($r.SettingsRef -eq 'release_AX') -and ($r.Head -eq 'ref: refs/heads/release_AX') -and
+    ($r.Out -match '마켓플레이스 등록을 release_AX 로 바꿨습니다') -and ($r.Calls -notmatch 'marketplace remove|plugin uninstall')
 }
 Check '등록을 바꾼 세션에 플러그인도 업데이트한다' { $r.Ver -eq '0.2.0' }
 $r = Invoke-SyncScenario -SettingsRef '' -NoRemote -Steps '1'
-Check 'settings.json 쪽만 ref 가 없어도 고친다' { ($r.KnownRef -eq 'release') -and ($r.SettingsRef -eq 'release') -and ($r.Out -match '등록을 release 로 바꿨습니다') }
+Check 'settings.json 쪽만 ref 가 없어도 고친다' { ($r.KnownRef -eq 'release_AX') -and ($r.SettingsRef -eq 'release_AX') -and ($r.Out -match '등록을 release_AX 로 바꿨습니다') }
 $r = Invoke-SyncScenario -Ref '' -NoRemote -Steps '1'
 Check '등록 바꾸기에 실패하면 마켓플레이스 실패로 적고 GitHub 를 읽지 못한 세션에서도 센다' {
-    ($r.Out -match '마켓플레이스 등록을 release 로 바꾸지 못했습니다') -and ($r.Code -eq 1) -and
+    ($r.Out -match '마켓플레이스 등록을 release_AX 로 바꾸지 못했습니다') -and ($r.Code -eq 1) -and
     ($r.State -match "(?m)^updateFails=$(Get-Date -Format 'yyyy-MM-dd');1\s*$") -and ($r.State -notmatch 'stuck-step1')
 }
 # 등록을 바꾸지 못한 PC 의 폴더는 main 이다. 거기 적힌 버전으로 업데이트하면 릴리즈하지 않은 내용이 들어간다.
 $r = Invoke-SyncScenario -Ref '' -NoRemote -Released '0.2.0' -Steps '2'
-Check '등록이 release 가 아니면 플러그인을 업데이트하지 않는다' { $r.Calls -notmatch 'plugin update' }
+Check '등록이 release_AX 가 아니면 플러그인을 업데이트하지 않는다' { $r.Calls -notmatch 'plugin update' }
 $r = Invoke-SyncScenario -Ref '' -NoRemote -Mk 'inuse' -RealClone 'ok' -Budget 40 -Sleep 15 -Steps '1'
 Check '남은 시간이 모자라면 등록 바꾸기를 미루고 실패로 세지 않는다' {
     ($r.Out -match '다음 세션으로 미뤘습니다') -and ($r.Out -notmatch '바꾸지 못했습니다') -and ($r.State -notmatch 'updateFails')
 }
 $r = Invoke-SyncScenario -NoRegistration -Steps '1'
-Check '등록이 없는 PC 는 release 를 지정해 등록한다' { $r.Calls -match '(?m)^plugin marketplace add KiwoomAX/kw-plugins#release\s*$' }
+Check '등록이 없는 PC 는 release_AX 를 지정해 등록한다' { $r.Calls -match '(?m)^plugin marketplace add KiwoomAX/kw-plugins#release_AX\s*$' }
 Check '외부 마켓플레이스는 브랜치를 지정하지 않고 등록한다' { $r.Calls -match '(?m)^plugin marketplace add anthropics/skills\s*$' }
 $r = Invoke-SyncScenario -Ref '' -NoRemote -Mk 'inuse' -Steps '1' -RealClone 'ok'
-Check 'main 만 받은 폴더가 사용 중이면 그 안에서 git 으로 release 로 옮긴다' {
-    ($r.Clone -eq $r.Src) -and ($r.Head -eq 'ref: refs/heads/release') -and ($r.Out -match '등록을 release 로 바꿨습니다')
+Check 'main 만 받은 폴더가 사용 중이면 그 안에서 git 으로 release_AX 로 옮긴다' {
+    ($r.Clone -eq $r.Src) -and ($r.Head -eq 'ref: refs/heads/release_AX') -and ($r.Out -match '등록을 release_AX 로 바꿨습니다')
 }
 # --- 버전으로 업데이트 대상 고르기
 $r = Invoke-SyncScenario -Steps '2' -OldVersion '0.2.0' -Released '0.2.0'

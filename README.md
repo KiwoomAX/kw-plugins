@@ -54,7 +54,7 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 2가지이고, 앞의 것이 뒤의 것을 호출한다.
 
 **클로드 코드를 시작할 때 점검한다.** 이 PC가 목록과 다른 곳이 있는지 18가지를 확인한다. 파일을
-읽고, GitHub 의 `release` 브랜치 최신 commit 번호 하나만 `curl.exe`로 읽는다. 다른 곳이 하나도 없으면 아무것도 알리지 않고 종료한다.
+읽고, GitHub 의 `release_AX` 브랜치 최신 commit 번호 하나만 `curl.exe`로 읽는다. 다른 곳이 하나도 없으면 아무것도 알리지 않고 종료한다.
 
 **다른 곳이 있으면 즉시 동기화한다.** 단계는 10개이고 저마다 독립이라 하나가 실패해도 나머지는
 실행된다. 마켓플레이스 등록과 업데이트, 필수 플러그인 설치와 다시 활성화와 업데이트,
@@ -122,15 +122,15 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 
 ## 변경을 릴리즈하는 법
 
-**사내 PC는 `release` 브랜치만 받는다.** 평소 작업은 지금처럼 `main` 에 병합하고, `main` 에 병합한 변경은
-어느 PC에도 가지 않는다. 버전만 올린 commit 으로 `release` 를 옮길 때(릴리즈) 각 PC가 다음 세션에서 업데이트하고,
+**사내 PC는 `release_AX` 브랜치만 받는다.** 평소 작업은 지금처럼 `main` 에 병합하고, `main` 에 병합한 변경은
+어느 PC에도 가지 않는다. 버전만 올린 commit 으로 `release_AX` 를 옮길 때(릴리즈) 각 PC가 다음 세션에서 업데이트하고,
 사용자가 `/reload-plugins` 를 입력하면 새 버전이 적용된다. 릴리즈는 주 1회 정도로 모아서 한다. 사용자가 업데이트 안내를 자주 받지
 않게 하기 위해서다.
 
 **평소 작업.** 지금과 같다. 브랜치를 `main` 에서 만들고 PR 을 `main` 에 병합한다.
 
-**`main` 을 써 보려면.** 개발자 PC 도 예외 없이 `release` 만 자동으로 업데이트한다(2026-12-11 결정). 마켓플레이스
-등록을 `main` 으로 바꾸어도 컨트롤 타워가 다음 세션에 `release` 로 되돌린다. 아직 릴리즈하지 않은 코드는
+**`main` 을 써 보려면.** 개발자 PC 도 예외 없이 `release_AX` 만 자동으로 업데이트한다(2026-12-11 결정). 마켓플레이스
+등록을 `main` 으로 바꾸어도 컨트롤 타워가 다음 세션에 `release_AX` 로 되돌린다. 아직 릴리즈하지 않은 코드는
 그 세션에서만 불러와 쓴다: `claude --plugin-dir <코드 저장소>\plugins\<플러그인 이름>`.
 
 **릴리즈.** 업데이트와 릴리즈를 한 commit 에 섞지 않는다. 팀이 "이번 릴리즈는 여기까지"를 합의하면,
@@ -138,28 +138,28 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 
 1. `main` 에서 브랜치를 만들어 `.claude-plugin/marketplace.json` 의 버전만 올리고, 그 PR 을 `main` 에 병합한다.
    이 PR 에서 버전 외에 바뀐 파일이 있으면 릴리즈 PR 이 아니다. 기능 변경은 먼저 따로 병합한다.
-2. `release` 를 그 병합 commit 으로 옮긴다. 이 push 가 배포다.
+2. `release_AX` 를 그 병합 commit 으로 옮긴다. 이 push 가 배포다.
 
    ```powershell
    git fetch origin
-   git merge-base --is-ancestor origin/release <commit>   # 앞으로만 옮기는지 확인. 실패하면 멈춘다
-   git push origin <commit>:release                       # --force 는 쓰지 않는다
+   git merge-base --is-ancestor origin/release_AX <commit>   # 앞으로만 옮기는지 확인. 실패하면 멈춘다
+   git push origin <commit>:release_AX                       # --force 는 쓰지 않는다
    ```
 
-`release` 는 언제나 `main` 의 한 지점을 가리키므로 릴리즈 뒤 `release` 를 `main` 에 다시 병합하지 않는다.
+`release_AX` 는 언제나 `main` 의 한 지점을 가리키므로 릴리즈 뒤 `release_AX` 를 `main` 에 다시 병합하지 않는다.
 
 - 먼저 지금 릴리즈된 버전을 확인한다: `git fetch origin` 뒤
-  `git show origin/release:.claude-plugin/marketplace.json`. 새 버전은 이 값보다 높게 적는다.
+  `git show origin/release_AX:.claude-plugin/marketplace.json`. 새 버전은 이 값보다 높게 적는다.
 - 버전은 kw-plugins 전체에 하나다. `.claude-plugin/marketplace.json` 의 플러그인 항목마다 `version` 이
   있고, 모든 항목을 같은 값으로 고친다. 형식은 `MAJOR.MINOR.PATCH`(예: `0.2.0`)다.
 - `plugins/*/.claude-plugin/plugin.json` 에는 `version` 을 적지 않는다. 적으면 `marketplace.json` 의 값보다
   앞서 그 플러그인만 다른 버전이 된다.
-- 버전을 올리지 않은 commit 으로 `release` 를 옮기지 않는다. 이미 설치된 PC에는 가지 않지만, 새로 설치하는
+- 버전을 올리지 않은 commit 으로 `release_AX` 를 옮기지 않는다. 이미 설치된 PC에는 가지 않지만, 새로 설치하는
   PC는 그 변경을 같은 버전 번호로 받아 PC마다 내용이 달라진다.
 
-**긴급 수정.** 주기를 기다릴 수 없는 수정은 `main` 의 릴리즈하지 않은 변경을 함께 내보내지 않도록 `release` 에서
-브랜치를 만든다. 그 브랜치에 수정 commit 과 버전만 올린 commit 을 따로 만들고, PR 로 `release` 에 병합한다.
-병합한 뒤 `release` 를 `main` 에 병합해 두 브랜치를 맞춘다.
+**긴급 수정.** 주기를 기다릴 수 없는 수정은 `main` 의 릴리즈하지 않은 변경을 함께 내보내지 않도록 `release_AX` 에서
+브랜치를 만든다. 그 브랜치에 수정 commit 과 버전만 올린 commit 을 따로 만들고, PR 로 `release_AX` 에 병합한다.
+병합한 뒤 `release_AX` 를 `main` 에 병합해 두 브랜치를 맞춘다.
 
 **되돌리기.** 버전을 낮추지 않는다. 이전 내용을 다시 넣고 버전을 올려 새로 릴리즈한다. 이미 릴리즈한
 번호를 다른 내용으로 다시 쓰지 않는다.

@@ -553,7 +553,7 @@ try {
     # 자동 업데이트가 활성화되어 있어도 업데이트되지 않을 수 있어 직접 확인한다.
     # 외부 마켓플레이스는 보지 않는다. 외부의 것을 언제 업데이트할지는 사용자가 정한다.
     #
-    # 3가지를 본다. 등록이 목록의 ref(release)를 받는지, 내려받은 마켓플레이스가 GitHub 의 release 최신
+    # 3가지를 본다. 등록이 목록의 ref(release_AX)를 받는지, 내려받은 마켓플레이스가 GitHub 의 release_AX 최신
     # commit 인지, 설치된 버전이 내려받은 마켓플레이스에 적힌 버전보다 낮은지다. commit 번호는 폴더를
     # 업데이트할지 정할 때만 쓰고, 플러그인을 업데이트할지는 버전으로만 정한다. 근거는
     # docs/superpowers/specs/2026-12-08-version-release-design.md 에 있다.
@@ -640,8 +640,8 @@ try {
             }
             continue
         }
-        if ($refLate) { Add-Note @(1, 2) "마켓플레이스 등록이 release 를 받지 않습니다: $mkName" }
-        if ($cloneLate) { Add-Note @(1, 2) '내려받은 마켓플레이스가 GitHub 의 release 와 다릅니다.' }
+        if ($refLate) { Add-Note @(1, 2) "마켓플레이스 등록이 release_AX 를 받지 않습니다: $mkName" }
+        if ($cloneLate) { Add-Note @(1, 2) '내려받은 마켓플레이스가 GitHub 의 release_AX 와 다릅니다.' }
         if ($late.Count -gt 0) { Add-Note 2 "설치된 플러그인이 릴리즈된 버전이 아닙니다: $(@($late | ForEach-Object { $_.Id }) -join ', ')" }
     }
     # --- 질문 12. 내려받은 마켓플레이스를 오래 업데이트하지 않았나 -----------
