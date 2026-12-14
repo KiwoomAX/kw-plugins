@@ -3,8 +3,7 @@
 # 단계는 저마다 독립이고, 여러 번 실행해도 결과가 같다. 한 단계가 실패해도 나머지는 실행된다.
 # 무엇을 했는지 마지막에 요약하고, 사용자가 비활성화한 것을 다시 활성화했으면 그것을 따로 적는다.
 #
-# 전환 1차 단계라 CLAUDE.md 단계(단계 6)은 아직 없다. 설치기가 그 일을 하고 있어
-# 두 곳이 같은 블록을 쓰게 되기 때문이다.
+# 사내 지침은 단계 6 이 복사한다. 컨트롤 타워를 업데이트한 실행에서는 단계 2 가 새 버전의 지침을 바로 복사한다.
 
 [CmdletBinding()]
 param(
@@ -42,6 +41,7 @@ $script:StepsGiven = $PSBoundParameters.ContainsKey('Steps')
 $script:Want = @($Steps.Split(',') | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
 $script:Ran = New-Object System.Collections.ArrayList   # 이번 실행에서 실행한 단계
 $script:Current = 0                                      # 지금 실행 중인 단계
+$script:NewTemplates = ''                                # 이번 실행에서 업데이트한 컨트롤 타워의 템플릿 폴더
 $script:Deadline = if ($BudgetSeconds -gt 0) { (Get-Date).AddSeconds($BudgetSeconds) } else { $null }
 # 단계를 새로 시작하려면 남아 있어야 하는 초다. pip 과 CLAUDE.md 잠금 대기는 중간에 중단할 수 없다.
 $script:Margin = [Math]::Min(20, [int][Math]::Floor($BudgetSeconds / 3))
@@ -257,6 +257,21 @@ function Invoke-Claude {
     return ($p.ExitCode -eq 0)
 }
 
+function Wait-PluginVersion([string]$Id, [string]$Released, [int]$Seconds) {
+    # 설치 기록에서 사용자 범위의 버전이 릴리즈된 버전이 될 때까지 기다리고, 되면 그 기록을 돌려준다. 안 되면 $null 이다.
+    # 다른 세션, 자동 업데이트, disciplined-coder 가 같은 파일을 동시에 고칠 수 있어, 쓰는 도중이라 읽지 못하면 다시 읽는다.
+    $until = [datetime]::UtcNow.AddSeconds($Seconds)
+    while ($true) {
+        try {
+            $entries = @(Get-Prop (Get-Prop (Read-Json (Join-Path $pluginsDir 'installed_plugins.json')) 'plugins') $Id |
+                         Where-Object { $_ -and (@($null, 'user') -contains (Get-Prop $_ 'scope')) })
+            if ($entries.Count -gt 0 -and @($entries | Where-Object { Test-OlderVersion "$(Get-Prop $_ 'version')" $Released }).Count -eq 0) { return $entries[0] }
+        } catch { }
+        if ([datetime]::UtcNow -ge $until -or (Get-Remaining) -le 0) { return $null }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
 function Update-CloneInPlace([string]$Name, [string]$Ref) {
     # 클로드 코드는 마켓플레이스를 옆 폴더에 새로 내려받은 뒤 기존 폴더의 이름을 .bak 으로 바꿔 교체한다. 다른 프로그램이
     # 그 폴더를 사용 중이면 이름 변경만 실패한다. 2026-10-12 에 이 PC 에서 VS Code 가 내려받은 마켓플레이스의 SKILL.md 를
@@ -352,6 +367,23 @@ function Get-AxBlock {
 
 # kw-ax 로 복사하고 대조할 템플릿이다. 세션 점검 훅에도 같은 함수가 있다.
 function Get-AxCopies { return @('claude-md-ko.md') }
+
+function Copy-AxFiles([string]$TemplateDir) {
+    # CLAUDE.md 의 블록이 @import 로 불러오는 파일을 템플릿 폴더에서 복사한다. 단계 2 와 단계 6 이 함께 쓴다.
+    $axDir = Join-Path $cfg 'kw-ax'
+    foreach ($name in @(Get-AxCopies)) {
+        $src  = Join-Path $TemplateDir $name
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $copy = Join-Path $axDir $name
+        $same = (Test-Path -LiteralPath $copy) -and
+                ([System.IO.File]::ReadAllText($copy) -eq [System.IO.File]::ReadAllText($src))
+        if ($same) { continue }
+        if ($WhatIfOnly) { Say "[미리보기] $copy 를 템플릿으로 바꿉니다."; continue }
+        if (-not (Test-Path -LiteralPath $axDir)) { New-Item -ItemType Directory -Path $axDir | Out-Null }
+        Copy-Item -LiteralPath $src -Destination $copy -Force
+        Note "$copy 를 템플릿으로 바꿨습니다."
+    }
+}
 
 function Get-MarketplaceHead {
     # 내려받은 마켓플레이스의 commit 번호를 읽는다. 세션 점검 훅의 같은 이름 함수와 같은 것을 본다.
@@ -695,15 +727,22 @@ try {
             if ($old.Count -eq 0) { continue }
             $ok = Invoke-Claude @('plugin', 'update', $pluginId)
             if ($WhatIfOnly) { continue }
-            # 명령이 성공했다고 해도 버전이 그대로면 실패다. 기록된 버전으로 확인한다.
-            if ($ok) {
-                $now = @(Get-Prop (Get-Prop (Read-Json $ipPath) 'plugins') $pluginId)
-                $ok = @($now | Where-Object { @($null, 'user') -contains (Get-Prop $_ 'scope') -and (Test-OlderVersion "$(Get-Prop $_ 'version')" $released) }).Count -eq 0
-            }
+            # 명령의 성공 여부가 아니라 설치 기록의 버전으로 확인한다. 명령이 성공했으면 기록이 바뀔 때까지 3초까지 기다리고,
+            # 실패했으면 다른 프로그램이 먼저 업데이트했는지 한 번만 본다.
+            $entry = Wait-PluginVersion $pluginId $released $(if ($ok) { 3 } else { 0 })
+            $ok = $null -ne $entry
             if ($ok) {
                 Note "플러그인을 새 버전으로 업데이트했습니다: $pluginId" -Moved
                 $script:Restart = $true
                 [void]$script:Moved.Add(@{ Id = $pluginId; Old = (Get-OldVersionText $old); New = $released })
+                # 지금 실행 중인 이 파일은 이전 버전이라 자기 폴더의 사내 지침도 이전 버전이다. 설치를 확인한 뒤 새 버전
+                # 폴더에서 바로 복사한다. 실패해도 다음 세션의 단계 6 이 복사하므로 업데이트 실패로 적지 않는다.
+                if ($pluginId -eq "kw-control-tower@$mkName") {
+                    $newTpl = Join-Path "$(Get-Prop $entry 'installPath')" 'templates'
+                    try {
+                        if (Test-Path -LiteralPath (Join-Path $newTpl 'claude-md-ko.md')) { $script:NewTemplates = $newTpl; Copy-AxFiles $newTpl }
+                    } catch { Say "새 버전의 사내 지침을 복사하지 못했습니다. 다음 세션에서 복사합니다: $($_.Exception.Message)" }
+                }
             }
             else {
                 Fail '2' "플러그인을 업데이트하지 못했습니다: $pluginId" -Covered
@@ -868,20 +907,8 @@ try {
     # 블록이 @import 로 불러오는 파일을 먼저 복사하고 그다음에 블록을 쓴다. 순서가 반대면
     # 블록이 아직 없는 파일을 가리키는 세션이 생기고, @import 는 없는 파일을 알리지 않는다.
     $target = Join-Path $userHome '.claude\CLAUDE.md'
-    $axDir = Join-Path $cfg 'kw-ax'
-    if (-not $WhatIfOnly -and -not (Test-Path -LiteralPath $axDir)) { New-Item -ItemType Directory -Path $axDir | Out-Null }
     # 세션 점검 훅도 Get-AxCopies 로 같은 복사본 목록을 대조한다.
-    foreach ($name in @(Get-AxCopies)) {
-        $src  = Join-Path $tplDir $name
-        if (-not (Test-Path -LiteralPath $src)) { continue }
-        $copy = Join-Path $axDir $name
-        $same = (Test-Path -LiteralPath $copy) -and
-                ([System.IO.File]::ReadAllText($copy, $utf8) -eq [System.IO.File]::ReadAllText($src, $utf8))
-        if ($same) { continue }
-        if ($WhatIfOnly) { Say "[미리보기] $copy 를 템플릿으로 바꿉니다."; continue }
-        Copy-Item -LiteralPath $src -Destination $copy -Force
-        Note "$copy 를 템플릿으로 바꿨습니다."
-    }
+    Copy-AxFiles $(if ($script:NewTemplates) { $script:NewTemplates } else { $tplDir })
 
     $lock   = "$target.lock"
 
@@ -1269,20 +1296,20 @@ if ($script:Reenab.Count -gt 0 -and -not $Brief) {
 }
 
 # 첫 줄 형식은 disciplined-coder 와 2026-09-25 에 맞췄다. 두 플러그인이 한 세션에서 함께
-# 재시작을 안내할 때 사용자가 같은 종류의 안내로 알아보게 하려는 것이다. 업데이트한 것은
+# 적용 방법을 안내할 때 사용자가 같은 종류의 안내로 알아보게 하려는 것이다. 업데이트한 것은
 # kw-plugins 의 이전 버전과 새 버전을 한 줄로 적는다. commit 번호는 화면에 적지 않는다.
 #
 # 짧은 출력에서는 요약이 따로 없으므로 업데이트한 플러그인 외에 한 일도 여기에 한 줄씩 적는다.
-# 재시작이 필요 없는 일만 했으면 첫 줄을 바꾼다.
+# 플러그인을 바꾸지 않았으면 첫 줄을 바꾼다.
 if ($script:Restart -or ($Brief -and $script:Did.Count -gt 0)) {
     if (-not $Brief) { Write-Host '' }
-    if ($script:Restart) { Write-Host 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.' -ForegroundColor Cyan }
+    if ($script:Restart) { Write-Host 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.' -ForegroundColor Cyan }
     else { Write-Host 'kw-control-tower: 사내 설정을 동기화했습니다.' -ForegroundColor Cyan }
     if ($script:Moved.Count -gt 0) {
         Write-Host "  - kw-plugins : $(Get-OldVersionText @($script:Moved | ForEach-Object { $_.Old })) → $($script:Moved[0].New)"
     }
     if ($Brief) { foreach ($d in $script:Did) { Write-Host "  - $d" } }
-    else { Write-Host '  클로드 코드는 시작할 때 플러그인을 읽으므로 방금 바뀐 것은 이 세션에 적용되지 않습니다.' }
+    else { Write-Host '  클로드 코드를 켜 둔 창이 있으면 그 창마다 /reload-plugins 를 입력해 주십시오.' }
 }
 
 if ($script:Deferred.Count -gt 0) {

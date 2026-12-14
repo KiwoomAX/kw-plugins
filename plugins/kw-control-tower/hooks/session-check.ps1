@@ -835,11 +835,11 @@ if ($sw.ElapsedMilliseconds -gt 200) {
 #
 # 할 말을 모아 두었다가 끝에 훅 JSON 하나로 낸다. 그대로 출력하면 클로드의 맥락에만 전달되고
 # 사용자 화면에는 보이지 않는다. systemMessage 는 사용자에게 표시하고, 같은 문장을
-# additionalContext 로도 넣어 클로드가 첫 답에서 재시작이나 직접 할 일을 전하게 한다.
+# additionalContext 로도 넣어 클로드가 첫 답에서 /reload-plugins 입력이나 직접 할 일을 전하게 한다.
 # disciplined-coder 와 2026-09-25 에 이 형식으로 맞췄다.
 $say = [System.Collections.ArrayList]::new()
 $syncLog = $null   # 동기화를 호출했으면 그 진행 기록 파일. 클로드에게만 알린다.
-$restartLine = 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
+$restartLine = 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.'
 function Send-Hook {
     # 전역 CLAUDE.md 에서 지운 원문을 클로드가 전역 메모리로 옮기게 하는 지시. 화면 알림과 따로 정하고
     # 사용자 화면(systemMessage)에는 넣지 않는다. 낼 말이 없는 세션에서도 나간다.
@@ -858,7 +858,7 @@ function Send-Hook {
         $out.systemMessage = $text
         # 동기화가 출력한 재시작 줄도 여기서 보므로 문구가 아니라 합의한 첫 줄 그대로를 찾는다.
         $alert = $text + "`n`n이 알림을 사용자의 첫 요청에 답하기 전에 먼저 전하라."
-        if ($text.Contains($restartLine)) { $alert += ' 클로드 코드를 재시작해 달라고 요구하라.' }
+        if ($text.Contains($restartLine)) { $alert += ' 클로드 코드를 다시 켜지 말고 입력창에 /reload-plugins 를 입력해 달라고 안내하라. 이 명령은 사용자만 실행할 수 있다.' }
         if ($text -match '(?m)^\s+claude plugin ') { $alert += ' 적힌 명령을 대신 실행할지 물어라.' }
         foreach ($hint in $askHints) { if ($hint) { $alert += " $hint" } }
         if ($syncLog) { $alert += " 동기화의 진행 기록은 $syncLog 에 있다." }

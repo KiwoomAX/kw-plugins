@@ -893,14 +893,14 @@ Check '가드가 예외 메시지를 전부 남기지 않는다' {
 Check '짝 없는 BEGIN AX 로 실패하지 않는다' { $syncSrc -notmatch "END 가 없는 '# BEGIN AX'" }
 
 # 클로드 코드는 시작할 때 플러그인을 읽으므로, 설치하거나 업데이트하거나 활성화하거나 제거한
-# 것은 그 세션에 적용되지 않는다. 그래서 플러그인을 바꾸는 호출마다 재시작 깃발을 설정한다.
+# 것은 /reload-plugins 를 입력하거나 다시 켜야 적용된다. 그래서 플러그인을 바꾸는 호출마다 안내 깃발을 설정한다.
 Check '플러그인을 바꾸는 곳마다 재시작 깃발을 설정한다' {
     $calls = @([regex]::Matches($syncSrc, "Invoke-Claude @\('plugin', '(install|update|enable|uninstall)'")).Count
     $flags = @([regex]::Matches($syncSrc, '\$script:Restart = \$true')).Count
     ($calls -gt 0) -and ($calls -eq $flags)
 }
-Check '동기화가 재시작하라고 알린다' {
-    $syncSrc -match '다시 켜야 새 버전이 적용됩니다'
+Check '동기화가 /reload-plugins 를 입력하라고 알린다' {
+    $syncSrc -match '/reload-plugins 를 입력하면 새 버전이 적용됩니다'
 }
 # 훅이 문구로 판정하면 문구가 늘 때마다 함께 고쳐야 한다. 재시작 여부는 동기화가 정한다.
 Check '훅은 문구로 재시작을 판정하지 않는다' {
@@ -1259,8 +1259,8 @@ Check 'GitHub 주소를 source 에서 만들고 ref 가 있어도 만든다' {
 # 재시작 안내의 첫 줄은 disciplined-coder 와 같은 형식이다. 훅이 클로드에게 주는 지시도
 # 같은 문구를 찾으라고 하므로, 한쪽만 바뀌면 클로드가 재시작을 요청하지 않는다.
 Check '재시작 안내가 합의한 형식이고 commit 번호를 잘라 적지 않는다' {
-    ($syncCode -match "'kw-control-tower: 다시 켜야 새 버전이 적용됩니다\.'") -and
-    ($hookCode -match "'kw-control-tower: 다시 켜야 새 버전이 적용됩니다\.'") -and
+    ($syncCode -match "'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.'") -and
+    ($hookCode -match "'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.'") -and
     ($syncCode -match "'kw-control-tower: 플러그인 버전 알림'") -and
     ($syncCode -match '  - kw-plugins : ') -and ($hookCode -match '  - kw-plugins : ') -and
     ("$syncCode$hookCode" -notmatch 'Substring\(0, 7\)')
@@ -1501,19 +1501,19 @@ Check '같은 릴리즈로 실패한 기록이 있어도 다시 시도한다' {
 Check '자동 업데이트가 업데이트한 우리 플러그인을 알리지 않는다' {
     $a = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Seen 'kw-control-tower@kiwoom-ax=c875eb136526' -Leaf '811b47e87fec'
     $b = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Seen 'kw-control-tower@kiwoom-ax=c875eb136526' -Leaf 'c875eb136526'
-    ("$a$b" -notmatch '플러그인 버전 알림') -and ("$a$b" -notmatch '다시 켜야') -and ("$a$b" -notmatch 'kw-plugins : ')
+    ("$a$b" -notmatch '플러그인 버전 알림') -and ("$a$b" -notmatch '새 버전이 적용됩니다') -and ("$a$b" -notmatch 'kw-plugins : ')
 }
 Check '다른 플러그인이 업데이트된 것을 알리지 않는다' {
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Other 'bbbbbbbbbbbb' -OtherUpdated '2999-01-01T00:00:00Z' `
             -Seen "kw-control-tower@kiwoom-ax=811b47e87fec`nother@elsewhere=aaaaaaaaaaaa"
-    ($o -notmatch 'other@elsewhere') -and ($o -notmatch '다시 켜야')
+    ($o -notmatch 'other@elsewhere') -and ($o -notmatch '새 버전이 적용됩니다')
 }
 # 세션 점검 훅의 알림은 짧게 둔다(2026-09-29 사용자 결정). 로그인 안내는 한 줄이고 동기화를
 # 호출하지 않는다. 동기화를 호출하면 목록과 다른 곳의 나열과 진행 출력 대신 동기화의 짧은 결과만 붙인다.
 $syncStub = @'
 param([switch]$Brief, [switch]$WhatIfOnly, [string]$Steps, [int]$BudgetSeconds)
 if ($Brief) {
-    Write-Host 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
+    Write-Host 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.'
     Write-Host '  - kw-plugins : 0.1.0 → 0.2.0'
 } else { Write-Host '1. 마켓플레이스를 등록하고 최신 버전으로 업데이트합니다.' }
 '@
@@ -1579,7 +1579,7 @@ function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir, 
     try { & {
         $say = New-Object System.Collections.ArrayList; foreach ($s in $Screen) { [void]$say.Add($s) }
         $quietRules = New-Object System.Collections.ArrayList; foreach ($r in $Rules) { [void]$quietRules.Add($r) }
-        $askHints = @(); $syncLog = $null; $restartLine = 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
+        $askHints = @(); $syncLog = $null; $restartLine = 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.'
         $moveDir = $MoveDir
         . $rulesLib
         . ([scriptblock]::Create($fn))
@@ -1718,7 +1718,7 @@ Check '로그인 안내는 동기화를 호출하는 조건이 아니다' {
 }
 Check '동기화를 호출하면 짧은 결과만 붙이고 목록과 다른 곳의 나열과 진행 출력은 붙이지 않는다' {
     $o = Invoke-Scenario -Installed $shaOld -Released '0.2.0' -Remote $shaNew -Sync $syncStub
-    ($o -match '(?m)^kw-control-tower: 다시 켜야 새 버전이 적용됩니다\.') -and
+    ($o -match '(?m)^kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.') -and
         ($o -match 'kw-plugins : 0\.1\.0 → 0\.2\.0') -and
         ($o -notmatch $late) -and ($o -notmatch '사내 설정과 다릅니다') -and ($o -notmatch '마켓플레이스를 등록하고')
 }
@@ -1893,10 +1893,21 @@ if ($a[0] -eq 'plugin' -and $a[1] -eq 'install') {
 if ($a[0] -eq 'plugin' -and $a[1] -eq 'update') {
     if ($env:STUB_UP -eq 'fail' -or $a[2] -eq $env:STUB_UP_PARTIAL) { exit 1 }
     if ($env:STUB_UP -eq 'noop') { exit 0 }
+    # 'late' 는 명령이 끝난 뒤에 설치 기록이 바뀌는 상황이다. 같은 파일을 뒤에서 한 번 더 실행해 늦게 적는다.
+    if ($env:STUB_UP -eq 'late') {
+        if (-not $env:STUB_CHILD) {
+            $env:STUB_CHILD = 'yes'
+            Start-Process (Get-Process -Id $PID).Path -WindowStyle Hidden -ArgumentList (@('-NoProfile', '-File', $PSCommandPath) + $a)
+            Remove-Item Env:\STUB_CHILD
+            exit 0
+        }
+        Start-Sleep -Milliseconds 500
+    }
     $f = Join-Path $pd 'installed_plugins.json'
     $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
     foreach ($s in @($j.plugins.($a[2]) | Where-Object { $_.scope -ne 'project' })) { $s.gitCommitSha = $env:STUB_NEW; $s.version = $env:STUB_VER_NEW }
     $j | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $f
+    if ($env:STUB_UP -eq 'updatedfail') { exit 1 }   # 다른 프로그램이 먼저 업데이트해 명령은 실패한 상황
     exit 0
 }
 exit 0
@@ -1929,13 +1940,18 @@ function Invoke-SyncScenario {
           [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
           [string[]]$Leftover = @(), [string]$Ref = 'release', [string]$SettingsRef, [switch]$NoRegistration, [switch]$UpdateSwitch,
           [switch]$NoRemote, [string]$OldVersion = '0.1.0', [string]$Released = '0.1.0', [string]$UpPartial = '', [string]$ProjectVersion, [hashtable]$Source,
-          [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code, [byte[]]$ClaudeMdBytes = $null)
+          [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code, [byte[]]$ClaudeMdBytes = $null, [string]$NewGuide)
     if (-not $PSBoundParameters.ContainsKey('SettingsRef')) { $SettingsRef = $Ref }
     $mkSource = { param($r) if ($Source) { return $Source }; $s = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins' }; if ($r) { $s.ref = $r }; $s }
     $branch = if ($Ref) { $Ref } else { 'main' }
     $h = Join-Path $sy ("h-" + [guid]::NewGuid().ToString('n').Substring(0,6))
     $pd = Join-Path $h '.claude\plugins'
     New-Item -ItemType Directory -Force -Path (Join-Path $pd 'cache\x') | Out-Null
+    # -NewGuide 는 새로 설치된 버전의 폴더에 있는 사내 지침이다.
+    if ($NewGuide) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $pd 'cache\x\templates') | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $pd 'cache\x\templates\claude-md-ko.md'), $NewGuide)
+    }
     $ids = $script:ScenarioIds
     $plug = @{}; $en = @{}
     foreach ($id in $ids) {
@@ -2016,6 +2032,7 @@ function Invoke-SyncScenario {
         KnownRef    = (Get-Content (Join-Path $pd 'known_marketplaces.json') -Raw | ConvertFrom-Json).'kiwoom-ax'.source.ref
         SettingsRef = (Get-Content (Join-Path $h '.claude\settings.json') -Raw | ConvertFrom-Json).extraKnownMarketplaces.'kiwoom-ax'.source.ref
         Head  = "$(Get-Content (Join-Path $pd 'marketplaces\kiwoom-ax\.git\HEAD') -Raw -ErrorAction SilentlyContinue)".Trim()
+        Guide = $(if (Test-Path -LiteralPath (Join-Path $h '.claude\kw-ax\claude-md-ko.md')) { [System.IO.File]::ReadAllText((Join-Path $h '.claude\kw-ax\claude-md-ko.md')) } else { '' })
         Log   = $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw -Encoding UTF8 } else { '' })
         Calls = $(if (Test-Path -LiteralPath (Join-Path $h 'calls.log')) { Get-Content -LiteralPath (Join-Path $h 'calls.log') -Raw } else { '' })
         LockLeft = (Test-Path -LiteralPath $lockDir)
@@ -2029,9 +2046,21 @@ function Invoke-SyncScenario {
 $r = Invoke-SyncScenario -State "stuck-kiwoom-ax=$shaNew"
 Check '업데이트에 성공하면 설치된 버전이 릴리즈된 버전이 된다' { $r.Ver -eq '0.2.0' }
 Check '이전 버전이 적은 마켓플레이스 실패 기록을 삭제한다' { $r.State -notmatch 'stuck-kiwoom-ax' }
-Check '업데이트에 성공하면 재시작을 이전 버전 → 새 버전으로 안내한다' {
-    ($r.Out -match '(?m)^kw-control-tower: 다시 켜야 새 버전이 적용됩니다\.') -and ($r.Out -match '(?m)^  - kw-plugins : 0\.1\.0 → 0\.2\.0\s*$')
+Check '업데이트에 성공하면 /reload-plugins 와 이전 버전 → 새 버전을 안내한다' {
+    ($r.Out -match '(?m)^kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.') -and ($r.Out -match '(?m)^  - kw-plugins : 0\.1\.0 → 0\.2\.0\s*$')
 }
+$r = Invoke-SyncScenario -Steps '1,2' -NewGuide '새 지침'
+Check '업데이트에 성공하면 같은 실행에서 새 버전의 사내 지침을 복사한다' { ($r.Ver -eq '0.2.0') -and ($r.Guide -ceq '새 지침') -and ($r.Code -eq 0) }
+$r = Invoke-SyncScenario -Step6Code -NewGuide '새 지침'
+Check '업데이트한 실행의 6단계가 사내 지침을 이전 버전으로 되돌리지 않는다' { ($r.Ver -eq '0.2.0') -and ($r.Guide -ceq '새 지침') }
+$r = Invoke-SyncScenario -Up 'fail' -Steps '1,2' -NewGuide '새 지침'
+Check '업데이트에 실패하면 사내 지침을 복사하지 않는다' { ($r.Ver -eq '0.1.0') -and ($r.Guide -eq '') }
+$r = Invoke-SyncScenario -Steps '1,2'
+Check '새 버전 폴더에 사내 지침이 없어도 업데이트는 성공으로 끝난다' { ($r.Ver -eq '0.2.0') -and ($r.Code -eq 0) }
+$r = Invoke-SyncScenario -Up 'late' -Steps '1,2' -NewGuide '새 지침'
+Check '설치 기록이 늦게 바뀌어도 기다렸다가 확인하고 사내 지침을 복사한다' { ($r.Ver -eq '0.2.0') -and ($r.Guide -ceq '새 지침') -and ($r.Code -eq 0) }
+$r = Invoke-SyncScenario -Up 'updatedfail' -Steps '1,2' -NewGuide '새 지침'
+Check '다른 프로그램이 먼저 업데이트했으면 명령이 실패해도 성공으로 적는다' { ($r.Guide -ceq '새 지침') -and ($r.Code -eq 0) -and ($r.State -notmatch 'updateFails') }
 $r = Invoke-SyncScenario -Steps '6'
 Check '전달받은 단계가 아니면 실행하지 않는다' {
     ($r.Ver -eq '0.1.0') -and [string]::IsNullOrWhiteSpace($r.Calls) -and ($r.Out -match '이 단계는 고칠 것이 없어 건너뜁니다')
@@ -2198,7 +2227,7 @@ Check '브랜치를 지정할 수 없는 등록은 고치지 않고 실패로 �
 $r = Invoke-SyncScenario -Steps '2' -Released 'mixed'
 Check '릴리즈된 버전을 읽지 못하면 업데이트하지 않는다' { $r.Calls -notmatch 'plugin update' }
 $r = Invoke-SyncScenario -Up 'noop'
-Check '업데이트 명령이 성공해도 버전이 그대로면 실패로 적는다' { ($r.Code -eq 1) -and ($r.Out -match '업데이트에 실패했습니다: ') -and ($r.Out -notmatch '다시 켜야') }
+Check '업데이트 명령이 성공해도 버전이 그대로면 실패로 적는다' { ($r.Code -eq 1) -and ($r.Out -match '업데이트에 실패했습니다: ') -and ($r.Out -notmatch '새 버전이 적용됩니다') }
 $r = Invoke-SyncScenario -UpPartial 'kw-devops@kiwoom-ax'
 Check '일부 플러그인만 실패하면 그 플러그인만 실패로 적는다' { $r.Out -match '(?m)^  - kw-plugins : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-devops\s*$' }
 $r = Invoke-SyncScenario -OldVersion $shaOld.Substring(0, 12)
@@ -2247,7 +2276,7 @@ Check '제한 시간에 중단된 실행도 잠금을 삭제한다' { -not $r.Lo
 $r = Invoke-SyncScenario -Up 'fail'
 Check 'plugin update 가 실패해도 마켓플레이스 실패 기록을 남기지 않는다' { $r.State -notmatch 'stuck-kiwoom-ax' }
 Check 'plugin update 가 실패하면 재시작 대신 버전 알림과 명령을 낸다' {
-    ($r.Out -notmatch '다시 켜야 새 버전이 적용됩니다') -and ($r.Out -match '(?m)^kw-control-tower: 플러그인 버전 알림') -and
+    ($r.Out -notmatch '/reload-plugins 를 입력하면 새 버전이 적용됩니다') -and ($r.Out -match '(?m)^kw-control-tower: 플러그인 버전 알림') -and
     ($r.Out -match 'kw-plugins : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: .*kw-control-tower') -and ($r.Out -match '(?m)^\s+claude plugin update kw-control-tower@kiwoom-ax')
 }
 
@@ -2263,7 +2292,7 @@ Check '마켓플레이스를 업데이트하지 못하면 새 릴리즈를 받�
 $r = Invoke-SyncScenario -Brief
 Check '짧게 부르면 재시작 안내 아래 한 일을 한 줄씩만 낸다' {
     $lines = @($r.Out -split "`n" | Where-Object { $_.Trim() })
-    ($lines[0] -eq 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.') -and
+    ($lines[0] -eq 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.') -and
         (@($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^  - ' }).Count -eq 0) -and
         (@($lines | Where-Object { $_ -match '^  - kw-plugins : 0\.1\.0 → 0\.2\.0\s*$' }).Count -eq 1) -and
         ($r.Out -notmatch "$($shaOld.Substring(0, 7))|$($shaNew.Substring(0, 7))")
