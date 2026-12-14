@@ -83,10 +83,12 @@ Assert 'no skill file calls python3' (-not ($allText -match '\bpython3\b'))
 Assert 'skill documents carry no build-history notes' (-not ($allText -match '\b20\d\d-\d\d-\d\d\b|\(실측|실측\)|쓰던 때|섞여 있던'))
 
 # AX 팀 요청은 모두 AX 지원 문의 화면으로 안내한다. 메일로 보내는 길은 없다.
-Assert 'SKILL.md sends AX-team requests to the inquiry screen' ($text -match [regex]::Escape('`http://192.7.9.45/ax/`'))
+Assert 'SKILL.md sends AX-team requests to the inquiry screen' ($text -match [regex]::Escape('`https://115.71.30.60/ax/`'))
+# 배포는 새 AX 서버로 간다. 임시 서버 주소(Jenkins 9090·문의 화면·대시보드)를 안내하지 않는다.
+Assert 'no skill file points at the temp server' (-not ($allText -match '192\.7\.9\.45'))
 # /ax/inquiry 는 관리자 메뉴에만 있는 주소라 일반 담당자에게는 「없는 주소」가 나온다.
-Assert 'no skill file sends people to the admin-only inquiry address' (-not ($allText -match [regex]::Escape('192.7.9.45/ax/inquiry')))
-foreach ($kind in @('스케줄 등록', '게이트웨이 등록')) {
+Assert 'no skill file sends people to the admin-only inquiry address' (-not ($allText -match [regex]::Escape('/ax/inquiry')))
+foreach ($kind in @('배포', '스케줄 등록', '게이트웨이 등록')) {
     Assert "$kind goes to the infra inquiry type" ($text -match "(?m)^\| $kind \|.*「제공 인프라」 유형")
 }
 Assert 'no skill file mails AX-team requests' (-not ($allText -match '메일|request-ax|outlook-email|SMTP'))
