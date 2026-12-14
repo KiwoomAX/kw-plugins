@@ -2261,7 +2261,7 @@ Check '단계가 성공하면 확인값을 삭제한다' { $r.State -notmatch 's
 # 다시 호출하지 않는다.
 Check '제한 시간에 중단된 단계도 확인값을 적는다' { $hangRun.State -match '(?m)^stuck-step1=' }
 # 시간이 모자라 시작하지 못한 호출은 실패로 적지 않는다. 원인이 앞 단계에 있다.
-$r = Invoke-SyncScenario -Budget 9 -Sleep 7 -Steps '1,2'
+$r = Invoke-SyncScenario -Budget 30 -Sleep 22 -Steps '1,2'
 Check '시작하지 못해 미룬 단계는 확인값을 적지 않는다' { ($r.Out -match '단계 2 는 다음 세션으로 미뤘습니다') -and ($r.State -notmatch 'stuck-step') }
 # 권장은 플러그인마다 한 번이다. 하나가 실패해도 성공한 것은 기록되고, 실패한 것만 다시 해 본다.
 $r = Invoke-SyncScenario -NoRanOnce -Steps '2' -InstallFail 'playwright@claude-plugins-official'
