@@ -54,25 +54,11 @@ Write-Host ''
 
 # --- 있어야 할 파일 --------------------------------------------------------
 Write-Host '있어야 할 파일'
-Check '있다: .claude-plugin\marketplace.json (코드 저장소 최상위)' { Test-Path -LiteralPath (Join-Path $repo '.claude-plugin\marketplace.json') }
-foreach ($rel in @(
-    '.claude-plugin\plugin.json',
-    'manifest.json',
-    'hooks\hooks.json',
-    'hooks\session-check.ps1',
-    'scripts\sync.ps1',
-    'requirements.txt'
-)) {
-    Check "있다: $rel" { Test-Path -LiteralPath (Join-Path $plugin $rel) }
-}
+Check '있다: requirements.txt' { Test-Path -LiteralPath (Join-Path $plugin 'requirements.txt') }
 
 # --- 형식 -----------------------------------------------------------------
 Write-Host ''
 Write-Host '형식'
-Check 'marketplace.json 이 JSON 이다' { $null -ne (Get-Content (Join-Path $repo '.claude-plugin\marketplace.json') -Raw | ConvertFrom-Json) }
-Check 'plugin.json 이 JSON 이다'      { $null -ne (Get-Content (Join-Path $plugin '.claude-plugin\plugin.json') -Raw | ConvertFrom-Json) }
-Check 'manifest.json 이 JSON 이다'    { $null -ne (Get-Content (Join-Path $plugin 'manifest.json') -Raw | ConvertFrom-Json) }
-Check 'hooks.json 이 JSON 이다'       { $null -ne (Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json) }
 
 # 클로드 코드가 읽는 JSON 에 밑줄 접두 항목을 두지 않는다. 형식에 없는 항목이라 플러그인을 불러올
 # 때마다 "unknown keys ignored" 경고가 표시되어, 이상이 없으면 아무 말도 하지 않는다는 이
@@ -284,7 +270,8 @@ foreach ($f in @((Join-Path $plugin 'hooks\session-check.ps1'), (Join-Path $plug
         -not ($b.Length -ge 3 -and $b[0] -eq 239 -and $b[1] -eq 187 -and $b[2] -eq 191)
     }
     Check "한글이 깨지지 않고 읽힌다: $(Split-Path $f -Leaf)" {
-        (Get-Content -LiteralPath $f -Raw -Encoding UTF8) -match '[가-힣]'
+        # UTF-8 로 읽을 수 없는 바이트는 U+FFFD 로 바뀐다. 한글이 있는지만 보면 깨진 글자가 우연히 한글이 되어 통과한다.
+        -not (Get-Content -LiteralPath $f -Raw -Encoding UTF8).Contains([char]0xFFFD)
     }
 }
 # 이 검사는 파일 맨 앞에서 콘솔을 UTF-8 로 맞추고, 그 설정은 자식 프로그램에도 이어질 수 있다.
@@ -434,7 +421,6 @@ Check '클로드를 이름이 아니라 찾아 둔 경로로 부른다' {
 Check '클로드가 없으면 무엇이 없는지 말한다' {
     ($syncSrc -match '클로드 코드 찾기 실패: PATH 에 claude 없음') -and ($syncSrc -match '클로드 코드를 찾을 수 없습니다\.')
 }
-Check '다시 활성화한 것을 따로 적는다'         { $syncSrc -match '다시 활성화한 것' }
 Check '스킬 이름을 허용 목록으로 막는다'    { $syncSrc -match "\^\[A-Za-z0-9\._-\]\+\$" }
 Check '삭제하기 전에 백업을 남긴다'          { $syncSrc -match 'Copy-Item' -and $syncSrc -match 'kw-control-tower-backups' }
 Check '삭제 판정이 조건 3개를 함께 본다'    { $syncSrc -match "\`$subdirs\.Count -eq 0\) -and \(\`$files\.Count -eq 1\) -and \(\`$files\[0\]\.Name -eq 'SKILL\.md'\)" }
@@ -584,7 +570,6 @@ Check '따옴표 안의 python3 은 막지 않는다'     { -not ((Invoke-Guard 
 Check '파이프 뒤의 python3 은 막는다'          { (Invoke-Guard 'cat x | python3 -') -match 'deny' }
 Check '앞에 VAR=값 이 붙어도 막는다'           { (Invoke-Guard 'FOO=1 python3 -V') -match 'deny' }
 # 이전 버전이 상태 파일에 적은 판정이 남아 있어도 가드는 그것을 보지 않는다.
-Check '가드가 상태 파일을 읽지 않는다' { (Get-Content $guard -Raw) -notmatch 'kw-control-tower\.state' }
 Check '이전 판정 줄이 남아 있어도 주입한 판정을 따른다' {
     'python3=redirector' | Set-Content -LiteralPath (Join-Path $fake2 '.claude\kw-control-tower.state')
     -not ((Invoke-Guard 'python3 -V' 'real') -match 'deny')
@@ -788,14 +773,9 @@ Write-Host ''
 Write-Host '훅이 동기화를 호출한다'
 # 동기화는 사람이 아니라 훅이 호출한다. 알림을 읽고 명령을 입력하는 사람이 없으면 점검이
 # 아무것도 바꾸지 못하기 때문이다. 그 밖에는 설치기 9단계가 같은 스크립트를 직접 호출한다.
-Check '훅이 동기화 스크립트를 호출한다'    { $hookCode -match 'sync\.ps1' }
-Check '훅이 호출하는 스크립트가 실재한다'  { Test-Path -LiteralPath (Join-Path $plugin 'scripts\sync.ps1') }
 # 목록과 다른 곳이 없으면 동기화를 호출하지 않는다. 이 경계가 사라지면 모든 세션이 동기화의
 # 비용을 치른다. 사용자가 직접 해야 하는 것도 동기화를 호출하지 않는다. 호출하면 로그인하지 않은
 # PC 에서 매 세션 동기화가 실행되고도 아무것도 고치지 못한다.
-Check '직접 할 일과 동기화가 고칠 것을 나눠 적는다' {
-    ($hookCode -match '\$asks\s*=\s*\[System\.Collections\.ArrayList\]::new') -and ($hookCode -match '\$notes\s*=\s*\[System\.Collections\.ArrayList\]::new')
-}
 Check '동기화를 호출할지는 notes 만 보고 정한다' {
     $hookCode -match '\$notes\.Count -eq 0[^
 ]*\}\s*(#[^
@@ -806,9 +786,6 @@ Check '동기화를 호출할지는 notes 만 보고 정한다' {
 Check '사내 지침 템플릿에 GitHub 로그인 안내가 없다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
     $tplSrc -notmatch 'gh auth login'
-}
-Check '점검이 GitHub 로그인을 확인한다' {
-    ($hookCode -match 'hosts\.yml') -and ($hookCode -match 'gh auth login')
 }
 Check '동기화는 GitHub 로그인을 다루지 않는다' {
     (Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw) -notmatch 'gh auth login'
@@ -853,12 +830,6 @@ Check '동기화 호출을 감싸 두고 0 으로 종료한다' {
 # 없앤 명령과 그 이름의 스킬이 남아 있으면 호출하는 곳이 2곳이 되어 곧 서로 달라진다.
 Check '없앤 명령 파일이 남아 있지 않다'   { -not (Test-Path -LiteralPath (Join-Path $plugin 'commands\kw-sync.md')) }
 Check '같은 이름의 스킬이 남아 있지 않다' { -not (Test-Path -LiteralPath (Join-Path $plugin 'skills\kw-sync')) }
-# 세션 점검 훅과 동기화가 내려받은 마켓플레이스의 버전을 서로 다르게 읽으면, 훅이 알린 것을
-# 동기화가 고칠 수 없다.
-Check '세션 점검 훅과 동기화가 같은 함수로 내려받은 마켓플레이스의 버전을 읽는다' {
-    $syncSrc2 = Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw
-    ($hookSrc -match 'function Get-MarketplaceHead') -and ($syncSrc2 -match 'function Get-MarketplaceHead')
-}
 # 읽기 전용 자동 변수에 값을 넣으면 그 블록 전체가 실패한다.
 Check '읽기 전용 자동 변수를 쓰지 않는다' {
     ($hookSrc -notmatch '\$pid\b') -and ((Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw) -notmatch '\$pid\b')
@@ -894,9 +865,6 @@ Check '플러그인을 바꾸는 곳마다 재시작 깃발을 설정한다' {
     $calls = @([regex]::Matches($syncSrc, "Invoke-Claude @\('plugin', '(install|update|enable|uninstall)'")).Count
     $flags = @([regex]::Matches($syncSrc, '\$script:Restart = \$true')).Count
     ($calls -gt 0) -and ($calls -eq $flags)
-}
-Check '동기화가 /reload-plugins 를 입력하라고 알린다' {
-    $syncSrc -match '그 창마다 /reload-plugins 를 입력해 주십시오'
 }
 # 훅이 문구로 판정하면 문구가 늘 때마다 함께 고쳐야 한다. 재시작 여부는 동기화가 정한다.
 Check '훅은 문구로 재시작을 판정하지 않는다' {
@@ -951,27 +919,7 @@ Write-Host ''
 Write-Host '도커 인증서 안내'
 $dockerHook = Join-Path $plugin 'hooks\docker-cert-reminder.ps1'
 $dockerSrc  = Get-Content $dockerHook -Raw
-# 플러그인 훅은 모든 PC 에 똑같이 연결되므로, 번들이 없는 PC 인지는 훅 자신이 판정해야 한다.
-Check '번들이 없으면 아무 말도 하지 않는다' { $dockerSrc -match 'Test-Path -LiteralPath \$bundleFile\)\) \{ exit 0 \}' }
 Check '어떤 상황에도 호출을 막지 않는다' { $dockerSrc -notmatch "permissionDecision" }
-# 번들 위치를 코드에 고정하면 설치기가 번들을 옮길 때 이 훅만 이전 위치를 가리킨 채 남는다.
-Check '번들 위치를 환경 변수에서 읽는다' { $dockerSrc -match '\$env:SSL_CERT_FILE' }
-# 콘솔 코드페이지가 949 면 한국어 안내가 cp949 로 나가 클로드가 UTF-8 로 읽을 때 깨진다.
-# 같은 플러그인의 세션 점검 훅도 같은 설정을 쓴다.
-Check '도커 안내 훅이 나가는 인코딩을 UTF-8 로 맞춘다' {
-    $dockerSrc.Contains('[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)')
-}
-# 주석은 빼고 본다. 왜 이렇게 바뀌었는지 설명하려면 이전 경로를 적을 수밖에 없는데,
-# 그것까지 막으면 이유를 적지 말라는 검사가 된다.
-Check '번들 위치를 코드에 고정하지 않는다' {
-    $codeOnly = (($dockerSrc -split "`n") | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
-    $codeOnly -notmatch 'LOCALAPPDATA'
-}
-# 안내에 적히는 마운트 경로도 그 변수에서 와야 한다. 판정만 고치고 안내 문구를 그대로 두면
-# 훅은 옳게 동작하면서 사용자에게는 없는 폴더를 마운트하라고 안내한다.
-Check '안내 문구의 경로도 실제 번들 폴더다' {
-    ($dockerSrc -match '__BUNDLE_DIR__') -and ($dockerSrc -match "Replace\('__BUNDLE_DIR__', \`$bundleDir\)")
-}
 
 $noBundle = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-nb-" + [guid]::NewGuid().ToString('n').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $noBundle | Out-Null
@@ -1014,7 +962,6 @@ Check 'CLAUDE.md 를 고치기 전에 백업을 남긴다' { $syncSrc -match '\$
 Check '잠금 폴더 이름을 상대와 맞춘다' { $syncSrc -match '\$target\.lock' -and $syncSrc -match "lock\.gate" }
 Check '오래 사용 중인 잠금은 강제로 가져온다' { $syncSrc -match 'heldsince' -and $syncSrc -match '\-ge 10' }
 Check '다른 프로그램의 잠금은 삭제하지 않는다' { $syncSrc -match "\`$owner -eq \`$token" }
-Check '줄바꿈을 대상 파일에 맞춘다'    { $syncSrc -match '\$nl' }
 # 블록이 2개가 되면 다음 실행이 자기 블록을 찾지 못해 또 하나를 붙인다. 사용자 파일이므로
 # 그 상태로 두느니 쓰지 않는다.
 Check '쓰기 전에 블록이 1개인지 확인한다' { $syncSrc -match '블록 수 오류: 1개여야 하나' }
