@@ -149,9 +149,13 @@ $gi = $hookCode.IndexOf($guard)
 $hookDetect = if ($gi -ge 0) { $hookCode.Substring(0, $gi) } else { $hookCode }
 Check '점검과 동기화를 구분하는 경계가 있다' { $gi -ge 0 }
 
-Check '세션 점검 훅이 하나뿐이다' {
+# 시점마다 따로 등록하지만 같은 파일이고, 한 시점에는 하나만 실행된다.
+Check '세션이 시작하는 시점마다 세션 점검 훅 하나만 실행된다' {
     $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
-    @($j.hooks.SessionStart).Count -eq 1 -and @($j.hooks.SessionStart[0].hooks).Count -eq 1
+    $all = @($j.hooks.SessionStart | ForEach-Object { $_.hooks })
+    $when = @($j.hooks.SessionStart | ForEach-Object { $_.matcher -split '\|' })
+    ($all.Count -eq @($j.hooks.SessionStart).Count) -and (@($when | Select-Object -Unique).Count -eq $when.Count) -and
+        (@($all | Where-Object { $_.args -notcontains '${CLAUDE_PLUGIN_ROOT}/hooks/session-check.ps1' }).Count -eq 0)
 }
 Check '훅을 pwsh 로 실행한다' {
     $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
@@ -189,8 +193,8 @@ foreach ($m in @('WebFetch', 'mcp__plugin_playwright_playwright__browser_navigat
     }
 }
 # 점검이 외부 프로그램을 호출하면 목록과 다른 곳이 없는 세션까지 그 비용을 치른다. 동기화를
-# 호출하는 것은 이 검사 뒤의 코드이고, 목록과 다른 곳이 있는 세션에서만 실행된다. 승인된 것은
-# 최신 버전을 확인하는 curl.exe 하나다. 그 밖의 것이 보이면 실패가 아니라 사용자에게 물을 것이다.
+# 호출하는 것은 이 검사 뒤의 코드이고, 목록과 다른 곳이 있는 세션에서만 실행된다. 승인된 것은 최신 버전을
+# 확인하는 curl.exe 와 git ls-remote(2026-12-14 사용자 승인)다. 그 밖의 것이 보이면 실패가 아니라 사용자에게 물을 것이다.
 Ask '점검의 외부 프로그램이 승인된 curl.exe 뿐이다' {
     # & 뒤가 변수나 괄호면 스크립트 블록 호출이라 뺀다. 이름으로 부르는 것만 프로그램이다.
     $calls = @([regex]::Matches($hookDetect, '(?m)^[^#\r\n]*?&\s*([A-Za-z][\w.\-]*)') | ForEach-Object { $_.Groups[1].Value })
@@ -198,6 +202,11 @@ Ask '점검의 외부 프로그램이 승인된 curl.exe 뿐이다' {
     ($hookDetect -notmatch 'Start-Process') -and
     ($hookDetect -notmatch '(?m)^\s*(&\s*)?claude\s+plugin') -and
     ($hookDetect -notmatch 'Get-FileHash')
+}
+Ask '점검이 불러오는 업데이트 함수의 외부 프로그램이 승인된 git ls-remote 뿐이다' {
+    $lib = Get-CodeOnly (Get-Content (Join-Path $plugin 'scripts\plugin-updates.ps1') -Raw)
+    (@([regex]::Matches($lib, 'ProcessStartInfo\]::new\(([^)]*)\)') | ForEach-Object { $_.Groups[1].Value }) -join ',') -eq "'git'" -and
+    ($lib -match "@\('ls-remote', \`$Target\.Url") -and ($lib -notmatch '(?m)^[^#\r\n]*?&\s*[A-Za-z]') -and ($lib -notmatch 'Start-Process|Invoke-WebRequest|Invoke-RestMethod')
 }
 # 점검이 사용하는 네트워크는 최신 버전을 확인하는 요청 하나뿐이다. REST API 는 IP 하나에
 # 시간당 60회라 사내 PC 들이 나눠 쓰면 금방 소진된다. 새 호출이 보이면 사용자에게 물을 것이다.
@@ -900,7 +909,7 @@ Check '플러그인을 바꾸는 곳마다 재시작 깃발을 설정한다' {
     ($calls -gt 0) -and ($calls -eq $flags)
 }
 Check '동기화가 /reload-plugins 를 입력하라고 알린다' {
-    $syncSrc -match '/reload-plugins 를 입력하면 새 버전이 적용됩니다'
+    $syncSrc -match '그 창마다 /reload-plugins 를 입력해 주십시오'
 }
 # 훅이 문구로 판정하면 문구가 늘 때마다 함께 고쳐야 한다. 재시작 여부는 동기화가 정한다.
 Check '훅은 문구로 재시작을 판정하지 않는다' {
@@ -1256,14 +1265,12 @@ Check 'GitHub 주소를 source 에서 만들고 ref 가 있어도 만든다' {
         ((Get-RemoteUrl ([pscustomobject]@{ source = 'github'; repo = 'a/b'; ref = 'v1' })) -eq 'https://github.com/a/b.git')
     }
 }
-# 재시작 안내의 첫 줄은 disciplined-coder 와 같은 형식이다. 훅이 클로드에게 주는 지시도
-# 같은 문구를 찾으라고 하므로, 한쪽만 바뀌면 클로드가 재시작을 요청하지 않는다.
-Check '재시작 안내가 합의한 형식이고 commit 번호를 잘라 적지 않는다' {
-    ($syncCode -match "'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.'") -and
-    ($hookCode -match "'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.'") -and
+# 안내는 disciplined-coder 와 같은 문구다. 훅은 동기화가 내는 표시 줄로만 안내할지 정하므로 두 파일의 글자가 같아야 한다.
+Check '업데이트 안내가 합의한 형식이고 commit 번호를 잘라 적지 않는다' {
+    ($syncCode -match ': 버전이 바뀌었습니다\. ') -and ($hookCode -match "'/reload-plugins 를 입력해 주십시오\.'") -and
+    ($syncCode -match "'@@reload-plugins@@'") -and ($hookCode -match "'@@reload-plugins@@'") -and
     ($syncCode -match "'kw-control-tower: 플러그인 버전 알림'") -and
-    ($syncCode -match '  - kw-plugins : ') -and ($hookCode -match '  - kw-plugins : ') -and
-    ("$syncCode$hookCode" -notmatch 'Substring\(0, 7\)')
+    ("$syncCode$hookCode" -notmatch 'kw-plugins : |Substring\(0, 7\)')
 }
 Check '동기화가 기록 파일을 삭제하지 않는다' {
     $syncCode -notmatch 'Remove-Item[^\r\n]*(seenPath|statePath|kw-control-tower\.(seen|state))'
@@ -1463,13 +1470,13 @@ $today = Get-Date -Format 'yyyy-MM-dd'
 Check '그날 3번 실패했으면 동기화를 호출하지 않고 버전 한 줄과 명령을 알린다' {
     $o = Invoke-Scenario -Installed $shaOld -Version '0.1.0' -Released '0.2.0' -Remote $shaNew -State "updateFails=$today;3"
     ($o -match '(?m)^kw-control-tower: 플러그인 버전 알림') -and ($o -match '오늘 업데이트가 막혀') -and ($o -notmatch $late) -and
-    ($o -match '(?m)^  - kw-plugins : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-control-tower$') -and
+    ($o -match '(?m)^  - kw-control-tower : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-control-tower$') -and
     ($o -match '(?m)^\s+claude plugin update kw-control-tower@kiwoom-ax') -and ($o -notmatch $shaOld.Substring(0, 7))
 }
 Check '그날 보류이면 마켓플레이스 차이와 등록 차이도 요청하지 않는다' {
     $a = Invoke-Scenario -Installed $shaOld -Remote $shaNew -Clone $shaOld -State "updateFails=$today;3"
     $b = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Source $noRef -State "updateFails=$today;3"
-    $want = '(?s)오늘 업데이트가 막혀.*  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다\..*claude plugin marketplace update kiwoom-ax'
+    $want = '(?s)오늘 업데이트가 막혀.*  - kw-control-tower : GitHub 에 새 릴리즈가 있지만 받지 못했습니다\..*claude plugin marketplace update kiwoom-ax'
     ($a -match $want) -and ($b -match $want) -and ("$a$b" -notmatch $mkLate) -and ("$a$b" -notmatch $refLate)
 }
 Check '그날 보류여도 업데이트할 것이 없으면 버전 알림을 내지 않는다' {
@@ -1501,20 +1508,20 @@ Check '같은 릴리즈로 실패한 기록이 있어도 다시 시도한다' {
 Check '자동 업데이트가 업데이트한 우리 플러그인을 알리지 않는다' {
     $a = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Seen 'kw-control-tower@kiwoom-ax=c875eb136526' -Leaf '811b47e87fec'
     $b = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Seen 'kw-control-tower@kiwoom-ax=c875eb136526' -Leaf 'c875eb136526'
-    ("$a$b" -notmatch '플러그인 버전 알림') -and ("$a$b" -notmatch '새 버전이 적용됩니다') -and ("$a$b" -notmatch 'kw-plugins : ')
+    ("$a$b" -notmatch '플러그인 버전 알림') -and ("$a$b" -notmatch 'reload-plugins') -and ("$a$b" -notmatch '버전이 바뀌었습니다')
 }
 Check '다른 플러그인이 업데이트된 것을 알리지 않는다' {
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Other 'bbbbbbbbbbbb' -OtherUpdated '2999-01-01T00:00:00Z' `
             -Seen "kw-control-tower@kiwoom-ax=811b47e87fec`nother@elsewhere=aaaaaaaaaaaa"
-    ($o -notmatch 'other@elsewhere') -and ($o -notmatch '새 버전이 적용됩니다')
+    ($o -notmatch 'other@elsewhere') -and ($o -notmatch 'reload-plugins')
 }
 # 세션 점검 훅의 알림은 짧게 둔다(2026-09-29 사용자 결정). 로그인 안내는 한 줄이고 동기화를
 # 호출하지 않는다. 동기화를 호출하면 목록과 다른 곳의 나열과 진행 출력 대신 동기화의 짧은 결과만 붙인다.
 $syncStub = @'
 param([switch]$Brief, [switch]$WhatIfOnly, [string]$Steps, [int]$BudgetSeconds)
 if ($Brief) {
-    Write-Host 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.'
-    Write-Host '  - kw-plugins : 0.1.0 → 0.2.0'
+    Write-Host 'kw-control-tower: 버전이 바뀌었습니다. 0.1.0 → 0.2.0'
+    Write-Host '@@reload-plugins@@'
 } else { Write-Host '1. 마켓플레이스를 등록하고 최신 버전으로 업데이트합니다.' }
 '@
 Check '로그인하지 않은 PC 에는 로그인 안내를 한 줄로 알린다' {
@@ -1574,12 +1581,12 @@ Check '승인한 명의면 요일과 상관없이 보호 규칙을 주지 않는
 function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir, [string]$Entry = 'cli') {
     $oldEntry = $env:CLAUDE_CODE_ENTRYPOINT
     $env:CLAUDE_CODE_ENTRYPOINT = $Entry
-    $fn = [regex]::Match($hookSrc, '(?s)function Send-Hook \{.*?\n\}').Value
+    $fn = Get-Fn $hookSrc @('Get-Prop', 'Get-JsonOption', 'Send-Hook')
     $rulesLib = Join-Path $plugin 'scripts\claude-md-rules.ps1'
     try { & {
         $say = New-Object System.Collections.ArrayList; foreach ($s in $Screen) { [void]$say.Add($s) }
         $quietRules = New-Object System.Collections.ArrayList; foreach ($r in $Rules) { [void]$quietRules.Add($r) }
-        $askHints = @(); $syncLog = $null; $restartLine = 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.'
+        $askHints = @(); $syncLog = $null; $reloadLine = '/reload-plugins 를 입력해 주십시오.'; $needReload = $false; $UpdateOnly = $false; $settings = $null
         $moveDir = $MoveDir
         . $rulesLib
         . ([scriptblock]::Create($fn))
@@ -1718,8 +1725,8 @@ Check '로그인 안내는 동기화를 호출하는 조건이 아니다' {
 }
 Check '동기화를 호출하면 짧은 결과만 붙이고 목록과 다른 곳의 나열과 진행 출력은 붙이지 않는다' {
     $o = Invoke-Scenario -Installed $shaOld -Released '0.2.0' -Remote $shaNew -Sync $syncStub
-    ($o -match '(?m)^kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.') -and
-        ($o -match 'kw-plugins : 0\.1\.0 → 0\.2\.0') -and
+    ($o -match '(?m)^kw-control-tower: 버전이 바뀌었습니다\. 0\.1\.0 → 0\.2\.0$') -and
+        ($o -match '/reload-plugins 를 입력해 주십시오\.\x1b\[0m$') -and ($o -notmatch '@@') -and
         ($o -notmatch $late) -and ($o -notmatch '사내 설정과 다릅니다') -and ($o -notmatch '마켓플레이스를 등록하고')
 }
 # 점검은 무엇이 다른지 안다. 그것을 전달하지 않으면 다른 곳 하나에 모든 단계가 실행된다.
@@ -2047,7 +2054,7 @@ $r = Invoke-SyncScenario -State "stuck-kiwoom-ax=$shaNew"
 Check '업데이트에 성공하면 설치된 버전이 릴리즈된 버전이 된다' { $r.Ver -eq '0.2.0' }
 Check '이전 버전이 적은 마켓플레이스 실패 기록을 삭제한다' { $r.State -notmatch 'stuck-kiwoom-ax' }
 Check '업데이트에 성공하면 /reload-plugins 와 이전 버전 → 새 버전을 안내한다' {
-    ($r.Out -match '(?m)^kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다\. 다시 켜지 않아도 됩니다\.') -and ($r.Out -match '(?m)^  - kw-plugins : 0\.1\.0 → 0\.2\.0\s*$')
+    ($r.Out -match '(?m)^kw-control-tower: 버전이 바뀌었습니다\. 0\.1\.0 → 0\.2\.0\s*$') -and ($r.Out.TrimEnd() -match '/reload-plugins 를 입력해 주십시오\.$')
 }
 $r = Invoke-SyncScenario -Steps '1,2' -NewGuide '새 지침'
 Check '업데이트에 성공하면 같은 실행에서 새 버전의 사내 지침을 복사한다' { ($r.Ver -eq '0.2.0') -and ($r.Guide -ceq '새 지침') -and ($r.Code -eq 0) }
@@ -2229,11 +2236,11 @@ Check '브랜치를 지정할 수 없는 등록은 고치지 않고 실패로 �
 $r = Invoke-SyncScenario -Steps '2' -Released 'mixed'
 Check '릴리즈된 버전을 읽지 못하면 업데이트하지 않는다' { $r.Calls -notmatch 'plugin update' }
 $r = Invoke-SyncScenario -Up 'noop'
-Check '업데이트 명령이 성공해도 버전이 그대로면 실패로 적는다' { ($r.Code -eq 1) -and ($r.Out -match '업데이트에 실패했습니다: ') -and ($r.Out -notmatch '새 버전이 적용됩니다') }
+Check '업데이트 명령이 성공해도 버전이 그대로면 실패로 적는다' { ($r.Code -eq 1) -and ($r.Out -match '업데이트에 실패했습니다: ') -and ($r.Out -notmatch 'reload-plugins') }
 $r = Invoke-SyncScenario -UpPartial 'kw-devops@kiwoom-ax'
-Check '일부 플러그인만 실패하면 그 플러그인만 실패로 적는다' { $r.Out -match '(?m)^  - kw-plugins : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-devops\s*$' }
+Check '일부 플러그인만 실패하면 그 플러그인만 실패로 적는다' { $r.Out -match '(?m)^  - kw-control-tower : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-devops\s*$' }
 $r = Invoke-SyncScenario -OldVersion $shaOld.Substring(0, 12)
-Check '버전을 쓰기 전의 commit 번호에서 올라가면 이전 버전으로 적는다' { $r.Out -match '(?m)^  - kw-plugins : 이전 버전 → 0\.2\.0\s*$' }
+Check '버전을 쓰기 전의 commit 번호에서 올라가면 이전 버전으로 적는다' { $r.Out -match '(?m)^kw-control-tower: 버전이 바뀌었습니다\. 이전 버전 → 0\.2\.0\s*$' }
 $r = Invoke-SyncScenario -Steps '1' -State 'stuck-step1=00000000000000000000000000000000'
 Check '단계가 성공하면 확인값을 삭제한다' { $r.State -notmatch 'stuck-step1' }
 # 매번 제한 시간을 넘기는 단계를 클로드 코드를 시작할 때마다 다시 실행하지 않게, 중단된 단계도 그날은
@@ -2278,13 +2285,13 @@ Check '제한 시간에 중단된 실행도 잠금을 삭제한다' { -not $r.Lo
 $r = Invoke-SyncScenario -Up 'fail'
 Check 'plugin update 가 실패해도 마켓플레이스 실패 기록을 남기지 않는다' { $r.State -notmatch 'stuck-kiwoom-ax' }
 Check 'plugin update 가 실패하면 재시작 대신 버전 알림과 명령을 낸다' {
-    ($r.Out -notmatch '/reload-plugins 를 입력하면 새 버전이 적용됩니다') -and ($r.Out -match '(?m)^kw-control-tower: 플러그인 버전 알림') -and
-    ($r.Out -match 'kw-plugins : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: .*kw-control-tower') -and ($r.Out -match '(?m)^\s+claude plugin update kw-control-tower@kiwoom-ax')
+    ($r.Out -notmatch 'reload-plugins') -and ($r.Out -match '(?m)^kw-control-tower: 플러그인 버전 알림') -and
+    ($r.Out -match 'kw-control-tower : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: .*kw-control-tower') -and ($r.Out -match '(?m)^\s+claude plugin update kw-control-tower@kiwoom-ax')
 }
 
 $r = Invoke-SyncScenario -Mk 'fail'
 Check '마켓플레이스를 업데이트하지 못하면 새 릴리즈를 받지 못했다고 알리고 실패 횟수를 센다' {
-    ($r.Out -match '(?m)^  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다\.\s*$') -and
+    ($r.Out -match '(?m)^  - kw-control-tower : GitHub 에 새 릴리즈가 있지만 받지 못했습니다\.\s*$') -and
     ($r.Out -match '(?m)^\s+claude plugin marketplace update kiwoom-ax') -and ($r.Out -notmatch '(?m)^\s+claude plugin update ') -and
     ($r.State -match "(?m)^updateFails=$(Get-Date -Format 'yyyy-MM-dd');1\s*$") -and ($r.Code -eq 1)
 }
@@ -2292,11 +2299,10 @@ Check '마켓플레이스를 업데이트하지 못하면 새 릴리즈를 받�
 # 세션 점검 훅은 동기화를 -Brief 로 호출한다. 진행 출력은 기록 파일로 가고 화면에는 재시작
 # 안내와 업데이트한 플러그인 한 줄씩만 남는다.
 $r = Invoke-SyncScenario -Brief
-Check '짧게 부르면 재시작 안내 아래 한 일을 한 줄씩만 낸다' {
-    $lines = @($r.Out -split "`n" | Where-Object { $_.Trim() })
-    ($lines[0] -eq 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.') -and
-        (@($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^  - ' }).Count -eq 0) -and
-        (@($lines | Where-Object { $_ -match '^  - kw-plugins : 0\.1\.0 → 0\.2\.0\s*$' }).Count -eq 1) -and
+Check '짧게 부르면 버전 한 줄과 한 일을 내고 맨 끝에 표시 줄을 낸다' {
+    $lines = @($r.Out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    ($lines[0] -eq 'kw-control-tower: 버전이 바뀌었습니다. 0.1.0 → 0.2.0') -and ($lines[-1] -eq '@@reload-plugins@@') -and
+        (@($lines | Where-Object { $_ -match '버전이 바뀌었습니다|@@' }).Count -eq 2) -and
         ($r.Out -notmatch "$($shaOld.Substring(0, 7))|$($shaNew.Substring(0, 7))")
 }
 Check '짧게 부르면 진행 출력을 기록 파일에 남긴다' {
@@ -2306,7 +2312,7 @@ $r = Invoke-SyncScenario -Brief -Up 'fail'
 Check '짧게 불러도 업데이트 실패는 명령과 함께 한 번만 알린다' {
     ($r.Out -match '(?m)^kw-control-tower: 플러그인 버전 알림') -and
         ($r.Out -match '(?m)^\s+claude plugin update kw-control-tower@kiwoom-ax') -and
-        (([regex]::Matches($r.Out, '(?m)^  - kw-plugins : ')).Count -eq 1) -and ($r.Out -notmatch '마켓플레이스를 등록하고')
+        (([regex]::Matches($r.Out, '(?m)^  - kw-control-tower : ')).Count -eq 1) -and ($r.Out -notmatch '마켓플레이스를 등록하고')
 }
 # 업데이트는 세션마다 시도하되 하루 3번 실패하거나 제한 시간에 막히면 다음 날로 미룬다(2026-10-12 사용자 결정).
 $today = Get-Date -Format 'yyyy-MM-dd'
@@ -2551,20 +2557,20 @@ Check '세션 점검 훅의 제한 시간이 동기화를 끝낼 만큼이다' {
 Check '훅이 동기화에 훅의 제한 시간보다 짧은 제한 시간을 전달한다' {
     $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
     $m = [regex]::Match($hookCode, '-BudgetSeconds (\d+)')
-    $m.Success -and ([int]$m.Groups[1].Value -lt $j.hooks.SessionStart[0].hooks[0].timeout)
+    $m.Success -and (@($j.hooks.SessionStart | Where-Object { [int]$m.Groups[1].Value -ge $_.hooks[0].timeout }).Count -eq 0)
 }
 # 중단된 claude 가 표준입력을 기다리지 않게 바로 닫는다.
 Check '동기화가 claude 의 표준입력을 바로 닫는다' { $syncSrc -match '\$p\.StandardInput\.Close\(\)' }
-# 설치와 업데이트는 클로드 코드를 재시작해야 적용되므로 /clear 나 resume 에서 다시 동기화해도 이 세션에는
-# 적용되지 않는다. 시작할 때만 실행한다.
-Check '세션 점검 훅은 클로드 코드를 시작할 때만 실행된다' {
+# 새 세션에서만 기다린다. 리쥼, 클리어, 컴팩트는 백그라운드로 업데이트만 확인한다(2026-12-14 사용자 결정).
+Check '사용자를 기다리게 하는 세션 점검 훅은 새 세션에서만 실행된다' {
     $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
-    (@($j.hooks.SessionStart).Count -eq 1) -and ($j.hooks.SessionStart[0].matcher -eq 'startup')
+    $wait = @($j.hooks.SessionStart | Where-Object { $_.hooks[0].async -ne $true })
+    ($wait.Count -eq 1) -and ($wait[0].matcher -eq 'startup')
 }
 # 훅 출력은 훅이 끝난 뒤에 한 번에 보인다. 동기화 전에 "기다려 달라" 고 적어도 동기화가 끝난
 # 뒤에야 읽히므로, 대신 동기화의 결과가 출력에 포함되는지를 본다.
 Check '동기화의 출력을 훅 출력에 포함한다' {
-    $hookCode -match 'foreach \(\$line in \$out\) \{ \[void\]\$say\.Add'
+    $hookCode -match 'foreach \(\$line in \$out\) \{.*\[void\]\$say\.Add\("\$line"\)'
 }
 # 상태를 마지막에 한 번만 적으면 제한 시간에 막혀 중단된 실행이 아무것도 하지 않은 것으로 남아,
 # 다음 세션이 처음부터 다시 실행하고 그것이 끝없이 되풀이된다. 단계는 저마다 독립이고 여러 번

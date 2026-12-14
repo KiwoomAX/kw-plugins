@@ -14,7 +14,10 @@ param(
     # 세션 점검 훅이 목록과 다른 곳이 있는 단계 번호를 쉼표로 구분해 전달한다. 전달하지 않으면(설치기) 모두 실행한다.
     [string]$Steps = '',
     # 세션 점검 훅이 전달하는 제한 시간이다. 0 이면 제한 시간이 없다(설치기).
-    [int]$BudgetSeconds = 0
+    [int]$BudgetSeconds = 0,
+    # 세션 점검 훅이 백그라운드로 업데이트만 할 때 지정한다. 플러그인을 설치하거나 다시 활성화하지 않고, 실패를 세지 않는다.
+    # 사용자가 모르는 사이에 하루 3번의 시도를 다 쓰지 않게 하기 위해서다.
+    [switch]$UpdateOnly
 )
 
 Set-StrictMode -Off
@@ -31,6 +34,8 @@ $script:Reenab   = New-Object System.Collections.ArrayList
 $script:Failed   = New-Object System.Collections.ArrayList
 $script:Moved    = New-Object System.Collections.ArrayList   # 릴리즈된 버전으로 업데이트한 플러그인과 이전 버전
 $script:UpdateFailed = New-Object System.Collections.ArrayList   # 업데이트 실패. Kind 가 plugin 이면 플러그인과 버전, marketplace 면 마켓플레이스 이름
+$script:OtherFailed = New-Object System.Collections.ArrayList   # 업데이트하지 못한 다른 마켓플레이스. kw-plugins 의 실패 횟수와 섞지 않는다
+$script:CallUntil = $null   # 단계 11 이 마켓플레이스 하나에 쓰는 제한 시각
 $script:RefFailed = $false   # 마켓플레이스 등록을 목록의 ref 로 바꾸지 못했으면 참
 $script:Log      = New-Object System.Collections.ArrayList   # -Brief 일 때 화면 대신 모은 진행 출력
 $script:Covered  = New-Object System.Collections.ArrayList   # 실패 가운데 다른 알림이 이미 말한 것
@@ -215,6 +220,7 @@ function Invoke-Claude {
     if ($WhatIfOnly) { Say "[미리보기] claude $($ClaudeArgs -join ' ')"; return $true }
     if (-not $script:ClaudeExe) { throw '클로드 코드 찾기 실패: PATH 에 claude 없음' }
     $left = Get-Remaining
+    if ($null -ne $script:CallUntil) { $left = [Math]::Min($left, [int][Math]::Floor(($script:CallUntil - (Get-Date)).TotalSeconds)) }
     if ($left -le 0) {
         # 시작하지 않은 호출은 미룬 것이다. 중단된 것으로 적으면 앞 단계 탓에 이 단계가 그날 보류된다.
         Say "제한 시간이 다 되어 실행하지 않았습니다: claude $($ClaudeArgs -join ' ')"
@@ -649,7 +655,7 @@ try {
     $installedOf = Get-Prop $installed 'plugins'
     $enabled     = Get-Prop $settings 'enabledPlugins'
 
-    foreach ($id in @($manifest.required)) {
+    foreach ($id in @(if (-not $UpdateOnly) { $manifest.required })) {
         $entry = Get-Prop $installedOf $id
         $onDisk = $false
         if ($null -ne $entry) {
@@ -694,7 +700,7 @@ try {
     # 나중에 제거해도 다시 설치하지 않는다. uninstall 은 흔적을 모두 삭제해 제거한 것과 처음 보는 것이
     # 구별되지 않으므로 이 기록이 유일한 근거다. 설치에 실패한 것만 다음에 다시 시도한다.
     $done = @(Get-SuggestedDone $state)
-    foreach ($id in @($manifest.suggested)) {
+    foreach ($id in @(if (-not $UpdateOnly) { $manifest.suggested })) {
         if ($done -contains $id) { continue }
         if ($null -ne (Get-Prop $installedOf $id)) { $done += $id; continue }
         if (Invoke-Claude @('plugin', 'install', $id) -Optional) {
@@ -1241,12 +1247,92 @@ try {
 } else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
 Save-State
 
+# ---------------------------------------------------------------- 단계 11
+# 세션 점검 훅이 전달한 마켓플레이스만 업데이트한다. kw-plugins 는 단계 1·2 가 다룬다. 시간이 모자라면 이 단계만
+# 다음 세션으로 밀리도록 맨 마지막에 둔다.
+function Get-InstalledVersion([string]$Id) {
+    try { return "$(Get-Prop (Get-UserEntry (Get-Prop (Read-Json (Join-Path $pluginsDir 'installed_plugins.json')) 'plugins') $Id) 'version')" } catch { return '' }
+}
+function Update-OtherMarketplace($T) {
+    # 마켓플레이스 하나와 거기서 설치한 플러그인을 업데이트한다. 명령이 성공했다는 출력이 아니라 폴더의 commit 번호와
+    # 설치 기록의 버전으로 확인하고, 모두 맞으면 참을 돌려준다.
+    $dir = Join-Path (Join-Path $pluginsDir 'marketplaces') $T.Name
+    $before = Get-MarketplaceHead $dir
+    if ($T.Switch) {
+        # 등록에 브랜치가 없고 GitHub 에 release_AX 가 있으면 등록에 적는다. 이어지는 명령이 폴더를 그 브랜치로 옮긴다.
+        $known = Read-Json $knownPath
+        $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
+        if (Set-SourceRef (Get-Prop $kr $T.Name) $T.Ref) { Save-Json $known $knownPath }
+        $settings = Read-Json $settingsPath
+        if (Set-SourceRef (Get-Prop (Get-Prop $settings 'extraKnownMarketplaces') $T.Name) $T.Ref) { Save-Json $settings $settingsPath }
+    }
+    $ok = Invoke-Claude @('plugin', 'marketplace', 'update', $T.Name) -Optional
+    $inUse = (-not $ok) -and (($script:LastOut -join "`n") -match 'because it is in use')
+    if ($inUse -or ($ok -and $T.Ref -and -not (Test-MarketplaceRef $T.Name $T.Ref))) { $ok = Update-CloneInPlace $T.Name $T.Ref }
+    if (-not $ok -or ($T.Ref -and -not (Test-MarketplaceRef $T.Name $T.Ref))) { return $false }
+    $done = $T.Sha
+    if (Test-Path -LiteralPath (Join-Path $dir '.git')) {
+        # 확인한 뒤 GitHub 에 commit 이 더 올라왔으면 폴더가 더 새것이다. 그대로 남아 있을 때만 실패다.
+        $head = Get-MarketplaceHead $dir
+        if (-not $head -or ($head -ne $T.Sha -and $head -eq $before)) { return $false }
+        $done = $head
+    }
+
+    $allOk = $true
+    foreach ($id in @($T.Ids)) {
+        $old = Get-InstalledVersion $id
+        $want = Get-ListedVersion $dir $id.Substring(0, $id.LastIndexOf('@'))
+        if ($want -and ($want -eq $old)) { continue }
+        # 적힌 버전이 더 낮으면 내리지 않는다.
+        if ($want -match '^\d+\.\d+\.\d+$' -and $old -match '^\d+\.\d+\.\d+$' -and [version]$want -lt [version]$old) { continue }
+        $ok = Invoke-Claude @('plugin', 'update', $id) -Optional
+        $new = Get-InstalledVersion $id
+        if ($want) {
+            $until = [datetime]::UtcNow.AddSeconds($(if ($ok) { 3 } else { 0 }))
+            while ($new -ne $want -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $new = Get-InstalledVersion $id }
+            $ok = ($new -eq $want)
+        }
+        if (-not $ok) { $allOk = $false }
+        if ($new -and $new -ne $old) {
+            $script:Restart = $true
+            [void]$script:Moved.Add(@{ Id = $id; Old = $old; New = $new; Other = $true })
+            Note "플러그인을 새 버전으로 업데이트했습니다: $id" -Moved
+        }
+    }
+    # 업데이트를 마친 commit 번호다. 세션 점검 훅이 GitHub 와 비교한다.
+    if ($allOk) { $state["synced-$($T.Name)"] = "$done;$(Get-Date -Format 'yyyy-MM-dd')" }
+    return $allOk
+}
+Show '11. 자동 업데이트가 켜진 다른 마켓플레이스를 업데이트합니다.'
+if (Want 11) {
+    . (Join-Path $root 'scripts\plugin-updates.ps1')
+    foreach ($t in @("$env:KWCT_UPDATES" | Where-Object { $_ } | ConvertFrom-Json)) {
+        if ($WhatIfOnly) { Say "$($t.Name) : 마켓플레이스와 플러그인을 업데이트합니다."; continue }
+        if ((Get-Remaining) -lt 5) { [void]$script:Deferred.Add(11); break }
+        # 멈춘 저장소 하나가 나머지 시간을 모두 쓰지 않게 한다.
+        $script:CallUntil = (Get-Date).AddSeconds(25)
+        $ok = $false
+        try { $ok = Update-OtherMarketplace $t } catch { Say "$($t.Name) : $($_.Exception.Message)" }
+        $script:CallUntil = $null
+        $key = "fails-$($t.Name)"
+        if ($ok) { $state.Remove($key); continue }
+        if (-not $UpdateOnly) {
+            $today = Get-Date -Format 'yyyy-MM-dd'
+            $day, $n = "$($state[$key])" -split ';'
+            $state[$key] = "$today;$(if ($day -eq $today) { [int]$n + 1 } else { 1 })"
+        }
+        [void]$script:OtherFailed.Add($t)
+        Fail '11' "플러그인을 업데이트하지 못했습니다: $($t.Ids -join ', ')" -Covered
+    }
+} else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
+Save-State
+
 # ---------------------------------------------------------------- 마무리
 # 실행한 단계마다 실패했거나 제한 시간을 초과해 중단되었으면 확인값을 적고, 끝까지 성공했으면 삭제한다. 시간이 모자라
 # 중간에 미룬 단계는 원인이 앞 단계에 있을 수 있어 기록을 수정하지 않는다. 중단된 단계는 중단된 뒤의
 # 호출이 미뤄지므로 미룬 단계에도 포함되지만, 원인이 그 단계에 있으므로 미룬 것보다 먼저 확인한다.
 # 미뤄진 호출도 호출한 곳이 Fail 을 부르므로 실패는 미룬 것 뒤에 확인한다.
-if (-not $WhatIfOnly) {
+if (-not $WhatIfOnly -and -not $UpdateOnly) {
     foreach ($n in ($script:Ran | Sort-Object -Unique)) {
         if ($script:TimedOutSteps -contains $n) { $state["stuck-step$n"] = Get-StuckPrint $root $n; continue }
         if ($script:Deferred -contains $n) { continue }
@@ -1266,7 +1352,7 @@ if (-not $WhatIfOnly -and $askedUpdate) {
     $cut = @(@(1, 2) | Where-Object { ($script:TimedOutSteps -contains $_) -or ($script:Deferred -contains $_) })
     $updated = ($script:Ran -contains 2) -and ($cut.Count -eq 0) -and ($script:UpdateFailed.Count -eq 0)
     if ($updated) { $state.Remove('updateFails') }
-    elseif ($cut.Count -gt 0 -or $script:UpdateFailed.Count -gt 0) {
+    elseif (-not $UpdateOnly -and ($cut.Count -gt 0 -or $script:UpdateFailed.Count -gt 0)) {
         $day, $n = "$($state['updateFails'])" -split ';'
         $script:FailsToday = if ($cut.Count -gt 0) { $script:MaxFails } elseif ($day -eq $today) { [int]$n + 1 } else { 1 }
         $state['updateFails'] = "$today;$script:FailsToday"
@@ -1295,23 +1381,29 @@ if ($script:Reenab.Count -gt 0 -and -not $Brief) {
     Write-Host '  회사가 필수로 정한 것이라 다시 활성화했습니다.'
 }
 
-# 첫 줄 형식은 disciplined-coder 와 2026-09-25 에 맞췄다. 두 플러그인이 한 세션에서 함께
-# 적용 방법을 안내할 때 사용자가 같은 종류의 안내로 알아보게 하려는 것이다. 업데이트한 것은
-# kw-plugins 의 이전 버전과 새 버전을 한 줄로 적는다. commit 번호는 화면에 적지 않는다.
-#
-# 짧은 출력에서는 요약이 따로 없으므로 업데이트한 플러그인 외에 한 일도 여기에 한 줄씩 적는다.
-# 플러그인을 바꾸지 않았으면 첫 줄을 바꾼다.
-if ($script:Restart -or ($Brief -and $script:Did.Count -gt 0)) {
-    if (-not $Brief) { Write-Host '' }
-    if ($script:Restart) { Write-Host 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.' -ForegroundColor Cyan }
-    else { Write-Host 'kw-control-tower: 사내 설정을 동기화했습니다.' -ForegroundColor Cyan }
-    if ($script:Moved.Count -gt 0) {
-        Write-Host "  - kw-plugins : $(Get-OldVersionText @($script:Moved | ForEach-Object { $_.Old })) → $($script:Moved[0].New)"
-    }
-    if ($Brief) { foreach ($d in $script:Did) { Write-Host "  - $d" } }
-    else { Write-Host '  클로드 코드를 켜 둔 창이 있으면 그 창마다 /reload-plugins 를 입력해 주십시오.' }
+# 업데이트한 플러그인마다 이전 버전과 새 버전을 한 줄로 적는다. kw-plugins 의 플러그인은 버전이 모두 같으므로
+# kw-control-tower 한 줄로 대표한다(2026-12-14 사용자 결정). commit 번호는 화면에 적지 않는다.
+# /reload-plugins 안내는 여기서 내지 않고 모든 출력의 맨 끝에 Show-Reload 가 한 번만 낸다.
+function Show-Moved([string]$Name, [string[]]$Old, [string]$New) {
+    if ($New -match '^\d+\.\d+\.\d+') { Write-Host "${Name}: 버전이 바뀌었습니다. $(Get-OldVersionText $Old) → $New" -ForegroundColor Cyan }
+    else { Write-Host "${Name}: 새 버전으로 업데이트했습니다." -ForegroundColor Cyan }
 }
-
+function Show-Reload {
+    if (-not $script:Restart) { return }
+    # 세션 점검 훅은 이 표시 줄을 보고 자기 알림까지 모두 낸 뒤 맨 끝에 안내를 붙인다.
+    if ($Brief) { Write-Host '@@reload-plugins@@'; return }
+    Write-Host ''
+    Write-Host '클로드 코드를 켜 둔 창이 있으면 그 창마다 /reload-plugins 를 입력해 주십시오.' -ForegroundColor White
+}
+if (-not $Brief -and $script:Moved.Count -gt 0) { Write-Host '' }
+$kwMoved = @($script:Moved | Where-Object { -not $_.Other })
+if ($kwMoved.Count -gt 0) { Show-Moved 'kw-control-tower' @($kwMoved | ForEach-Object { $_.Old }) $kwMoved[0].New }
+foreach ($mv in @($script:Moved | Where-Object { $_.Other })) { Show-Moved $mv.Id.Substring(0, $mv.Id.LastIndexOf('@')) @($mv.Old) $mv.New }
+# 짧은 출력에서는 요약이 따로 없으므로 업데이트 외에 한 일을 여기에 한 줄씩 적는다.
+if ($Brief -and $script:Did.Count -gt 0) {
+    Write-Host 'kw-control-tower: 사내 설정을 동기화했습니다.' -ForegroundColor Cyan
+    foreach ($d in $script:Did) { Write-Host "  - $d" }
+}
 if ($script:Deferred.Count -gt 0) {
     Write-Host "kw-control-tower: 제한 시간이 다 되어 단계 $(($script:Deferred | Sort-Object -Unique) -join ', ') 는 다음 세션으로 미뤘습니다." -ForegroundColor Yellow
 }
@@ -1319,16 +1411,16 @@ if ($script:FailsToday -ge $script:MaxFails -and $script:UpdateFailed.Count -eq 
     Write-Host 'kw-control-tower: 플러그인 업데이트가 제한 시간에 막혔습니다. 날짜가 바뀐 뒤 처음 시작하는 세션에서 다시 시도합니다.' -ForegroundColor Yellow
 }
 # 업데이트에 실패한 것은 재시작을 안내하지 않고 버전 알림으로 낸다. 형식은 disciplined-coder 와
-# 맞췄다. kw-plugins 의 버전을 이전 → 새 순서로 적고 직접 실행할 명령을 붙인다.
+# 맞췄다. kw-plugins 는 kw-control-tower 로 대표해 버전을 이전 → 새 순서로 적고 직접 실행할 명령을 붙인다.
 if ($script:UpdateFailed.Count -gt 0) {
     Write-Host ''
     Write-Host 'kw-control-tower: 플러그인 버전 알림' -ForegroundColor Yellow
     $pluginFails = @($script:UpdateFailed | Where-Object { $_.Kind -eq 'plugin' })
     if ($pluginFails.Count -gt 0) {
         $names = @($pluginFails | ForEach-Object { $_.Id.Substring(0, $_.Id.IndexOf('@')) }) -join ', '
-        Write-Host "  - kw-plugins : $(Get-OldVersionText @($pluginFails | ForEach-Object { $_.Old })) → $($pluginFails[0].Target) 업데이트에 실패했습니다: $names"
+        Write-Host "  - kw-control-tower : $(Get-OldVersionText @($pluginFails | ForEach-Object { $_.Old })) → $($pluginFails[0].Target) 업데이트에 실패했습니다: $names"
     }
-    if ($pluginFails.Count -lt $script:UpdateFailed.Count) { Write-Host '  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.' }
+    if ($pluginFails.Count -lt $script:UpdateFailed.Count) { Write-Host '  - kw-control-tower : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.' }
     Write-Host '  지금 업데이트하려면 아래를 실행해 주십시오.'
     foreach ($mk in @($script:UpdateFailed | ForEach-Object { $_.Mk } | Select-Object -Unique)) { Write-Host "      claude plugin marketplace update $mk" }
     foreach ($u in $pluginFails) { Write-Host "      claude plugin update $($u.Id)" }
@@ -1340,6 +1432,13 @@ if ($script:UpdateFailed.Count -gt 0) {
     }
 }
 
+if ($script:OtherFailed.Count -gt 0) {
+    Write-Host ''
+    if ($script:UpdateFailed.Count -eq 0) { Write-Host 'kw-control-tower: 플러그인 버전 알림' -ForegroundColor Yellow }
+    foreach ($t in $script:OtherFailed) { foreach ($l in (Get-UpdateFailureLines $t)) { Write-Host $l } }
+    Write-Host '  다음 세션을 시작할 때 다시 시도합니다. 하루에 3번 실패하면 다음 날로 미룹니다.'
+}
+
 if ($script:Failed.Count -gt 0) {
     if ($Brief) {
         # 버전 알림이 이미 말한 실패는 다시 적지 않는다. 종료 코드는 그대로 1 이다.
@@ -1349,14 +1448,17 @@ if ($script:Failed.Count -gt 0) {
             Write-Host "kw-control-tower: 동기화하지 못한 것이 있습니다. 기록: $logPath" -ForegroundColor Yellow
             foreach ($f in $rest) { Write-Host "  - $f" }
         }
+        Show-Reload
         exit 1
     }
     Write-Host ''
     Write-Host '완료하지 못한 것' -ForegroundColor Yellow
     foreach ($f in $script:Failed) { Write-Host "  - $f" }
     Write-Host '  완료되지 않은 단계만 다음 세션에 알립니다. 나머지는 다시 알리지 않습니다.'
+    Show-Reload
     exit 1
 }
+Show-Reload
 exit 0
 } finally {
     if (-not $WhatIfOnly) { Remove-Item -LiteralPath $syncLock -Recurse -Force -ErrorAction SilentlyContinue }

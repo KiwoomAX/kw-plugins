@@ -2,10 +2,11 @@
 # 있으면 동기화(sync.ps1)를 호출한다. 사용자가 직접 해야 하는 것은 알리기만 한다.
 #
 # 점검의 지킬 조건은 5가지다.
-# - 세션 시작에 실행되는 훅은 이것 하나다.
+# - 세션 시작에 실행되는 훅은 이것 하나다. 새 세션에서는 끝날 때까지 기다리고, 리쥼·클리어·컴팩트·포크에서는
+#   -UpdateOnly 로 백그라운드에서 업데이트만 확인한다(2026-12-14 사용자 결정).
 # - 외부 프로그램을 새로 호출하려면 개발할 때 사용자에게 먼저 묻는다. 승인된 것은
-#   최신 commit 을 확인하는 curl.exe 하나다(2026-09-25 사용자 승인).
-# - 네트워크에는 우리 마켓플레이스의 최신 commit 을 확인하는 요청만 내보낸다.
+#   최신 commit 을 확인하는 curl.exe(2026-09-25 사용자 승인)와 git ls-remote(2026-12-14 사용자 승인)다.
+# - 네트워크에는 설치된 플러그인의 마켓플레이스마다 최신 commit 을 확인하는 요청만 내보낸다.
 # - 읽는 파일을 새로 늘리려면 개발할 때 사용자에게 먼저 묻는다.
 # - 훅 자체의 실행 시간이 200밀리초를 넘으면 그 값을 kw-control-tower.slow 에 남긴다.
 #   네트워크 시간은 훅 자체의 실행 시간에 포함하지 않는다.
@@ -16,6 +17,8 @@
 # PowerShell 7 을 전제한다(2026-09-19 사용자 결정). 설치기가 7 을 winget 으로 설치하고,
 # 그래도 없으면 아무것도 설치하지 않고 종료하므로 7 이 없는 PC 에는 이 훅도 없다. 5.1 을
 # 지원하지 않기로 한 근거는 설계 문서 「무엇으로 쓰나」에 있다.
+
+param([switch]$UpdateOnly)
 
 Set-StrictMode -Off
 $ErrorActionPreference = 'Stop'
@@ -315,7 +318,8 @@ function Get-RemoteHead {
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $notes = [System.Collections.ArrayList]::new()   # 동기화가 고칠 수 있는 것
 $noteSteps = [System.Collections.ArrayList]::new()   # $notes 와 같은 순서로 동기화 단계 번호
-function Add-Note([int[]]$Step, [string]$Text) {
+function Add-Note([int[]]$Step, [string]$Text, [switch]$Update) {
+    if ($UpdateOnly -and -not $Update) { return }   # 백그라운드에서는 업데이트 외의 것을 고치지 않는다
     [void]$notes.Add($Text)
     [void]$noteSteps.Add($Step)
 }
@@ -331,7 +335,11 @@ function Add-Ask([string]$Text, [string]$Hint) {
 $quietRules = [System.Collections.ArrayList]::new()
 function Add-QuietRule([string]$Rule) { [void]$quietRules.Add($Rule) }
 $remoteOf = @{}          # 마켓플레이스 이름 → GitHub 의 최신 commit 번호. 동기화에 전달한다
+$updates = [System.Collections.ArrayList]::new()   # 동기화 단계 11 이 업데이트할 다른 마켓플레이스
 $script:NetMs = 0        # 훅 자체의 실행 시간에 포함하지 않는 네트워크 시간
+
+# 자동 실행 세션(claude -p, SDK)은 끝날 때 백그라운드 훅을 중단한다. 업데이트 도중에 끊기지 않게 시작하지 않는다.
+if ($UpdateOnly -and "$env:CLAUDE_CODE_ENTRYPOINT".StartsWith('sdk-', [StringComparison]::Ordinal)) { exit 0 }
 
 try {
     $userHome = $env:USERPROFILE
@@ -367,6 +375,15 @@ try {
 
     $enabled     = Get-Prop $settings  'enabledPlugins'
     $installedOf = Get-Prop $installed 'plugins'
+
+    # 질문 19 의 GitHub 확인을 먼저 시작만 해 둔다. 아래 점검을 하는 동안 모든 저장소를 동시에 확인한다.
+    $knownRoot = Get-Prop $known 'marketplaces'; if ($null -eq $knownRoot) { $knownRoot = $known }
+    $script:Budget.Files++
+    . (Join-PathText $root 'scripts\plugin-updates.ps1')
+    $oursNames = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' })
+    $targets = @(Get-UpdateTargets $settings $knownRoot $installedOf $oursNames)
+    foreach ($t in $targets) { $t.Check = Start-RemoteCheck $t }
+    $checkUntil = [datetime]::UtcNow.AddSeconds(3)
 
     # --- 질문 1과 2. 필수 플러그인이 설치되어 있나, 활성화되어 있나 --------
     # 두 질문은 답이 있는 파일도, 고치는 명령도 다르다. install 은 사용자가 비활성화한 것을
@@ -630,9 +647,9 @@ try {
             if ($late.Count -gt 0) {
                 $old = Get-OldVersionText @($late | ForEach-Object { $_.Ver })
                 $names = @($late | ForEach-Object { $_.Id.Substring(0, $_.Id.IndexOf('@')) }) -join ', '
-                [void]$heldSay.Add("  - kw-plugins : $old → $released 업데이트에 실패했습니다: $names")
+                [void]$heldSay.Add("  - kw-control-tower : $old → $released 업데이트에 실패했습니다: $names")
             }
-            if ($cloneLate -or $refLate) { [void]$heldSay.Add('  - kw-plugins : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.') }
+            if ($cloneLate -or $refLate) { [void]$heldSay.Add('  - kw-control-tower : GitHub 에 새 릴리즈가 있지만 받지 못했습니다.') }
             if ($late.Count -gt 0 -or $cloneLate -or $refLate) {
                 [void]$heldSay.Add('  지금 업데이트하려면 아래를 실행해 주십시오.')
                 [void]$heldSay.Add("      claude plugin marketplace update $mkName")
@@ -640,9 +657,9 @@ try {
             }
             continue
         }
-        if ($refLate) { Add-Note @(1, 2) "마켓플레이스 등록이 release_AX 를 받지 않습니다: $mkName" }
-        if ($cloneLate) { Add-Note @(1, 2) '내려받은 마켓플레이스가 GitHub 의 release_AX 와 다릅니다.' }
-        if ($late.Count -gt 0) { Add-Note 2 "설치된 플러그인이 릴리즈된 버전이 아닙니다: $(@($late | ForEach-Object { $_.Id }) -join ', ')" }
+        if ($refLate) { Add-Note @(1, 2) "마켓플레이스 등록이 release_AX 를 받지 않습니다: $mkName" -Update }
+        if ($cloneLate) { Add-Note @(1, 2) '내려받은 마켓플레이스가 GitHub 의 release_AX 와 다릅니다.' -Update }
+        if ($late.Count -gt 0) { Add-Note 2 "설치된 플러그인이 릴리즈된 버전이 아닙니다: $(@($late | ForEach-Object { $_.Id }) -join ', ')" -Update }
     }
     # --- 질문 12. 내려받은 마켓플레이스를 오래 업데이트하지 않았나 -----------
     # 최신 commit 을 확인할 수 없는 PC 에서는 내려받은 마켓플레이스가 낡았는지 알 수 없으므로
@@ -798,6 +815,29 @@ try {
             }
         }
     }
+
+    # --- 질문 19. 자동 업데이트가 켜진 다른 마켓플레이스에 새 commit 이 있나 ---
+    # 클로드 코드의 자동 업데이트는 첫 메시지 뒤 최대 10분 안의 무작위 시각에 실행되고 실패해도 알리지 않는다. 그래서 같은
+    # 명령을 동기화가 정해진 시점에 실행하고 결과를 확인한다(2026-12-14 사용자 결정). 업데이트를 마친 commit 번호를
+    # 상태 파일의 synced-<이름> 에 적고 GitHub 와 비교한다. 폴더의 commit 번호만 보면 폴더는 새것인데 플러그인 업데이트에
+    # 실패한 PC 를 놓친다. GitHub 를 3초 안에 읽지 못하면 다음 세션에 다시 확인한다.
+    foreach ($t in $targets) {
+        $sw.Stop()
+        $net = [System.Diagnostics.Stopwatch]::StartNew()
+        $refs = Wait-RemoteCheck $t.Check $checkUntil
+        $script:NetMs += $net.ElapsedMilliseconds
+        $sw.Start()
+        $choice = Get-RemoteChoice $refs $t.Ref
+        $official = $script:OfficialMarketplaces -contains $t.Name
+        if ($null -eq $choice -or -not (Test-UpdateDue $kwState["synced-$($t.Name)"] $choice.Sha $official)) { continue }
+        $day, $n = "$($kwState["fails-$($t.Name)"])" -split ';'
+        if ($day -eq [datetime]::Now.ToString('yyyy-MM-dd') -and [int]$n -ge 3) {
+            foreach ($l in (Get-UpdateFailureLines $t)) { [void]$heldSay.Add($l) }
+            continue
+        }
+        [void]$updates.Add(@{ Name = $t.Name; Ref = $choice.Ref; Sha = $choice.Sha; Switch = $choice.Switch; Ids = $t.Ids })
+    }
+    if ($updates.Count -gt 0) { Add-Note 11 "새 버전이 있는 마켓플레이스가 있습니다: $(($updates | ForEach-Object { $_.Name }) -join ', ')" -Update }
 }
 catch {
     # 사용자에게는 아무것도 표시하지 않고 종료한다. 세션 시작을 훅의 사정으로 어지럽히지 않는다.
@@ -839,8 +879,29 @@ if ($sw.ElapsedMilliseconds -gt 200) {
 # disciplined-coder 와 2026-09-25 에 이 형식으로 맞췄다.
 $say = [System.Collections.ArrayList]::new()
 $syncLog = $null   # 동기화를 호출했으면 그 진행 기록 파일. 클로드에게만 알린다.
-$restartLine = 'kw-control-tower: /reload-plugins 를 입력하면 새 버전이 적용됩니다. 다시 켜지 않아도 됩니다.'
+# 플러그인이 바뀌었으면 모든 알림 뒤에 이 줄을 한 번만 낸다(2026-12-14 사용자 결정). 바뀌었는지는 동기화가 판정해
+# $reloadMark 한 줄로 알린다. 화면에는 흰색 볼드체로, 밝은 테마에서는 검은색 볼드체로 낸다.
+$reloadLine = '/reload-plugins 를 입력해 주십시오.'
+$reloadMark = '@@reload-plugins@@'
+$needReload = $false
+function Get-JsonOption {
+    # ConvertTo-Json 대신 System.Text.Json 으로 쓴다. 이유는 위 Join-PathText 의 주석과 같다.
+    # 한글을 \uXXXX 로 바꾸지 않도록 완화된 이스케이프를 쓴다. ConvertTo-Json 도 한글을 그대로 쓴다.
+    $opt = [System.Text.Json.JsonSerializerOptions]::new()
+    $opt.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+    return $opt
+}
 function Send-Hook {
+    if ($UpdateOnly) {
+        # 백그라운드 훅의 출력은 화면에 나오지 않고 다음 메시지 때 클로드에게만 전달된다. 새 버전을 설치했을 때만 내고,
+        # 실패는 다음 새 세션이 알린다.
+        $moved = @($say | Where-Object { $_ -match '^[^ ]+: (버전이 바뀌었습니다|새 버전으로 업데이트했습니다)\.' })
+        if (-not $needReload -or $moved.Count -eq 0) { return }
+        $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart'; additionalContext =
+            "플러그인이 업데이트되었다. 다음 답변 끝에 아래 줄을 그대로 붙이고 마지막 줄은 굵게 적어라. 한 번만 전하라.`n`n$(($moved + $reloadLine) -join "`n")" } }
+        [System.Text.Json.JsonSerializer]::Serialize($out, [hashtable], (Get-JsonOption))
+        return
+    }
     # 전역 CLAUDE.md 에서 지운 원문을 클로드가 전역 메모리로 옮기게 하는 지시. 화면 알림과 따로 정하고
     # 사용자 화면(systemMessage)에는 넣지 않는다. 낼 말이 없는 세션에서도 나간다.
     # 자동 실행 세션(claude -p, SDK)에는 내지 않는다(2026-12-14 사용자 결정). 맡은 작업의 결과에 옮긴 내용이 섞인다.
@@ -850,15 +911,19 @@ function Send-Hook {
         try { $pending = Get-PendingMoves $moveDir ([datetime]::Now) } catch { }
     }
     if ($null -eq $pending) { $pending = @() }
-    if ($say.Count -eq 0 -and $quietRules.Count -eq 0 -and $pending.Count -eq 0) { return }
+    if ($say.Count -eq 0 -and -not $needReload -and $quietRules.Count -eq 0 -and $pending.Count -eq 0) { return }
     $ctx = @()
     $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart' } }
-    if ($say.Count -gt 0) {
+    if ($say.Count -gt 0 -or $needReload) {
         $text = ($say -join "`n").TrimEnd()
         $out.systemMessage = $text
-        # 동기화가 출력한 재시작 줄도 여기서 보므로 문구가 아니라 합의한 첫 줄 그대로를 찾는다.
+        if ($needReload) {
+            $color = if ("$(Get-Prop $settings 'theme')".StartsWith('light')) { '1;30' } else { '1;97' }
+            $out.systemMessage = "$text`n$([char]27)[${color}m$reloadLine$([char]27)[0m".TrimStart()
+            $text = "$text`n$reloadLine".TrimStart()
+        }
         $alert = $text + "`n`n이 알림을 사용자의 첫 요청에 답하기 전에 먼저 전하라."
-        if ($text.Contains($restartLine)) { $alert += ' 클로드 코드를 다시 켜지 말고 입력창에 /reload-plugins 를 입력해 달라고 안내하라. 이 명령은 사용자만 실행할 수 있다.' }
+        if ($needReload) { $alert += ' 클로드 코드를 다시 켜지 말고 입력창에 /reload-plugins 를 입력해 달라고 안내하라. 이 명령은 사용자만 실행할 수 있다.' }
         if ($text -match '(?m)^\s+claude plugin ') { $alert += ' 적힌 명령을 대신 실행할지 물어라.' }
         foreach ($hint in $askHints) { if ($hint) { $alert += " $hint" } }
         if ($syncLog) { $alert += " 동기화의 진행 기록은 $syncLog 에 있다." }
@@ -871,11 +936,7 @@ function Send-Hook {
         $ctx += '전역 CLAUDE.md 에서 지운 원문이 `{0}` 에 있다. 사용자의 첫 요청을 처리하기 전에 먼저 파일 이름 끝에 `.처리중` 을 붙여 다른 세션이 같은 파일을 처리하지 않게 하라. 이름을 바꾸지 못하면 다른 세션이 맡은 것이니 처리하지 마라. 파일을 읽고, 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리와 같은 행동을 같은 방향으로 지시하는 내용만 버려라. 플러그인 지시와 다르거나 플러그인 지시에 예외를 두는 내용은 사용자의 결정이므로 남겨라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 지운 줄이 `@파일` 이면 연결만 지운 것이고 연결된 파일은 그대로 있다. 그 파일(상대 경로는 `~/.claude/` 기준)을 읽어 같은 기준으로 판단하고, 남길 내용이 있으면 파일 경로와 언제 열어야 하는지를 적은 전역 메모리 항목을 만들어라. 그 파일은 고치거나 지우지 마라. 끝나면 이름 끝을 `.done` 으로 바꿔라. 무엇을 옮겼는지, 무엇을 어떤 근거(파일과 행)로 버렸는지 사용자에게 표로 알려라.' -f ($pending -join ', ')
     }
     $out.hookSpecificOutput.additionalContext = $ctx -join "`n`n"
-    # ConvertTo-Json 대신 System.Text.Json 으로 쓴다. 이유는 위 Join-PathText 의 주석과 같다.
-    # 한글을 \uXXXX 로 바꾸지 않도록 완화된 이스케이프를 쓴다. ConvertTo-Json 도 한글을 그대로 쓴다.
-    $opt = [System.Text.Json.JsonSerializerOptions]::new()
-    $opt.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
-    [System.Text.Json.JsonSerializer]::Serialize($out, [hashtable], $opt)
+    [System.Text.Json.JsonSerializer]::Serialize($out, [hashtable], (Get-JsonOption))
 }
 
 # 다른 곳(클로드 코드의 자동 업데이트, disciplined-coder)이 업데이트한 플러그인은 알리지 않는다.
@@ -937,12 +998,13 @@ try {
     # 점검이 확인한 GitHub 의 최신 commit 번호를 전달한다. 동기화는 내려받은 마켓플레이스를 그 commit 까지
     # 업데이트하지 못했으면 실패 횟수를 센다.
     $env:KWCT_REMOTE_HEAD = (@($remoteOf.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ';')
+    $env:KWCT_UPDATES = [System.Text.Json.JsonSerializer]::Serialize($updates.ToArray(), [object[]], (Get-JsonOption))
     # -Brief 로 호출한다. 동기화는 진행 출력을 기록 파일에 두고 결과만 낸다.
-    $out = & pwsh -NoProfile -NonInteractive -File $sync -Brief -Steps ($runSteps -join ',') -BudgetSeconds 60 2>&1
+    $out = & pwsh -NoProfile -NonInteractive -File $sync -Brief -Steps ($runSteps -join ',') -BudgetSeconds 60 @(if ($UpdateOnly) { '-UpdateOnly' }) 2>&1
     $syncLog = Join-PathText $cfg 'kw-control-tower.sync.log'
-    # 동기화가 낸 결과를 그대로 전달한다. 재시작하라는 안내도 동기화가 낸다. 무엇이 재시작을
-    # 요구하는지는 그 일을 하는 동기화가 알므로 여기서 문구로 판정하지 않는다.
-    foreach ($line in $out) { [void]$say.Add("$line") }
+    # 동기화가 낸 결과를 그대로 전달한다. 무엇이 /reload-plugins 를 요구하는지는 그 일을 하는 동기화가 알므로
+    # 여기서 문구로 판정하지 않고 동기화가 낸 표시 줄만 본다.
+    foreach ($line in $out) { if ("$line" -eq $reloadMark) { $needReload = $true } else { [void]$say.Add("$line") } }
 } catch {
     [void]$say.Add("동기화를 실행하지 못했습니다: $($_.Exception.Message)")
 }
