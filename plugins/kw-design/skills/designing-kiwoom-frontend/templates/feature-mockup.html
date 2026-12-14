@@ -28,6 +28,9 @@
 
 /* ── 낮 (기본) ─────────────────────────────────────────────── */
 :root {
+  /* 날짜 고르개 · 선택 상자 같은 브라우저 기본 컨트롤도 낮과 밤을 따르게 한다 */
+  color-scheme: light;
+
   /* 셸 강조 — 사이드바와 상태바가 쓴다. 내용 구획은 --accent 를 쓴다 */
   --brand: #1A1A1A;
   --brand-fill: #1A1A1A;
@@ -54,8 +57,9 @@
   --accent-hover: #35496A;
   --accent-active: #2C3D58;
 
-  /* 그래프 선 — 겹치지 않는 차트(도넛 · 단일 막대)는 1·2순위와 회색 셋만 쓴다.
-     3순위 이상은 겹치는 차트에만 쓰고, 넷을 넘으면 색을 더 만들지 않는다 */
+  /* 그래프 색. 차트 계열은 먼저 1순위의 진하기 단계(--chart-1 · --chart-shade-2 · --chart-shade-3)로 나눈다.
+     선이 겹치거나 계열이 넷 이상이라 진하기로 구분되지 않을 때만 1~4순위의 서로 다른 색을 순서대로 쓰고,
+     넷을 넘으면 색을 더 만들지 않는다 */
   --chart-1: #3F5A80;
   --chart-2: #009E98;
   --chart-3: #8E44AD;
@@ -63,6 +67,9 @@
   --chart-gray-1: #7C8DA7;
   --chart-gray-2: #9FAEC3;
   --chart-gray-3: #C5CFDC;
+  /* 1순위의 진하기 단계. 흰 면에 섞은 고정값이다(62% · 40%) */
+  --chart-shade-2: #8899B0;
+  --chart-shade-3: #B2BDCC;
   /* 막대 위를 지나는 선처럼 겹쳐 그릴 때의 2순위. 낮은 흰 카드라 밝히면 선이 사라지므로
      2순위를 그대로 쓰고, 밤은 어두운 카드라 흰색으로 띄운다 */
   --chart-2-over: var(--chart-2);
@@ -71,8 +78,8 @@
   /* 사이드바 바탕. 단색으로 둔다 — 스크롤바 썸이 이 값을 border 에 쓰는데 border 에는
      그라데이션을 넣을 수 없다. 면에 까는 한기는 --rail-tint 가 따로 맡는다 */
   --bg-rail: #FAFAFA;
-  /* CI 네이비에서 뽑은 아주 옅은 한기. 위에서 시작해 절반쯤에서 무채색으로 풀린다 */
-  --rail-tint: linear-gradient(180deg, #F1F5FB 0%, #FAFAFA 52%, #FAFAFA 100%);
+  /* 사이드바는 무채색으로 둔다. 색은 데이터와 핵심 단추에만 쓴다. 변수는 지우지 않고 none 으로 둔다 */
+  --rail-tint: none;
   --bg-surface: #FFFFFF;
   --bg-sunken: #F4F6FA;
   --bg-hover: #EFF1F4;
@@ -134,13 +141,14 @@
 
   --grid-line: #EDEDED;
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
+  /* 모서리는 4~8px 한 계열로 쓴다. 단추와 입력칸은 4px, 카드와 상세 패널은 8px 다 */
+  --radius-sm: 4px;
+  --radius-md: 8px;
   --radius-full: 9999px;
-  /* 표와 오른쪽 상세 패널의 모서리. Tailwind 의 rounded-lg · rounded-xl 을 바꾸면 이미 쓰는 화면이
-     달라지고 크기 순서도 뒤집히므로 이름을 따로 둔다 */
-  --table-radius: 12px;
-  --panel-radius: 18px;
+  /* 표와 오른쪽 상세 패널의 모서리. 이미 쓰는 화면이 있어 이름은 남기고 값은 카드와 같은 8px 로 둔다.
+     표는 상자로 감싸지 않으므로 새 화면에서는 쓰지 않는다 */
+  --table-radius: 8px;
+  --panel-radius: 8px;
 
   /* 키보드로 어디에 있는지 알리는 표시. 두께와 간격을 화면마다 다르게 적지 않는다 */
   --focus-width: 2px;
@@ -178,6 +186,7 @@
 /* ── 밤 : OS 설정을 따르는 때 ──────────────────────────────── */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --brand: #ECEEF1;
     --brand-fill: #ECEEF1;
     --brand-fill-hover: #FFFFFF;
@@ -199,6 +208,9 @@
     --chart-gray-1: #B0B5BA;
     --chart-gray-2: #7E848A;
     --chart-gray-3: #4E5359;
+    /* 밤의 진하기 단계는 어두운 면에서 묻히지 않게 밝은 쪽으로 간다(흰색에 55% · 25% 섞은 값) */
+    --chart-shade-2: #8CB8F3;
+    --chart-shade-3: #CBDEFA;
     --chart-2-over: #FFFFFF;
 
     --bg-app: #0F1013;
@@ -253,6 +265,7 @@
 
 /* ── 밤 : 설정 판에서 고른 때 (미디어쿼리를 이긴다) ─────────── */
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --brand: #ECEEF1;
   --brand-fill: #ECEEF1;
   --brand-fill-hover: #FFFFFF;
@@ -274,6 +287,8 @@
   --chart-gray-1: #B0B5BA;
   --chart-gray-2: #7E848A;
   --chart-gray-3: #4E5359;
+  --chart-shade-2: #8CB8F3;
+  --chart-shade-3: #CBDEFA;
   --chart-2-over: #FFFFFF;
 
   --bg-app: #0F1013;
@@ -447,6 +462,8 @@
   --color-chart-gray-1: var(--chart-gray-1);
   --color-chart-gray-2: var(--chart-gray-2);
   --color-chart-gray-3: var(--chart-gray-3);
+  --color-chart-shade-2: var(--chart-shade-2);
+  --color-chart-shade-3: var(--chart-shade-3);
 
   --color-grid: var(--grid-line);
 }
@@ -461,6 +478,8 @@
         font-size: 14px;
         line-height: var(--lead-relaxed);
         font-variant-numeric: tabular-nums;
+        word-break: keep-all;
+        overflow-wrap: break-word;
       }
       .theme-toggle {
         position: fixed; top: 12px; right: 16px; height: 30px; padding: 0 12px;
@@ -488,7 +507,7 @@
     transition: background-color .12s;
   }
   .kw-btn--md { height: 36px; padding: 0 14px; font-size: var(--fs-body); }
-  .kw-btn--sm { height: 30px; padding: 0 var(--sp-sm); font-size: var(--fs-label); }
+  .kw-btn--sm { height: 32px; padding: 0 var(--sp-sm); font-size: var(--fs-label); }
   .kw-btn--primary { background: var(--accent); color: var(--on-accent); }
   .kw-btn--primary:hover:not(:disabled) { background: var(--accent-hover); }
   .kw-btn--outline { background: transparent; border-color: var(--border-medium); color: var(--text-primary); }
@@ -533,6 +552,17 @@
   .kw-card__actions { margin-left: auto; }
   .kw-card__title { margin: 0; font-size: var(--fs-body); font-weight: var(--w-bold); }
 
+  .kw-skeleton {
+    display: block;
+    border-radius: var(--radius-sm);
+    background: var(--border-light);
+  }
+  .kw-loading__note {
+    margin: 0 0 var(--sp-sm);
+    font-size: var(--fs-sub);
+    color: var(--text-secondary);
+  }
+
   .kw-modal {
     width: min(calc(100vw - var(--sp-xl)), 400px);
     padding: var(--sp-md) var(--sp-20);
@@ -574,26 +604,40 @@
       html::-webkit-scrollbar-track{background:var(--bg-app)}
       html::-webkit-scrollbar-thumb{background:var(--border-medium);border:3px solid var(--bg-app);border-radius:var(--radius-full)}
     </style>
+    <style id="kw-resize">
+      /* 크기 조절. data-split 으로 나눈 구획과 data-resize-cols 표에 적용한다 */
+      [data-split]{display:grid;grid-template-columns:minmax(0,var(--kw-size,50%)) 9px minmax(0,1fr)}
+      [data-split="rows"]{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,var(--kw-size,50%)) 9px minmax(0,1fr)}
+      [data-split]>:not(.kw-split-bar){overflow:auto;min-width:0;min-height:0}
+      .kw-split-bar{cursor:col-resize;touch-action:none;background:linear-gradient(var(--border-light),var(--border-light)) center/1px 100% no-repeat}
+      [data-split="rows"]>.kw-split-bar{cursor:row-resize;background-size:100% 1px}
+      .kw-split-bar:hover,.kw-split-bar:active{background-color:var(--bg-hover)}
+      table[data-resize-cols]{table-layout:fixed}
+      :where(table[data-resize-cols] th){position:relative} /* 머리를 고정하는 sticky 규칙이 이기도록 우선순위를 없앤다 */
+      table[data-resize-cols] :is(th,td){overflow-wrap:anywhere}
+      .kw-col-bar{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;touch-action:none;z-index:1}
+      table[data-resize-cols] th:hover .kw-col-bar,.kw-col-bar:active{background:linear-gradient(var(--border-medium),var(--border-medium)) center/2px 100% no-repeat}
+    </style>
     <!-- ════ 여기부터 목업 스타일이다. 고쳐도 된다 ════
          · Tailwind 클래스는 이 파일에서 동작하지 않는다. CSS 와 토큰 변수만 쓴다.
          · 색 · 모서리 · 간격은 토큰 변수로 쓴다: var(--bg-surface) · var(--text-secondary) ·
-           var(--border-light) · var(--radius-md) · var(--table-radius) · var(--sp-md) 같은 이름이다.
+           var(--border-light) · var(--radius-md) · var(--sp-md) 같은 이름이다.
          · 선택자는 .content 아래로 묶는다. 내용 정렬은 자유롭게 정한다. 제안값은 중앙이다. -->
     <style id="mockup-style">
       .content { max-width: 1404px; margin-inline: auto; padding: var(--sp-lg) var(--sp-xl) 64px; }
       .content .lede { margin: 0 0 var(--sp-md); font-size: 13px; color: var(--text-secondary); }
-      .content .table-box { padding: var(--sp-sm) 20px; border: 1px solid var(--border-light); border-radius: var(--table-radius); background: var(--bg-surface); }
       .content table { width: 100%; border-collapse: separate; border-spacing: 0; }
-      .content th { text-align: left; font-size: 12px; font-weight: var(--w-bold); padding: 8px 16px; color: var(--text-secondary); background: var(--bg-surface); border-bottom: 1px solid var(--border-medium); }
+      .content th { text-align: left; font-size: 12px; font-weight: var(--w-bold); padding: 8px 16px; color: var(--text-secondary); background: var(--bg-app); border-bottom: 1px solid var(--border-medium); }
       .content td { font-size: 14px; padding: 10px 16px; border-bottom: 1px solid var(--border-light); }
-      .content tr:last-child td { border-bottom: 0; }
+      .content th:first-child, .content td:first-child { padding-left: 0; }
+      .content th:last-child, .content td:last-child { padding-right: 0; }
     </style>
     <!-- ════ 목업 스타일 끝 ════ -->
   </head>
   <body>
     <!-- ════ 여기부터 목업 내용이다. 고쳐도 된다 ════ -->
     <main class="content">
-      <p class="lede">여기에 화면 내용을 적습니다. 카드 · 단추 · 입력칸은 공용 컴포넌트 클래스(kw-card · kw-btn · kw-input)를 쓰고, 표는 div.table-box 안에 table 을 넣으면 목업 스타일에 정해 둔 모양이 됩니다.</p>
+      <p class="lede">여기에 화면 내용을 적습니다. 카드 · 단추 · 입력칸은 공용 컴포넌트 클래스(kw-card · kw-btn · kw-input)를 쓰고, 표는 상자로 감싸지 않고 table 을 그대로 두면 목업 스타일에 정해 둔 모양(가로선만, 전체 폭)이 됩니다.</p>
     </main>
     <!-- ════ 목업 내용 끝 ════ -->
     <button class="theme-toggle" type="button" id="theme-toggle"></button>
@@ -607,6 +651,75 @@
           label();
         };
         label();
+      })();
+    </script>
+    <script id="kw-resize-script">
+      (function () {
+        function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+        function save(key, v) { try { v === null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+        function keyOf(el, i) { return 'kw-size:' + location.pathname + ':' + (el.id || i); }
+        function drag(bar, move, done) {
+          bar.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0) return;
+            e.preventDefault(); e.stopPropagation(); bar.setPointerCapture(e.pointerId);
+            var step = move(e), moved = false;
+            bar.onpointermove = function (m) {
+              if (!moved && m.clientX === e.clientX && m.clientY === e.clientY) return;
+              moved = true; step(m);
+            };
+            // 누르기만 하고 끌지 않았으면 저장하지 않는다
+            bar.onpointerup = bar.onpointercancel = function () { bar.onpointermove = null; if (moved) done(); };
+          });
+        }
+
+        document.querySelectorAll('[data-split]').forEach(function (box, i) {
+          var key = keyOf(box, 'split' + i), rows = box.getAttribute('data-split') === 'rows';
+          var first = (parseFloat(box.getAttribute('data-size')) || 50) + '%';
+          var bar = document.createElement('div');
+          bar.className = 'kw-split-bar';
+          bar.title = '끌어서 크기 조절, 두 번 누르면 처음 크기';
+          box.insertBefore(bar, box.children[1]);
+          var size = load(key) || first;
+          box.style.setProperty('--kw-size', size);
+          drag(bar, function () {
+            return function (e) {
+              var r = box.getBoundingClientRect();
+              var p = rows ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+              size = Math.min(85, Math.max(15, p * 100)).toFixed(1) + '%';
+              box.style.setProperty('--kw-size', size);
+            };
+          }, function () { save(key, size); });
+          bar.addEventListener('dblclick', function () { size = first; box.style.setProperty('--kw-size', first); save(key, null); });
+        });
+
+        document.querySelectorAll('table[data-resize-cols]').forEach(function (table, i) {
+          var key = keyOf(table, 'table' + i);
+          var heads = table.rows.length ? Array.prototype.slice.call(table.rows[0].cells) : [];
+          var initial = heads.map(function (th) { return th.style.width; });
+          function apply(w) { heads.forEach(function (th, n) { th.style.width = w[n]; }); }
+          var saved = load(key);
+          if (saved && saved.length === heads.length) apply(saved);
+          heads.slice(0, -1).forEach(function (th, n) {
+            var bar = document.createElement('span');
+            bar.className = 'kw-col-bar';
+            bar.title = '끌어서 열 너비 조절, 두 번 누르면 처음 너비';
+            th.appendChild(bar);
+            drag(bar, function (start) {
+              var total = table.getBoundingClientRect().width;
+              var w = heads.map(function (h) { return h.getBoundingClientRect().width / total * 100; });
+              apply(w.map(function (v) { return v.toFixed(2) + '%'; }));
+              var pair = w[n] + w[n + 1];
+              return function (e) {
+                var left = Math.min(pair - 4, Math.max(4, w[n] + (e.clientX - start.clientX) / total * 100));
+                th.style.width = left.toFixed(2) + '%';
+                heads[n + 1].style.width = (pair - left).toFixed(2) + '%';
+              };
+            }, function () { save(key, heads.map(function (h) { return h.style.width; })); });
+            // 머리를 눌러 정렬하는 표에서 경계를 눌렀을 때 정렬되지 않게 한다
+            bar.addEventListener('click', function (e) { e.stopPropagation(); });
+            bar.addEventListener('dblclick', function (e) { e.stopPropagation(); apply(initial); save(key, null); });
+          });
+        });
       })();
     </script>
   </body>

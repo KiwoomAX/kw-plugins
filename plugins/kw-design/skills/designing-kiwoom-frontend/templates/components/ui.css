@@ -17,7 +17,7 @@
     transition: background-color .12s;
   }
   .kw-btn--md { height: 36px; padding: 0 14px; font-size: var(--fs-body); }
-  .kw-btn--sm { height: 30px; padding: 0 var(--sp-sm); font-size: var(--fs-label); }
+  .kw-btn--sm { height: 32px; padding: 0 var(--sp-sm); font-size: var(--fs-label); }
   .kw-btn--primary { background: var(--accent); color: var(--on-accent); }
   .kw-btn--primary:hover:not(:disabled) { background: var(--accent-hover); }
   .kw-btn--outline { background: transparent; border-color: var(--border-medium); color: var(--text-primary); }
@@ -61,6 +61,17 @@
   }
   .kw-card__actions { margin-left: auto; }
   .kw-card__title { margin: 0; font-size: var(--fs-body); font-weight: var(--w-bold); }
+
+  .kw-skeleton {
+    display: block;
+    border-radius: var(--radius-sm);
+    background: var(--border-light);
+  }
+  .kw-loading__note {
+    margin: 0 0 var(--sp-sm);
+    font-size: var(--fs-sub);
+    color: var(--text-secondary);
+  }
 
   .kw-modal {
     width: min(calc(100vw - var(--sp-xl)), 400px);
