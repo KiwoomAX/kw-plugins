@@ -21,7 +21,8 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 하나 추가할 때마다 설치기를 고치고 **전 직원이 설치기를 다시 실행해야** 했다.
 
 목록을 설치기 밖으로 꺼내 이 코드 저장소에 두었다. 이제 플러그인을 추가하는 일은 `manifest.json`에 한 줄을
-추가하고 체크포인트로 저장해 GitHub에 업로드하는 것이고, 각 PC는 다음 세션에서 그 변경을 반영한다.
+추가하고 릴리즈하는 것이고, 각 PC는 릴리즈 뒤 다음 세션에서 그 변경을 반영한다. 릴리즈 방법은
+아래 「변경을 릴리즈하는 법」에 있다.
 
 ## 새 사내 플러그인을 추가하려면
 
@@ -29,7 +30,7 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 
 ```jsonc
 // .claude-plugin/marketplace.json (무엇을 제공하는가)
-{ "name": "kw-infra", "source": "./plugins/kw-infra" }
+{ "name": "kw-infra", "source": "./plugins/kw-infra", "version": "<다른 플러그인과 같은 버전>" }
 
 // plugins/kw-control-tower/manifest.json (각 PC가 그것을 갖춰야 하는가)
 "required": [ "kw-infra@kiwoom-ax" ]
@@ -52,13 +53,17 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 
 2가지이고, 앞의 것이 뒤의 것을 호출한다.
 
-**클로드 코드를 시작할 때 점검한다.** 이 PC가 목록과 다른 곳이 있는지 18가지를 확인한다. 파일을
-읽고, GitHub 의 최신 버전 번호 하나만 `curl.exe`로 읽는다. 다른 곳이 하나도 없으면 아무것도 알리지 않고 종료한다.
+**클로드 코드를 시작할 때 점검한다.** 이 PC가 목록과 다른 곳이 있는지 19가지를 확인한다. 파일을
+읽고, GitHub 에서 최신 commit 번호를 읽는다. kw-plugins 는 `curl.exe`로, 자동 업데이트가 켜진 다른 마켓플레이스는 `git ls-remote`로 동시에 확인한다. 다른 곳이 하나도 없으면 아무것도 알리지 않고 종료한다.
 
-**다른 곳이 있으면 즉시 동기화한다.** 단계는 10개이고 저마다 독립이라 하나가 실패해도 나머지는
+**다른 곳이 있으면 즉시 동기화한다.** 단계는 11개이고 저마다 독립이라 하나가 실패해도 나머지는
 실행된다. 마켓플레이스 등록과 업데이트, 필수 플러그인 설치와 다시 활성화와 업데이트,
 더 이상 쓰지 않는 것 정리, 파이썬 라이브러리, `PYTHONUTF8`, `CLAUDE.md`의 사내 지침, 이전에
-복사해 둔 스킬과 훅 연결 정리, 전역 설정의 출력 스타일(`outputStyle` 항목이 없을 때만 `"Concise"`), 전역 설정의 기본 모델(`model` 항목이 없을 때만 `"opus"`), Node.js 업데이트(winget 이 설치한 Node.js 가 목록의 `minNodeVersion` 보다 낮을 때)이다. 점검에서 다른 곳이 나온 단계만 실행하고, 제한 시간 60초에 이르면 남은 단계를 다음 세션으로 미룬다. 같은 원인으로 실패한 단계는 그날 다시 호출하지 않는다.
+복사해 둔 스킬과 훅 연결 정리, 전역 설정의 출력 스타일(`outputStyle` 항목이 없을 때만 `"Concise"`), 전역 설정의 기본 모델(`model` 항목이 없을 때만 `"opus"`), Node.js 업데이트(winget 이 설치한 Node.js 가 목록의 `minNodeVersion` 보다 낮을 때), 자동 업데이트가 켜진 다른 마켓플레이스의 플러그인 업데이트이다. 점검에서 다른 곳이 나온 단계만 실행하고, 제한 시간 60초에 이르면 남은 단계를 다음 세션으로 미룬다. 같은 원인으로 실패한 단계는 그날 다시 호출하지 않는다.
+
+**설치된 다른 플러그인도 업데이트한다.** 클로드 코드의 자동 업데이트는 켜 두어도 언제 실행될지 알 수 없어서, 자동 업데이트가 켜진 마켓플레이스를 컨트롤 타워가 직접 업데이트하고 결과를 확인한다. 받는 브랜치는 등록에 적힌 브랜치, `release_AX`, 기본 브랜치 순서로 정한다. 리쥼, 클리어, 컴팩트에서는 업데이트만 백그라운드로 확인한다. 부서 플러그인을 만드는 방법은 스킬 `making-team-plugin` 에, 근거는 `docs/superpowers/specs/2026-12-14-plugin-updater-design.md` 에 있다.
+
+**전역 CLAUDE.md 에 직접 쓴 내용은 전역 메모리로 옮긴다.** 전역 `CLAUDE.md` 에서 시작 표시 줄과 끝 표시 줄 사이의 블록(AX, disciplined-coder 등)과 그 안의 `@import` 줄만 남기고, 블록 밖의 모든 줄(`@import` 줄 포함)과 블록 안의 원문은 `scripts/claude-md-clean.ps1` 이 삭제한다. `@import` 줄을 삭제해도 연결된 파일은 그대로 둔다. 삭제하기 전에 `~/.claude/kw-control-tower-backups/` 에 백업을 남기고, 삭제한 줄은 `~/.claude/global-memory/_옮길내용/` 에 저장한다. 동기화의 6단계가 삭제한 뒤 AX 블록과 전역 메모리 블록을 고치고 빈 목차(`MEMORY.md`)를 만든다. 세션 점검 훅은 아직 옮기지 않은 삭제 내용이 있으면 클로드에게 전역 메모리에 항목으로 옮기라고 지시한다. 자동 실행 세션(`claude -p`, SDK)에는 지시하지 않고 다음 대화형 세션에서 지시한다. 전역 `CLAUDE.md` 를 Edit·Write·MultiEdit 로 고치려는 호출은 `hooks/claude-md-guard.ps1` 이 거부하고, 대신 전역 메모리에 저장하라고 안내한다. 프로젝트 `CLAUDE.md` 와 전역 메모리 폴더는 거부하지 않는다. Bash·PowerShell 명령은 판정하지 않으므로, 명령으로 쓴 원문은 다음 세션을 시작할 때 삭제 스크립트가 정리한다.
 
 **Node.js 업데이트는 기다리지 않는다.** 내려받기와 관리자 승인을 기다리면 세션 시작의 제한 시간을 넘길 수 있다.
 그래서 동기화는 winget 을 별도 프로그램으로 실행하고 곧바로 끝나며, 사용자는 관리자 승인 창만 승인하면 된다.
@@ -80,9 +85,9 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 
 | 무엇 | 값 |
 |---|---|
-| 세션이 시작할 때 실행되는 훅 | 세션 점검 훅 1개뿐이고, 클로드 코드를 시작할 때만 실행된다 |
-| 외부 프로그램 | `curl.exe` 1개. 최신 버전 확인에 쓴다(2026-09-25 승인). `claude`도 `git`도 `python`도 호출하지 않는다 |
-| 네트워크 | 제한 시간 2초인 `curl.exe` 요청 1개. 훅 자체의 실행 시간에서 뺀다 |
+| 세션이 시작할 때 실행되는 훅 | 세션 점검 훅 1개뿐이다. 새 세션에서만 끝날 때까지 기다리고, 리쥼·클리어·컴팩트·포크에서는 백그라운드로 실행된다 |
+| 외부 프로그램 | 최신 commit 확인에 쓰는 `curl.exe`(2026-09-25 승인)와 `git ls-remote`(2026-12-14 승인). `claude`도 `python`도 호출하지 않는다 |
+| 네트워크 | 제한 시간 2초인 `curl.exe` 요청 1개와, 동시에 실행해 모두 합쳐 5초까지 기다리는 `git ls-remote`. 훅 자체의 실행 시간에서 뺀다 |
 | 읽는 것 | 설정 파일과 상태 파일과 사내 지침 복사본, 레지스트리 값 1개 |
 | 훅 자체의 실행 시간 | 200밀리초를 넘으면 그 값을 기록한다. 검사는 이것을 실패가 아니라 사용자에게 확인할 것으로 보고한다 |
 
@@ -103,10 +108,12 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 | `plugins/kw-control-tower/hooks/` | 세션 점검 훅, 도커 인증서 안내, 가짜 `python3` 호출 차단, 금융투자협회 홈페이지 접속 거부 |
 | `plugins/kw-control-tower/scripts/sync.ps1` | PC를 목록에 맞게 고치는 동기화 스크립트. 세션 점검 훅과 설치기 9단계가 호출한다 |
 | `plugins/kw-control-tower/scripts/git-identity.ps1` | git 명의를 GitHub 계정의 사내 메일로 제안하고, 사용자가 승인한 값을 저장한다. 세션 점검 훅의 안내를 받은 클로드가 실행한다 |
-| `plugins/kw-control-tower/skills/` | 사내 인증서 스킬 |
+| `plugins/kw-control-tower/scripts/plugin-updates.ps1` | 업데이트할 다른 마켓플레이스를 고르는 함수. 이 파일이 있으면 disciplined-coder 는 자기 업데이트를 직접 확인하지 않는다 |
+| `plugins/kw-control-tower/skills/` | 사내 인증서 스킬과 부서 플러그인 배포 스킬 |
 | `plugins/kw-doc-formats/skills/` | 문서 형식 스킬 6개. `common`·`hwp`·`pdf`·`pptx`·`xlsx`·`docx` |
 | `plugins/kw-devops/skills/` | 배포 스킬 `deploying-kiwoom-service`와 그 스킬이 호출하는 `scripts/pick_port.py`, DBGateway 클라이언트 스킬 `searching-winus`와 그 스킬이 호출하는 `scripts/fetch_manifest.py`, fnguide 리포트 검색 스킬 `searching-document`, 샌드박스 테이블 관리 스킬 `managing-sandbox`와 그 스킬이 호출하는 `scripts/sandbox.py`·`scripts/record.py` |
 | `tests/test_control_tower.ps1` | 컨트롤 타워가 지킬 조건을 확인하는 검사 |
+| `tests/test_plugin_updates.ps1` | 다른 마켓플레이스의 업데이트를 가짜 PC에서 실행해 확인하는 검사 |
 | `tests/test_doc_formats.ps1` | 문서 형식 스킬이 지킬 조건을 확인하는 검사 |
 | `plugins/kw-dashboard/skills/` | 대시보드 스킬 `building-kiwoom-dashboard`와 그 스킬이 여는 `migrating-existing-dashboard.md` |
 | `tests/test_devops.ps1` | 배포 스킬과 DBGateway 스킬과 리포트 검색 스킬이 지킬 조건을 확인하는 검사 |
@@ -116,6 +123,52 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 | `docs/style-guide.md` | 문서, 주석, 화면 문구의 용어와 표현 기준 |
 | `docs/superpowers/specs/` | 설계 문서. 왜 그렇게 만들었는지 |
 | `docs/superpowers/reviews/` | 설계를 검토한 기록 |
+
+## 변경을 릴리즈하는 법
+
+**사내 PC는 `release_AX` 브랜치만 받는다.** 평소 작업은 지금처럼 `main` 에 병합하고, `main` 에 병합한 변경은
+어느 PC에도 가지 않는다. 버전만 올린 commit 으로 `release_AX` 를 옮길 때(릴리즈) 각 PC가 다음 세션에서 업데이트하고,
+사용자가 `/reload-plugins` 를 입력하면 새 버전이 적용된다. 릴리즈는 주 1회 정도로 모아서 한다. 사용자가 업데이트 안내를 자주 받지
+않게 하기 위해서다.
+
+**평소 작업.** 지금과 같다. 브랜치를 `main` 에서 만들고 PR 을 `main` 에 병합한다.
+
+**`main` 을 써 보려면.** 개발자 PC 도 예외 없이 `release_AX` 만 자동으로 업데이트한다(2026-12-11 결정). 마켓플레이스
+등록을 `main` 으로 바꾸어도 컨트롤 타워가 다음 세션에 `release_AX` 로 되돌린다. 아직 릴리즈하지 않은 코드는
+그 세션에서만 불러와 쓴다: `claude --plugin-dir <코드 저장소>\plugins\<플러그인 이름>`.
+
+**릴리즈.** 업데이트와 릴리즈를 한 commit 에 섞지 않는다. 팀이 "이번 릴리즈는 여기까지"를 합의하면,
+그때까지 `main` 에 병합된 변경을 그대로 릴리즈한다. 릴리즈는 두 동작이다.
+
+1. `main` 에서 브랜치를 만들어 `.claude-plugin/marketplace.json` 의 버전만 올리고, 그 PR 을 `main` 에 병합한다.
+   이 PR 에서 버전 외에 바뀐 파일이 있으면 릴리즈 PR 이 아니다. 기능 변경은 먼저 따로 병합한다.
+2. `release_AX` 를 그 병합 commit 으로 옮긴다. 이 push 가 배포다.
+
+   ```powershell
+   git fetch origin
+   git merge-base --is-ancestor origin/release_AX <commit>   # 앞으로만 옮기는지 확인. 실패하면 멈춘다
+   git push origin <commit>:release_AX                       # --force 는 쓰지 않는다
+   ```
+
+`release_AX` 는 언제나 `main` 의 한 지점을 가리키므로 릴리즈 뒤 `release_AX` 를 `main` 에 다시 병합하지 않는다.
+
+- 먼저 지금 릴리즈된 버전을 확인한다: `git fetch origin` 뒤
+  `git show origin/release_AX:.claude-plugin/marketplace.json`. 새 버전은 이 값보다 높게 적는다.
+- 버전은 kw-plugins 전체에 하나다. `.claude-plugin/marketplace.json` 의 플러그인 항목마다 `version` 이
+  있고, 모든 항목을 같은 값으로 고친다. 형식은 `MAJOR.MINOR.PATCH`(예: `0.2.0`)다.
+- `plugins/*/.claude-plugin/plugin.json` 에는 `version` 을 적지 않는다. 적으면 `marketplace.json` 의 값보다
+  앞서 그 플러그인만 다른 버전이 된다.
+- 버전을 올리지 않은 commit 으로 `release_AX` 를 옮기지 않는다. 이미 설치된 PC에는 가지 않지만, 새로 설치하는
+  PC는 그 변경을 같은 버전 번호로 받아 PC마다 내용이 달라진다.
+
+**긴급 수정.** 주기를 기다릴 수 없는 수정은 `main` 의 릴리즈하지 않은 변경을 함께 내보내지 않도록 `release_AX` 에서
+브랜치를 만든다. 그 브랜치에 수정 commit 과 버전만 올린 commit 을 따로 만들고, PR 로 `release_AX` 에 병합한다.
+병합한 뒤 `release_AX` 를 `main` 에 병합해 두 브랜치를 맞춘다.
+
+**되돌리기.** 버전을 낮추지 않는다. 이전 내용을 다시 넣고 버전을 올려 새로 릴리즈한다. 이미 릴리즈한
+번호를 다른 내용으로 다시 쓰지 않는다.
+
+**왜 이렇게 하는지**는 `docs/superpowers/specs/2026-12-08-version-release-design.md` 에 있다.
 
 ## 손으로 고칠 때 지킬 것
 
@@ -129,12 +182,14 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 
 **`powershell.exe`를 호출하지 않는다.** 훅도 동기화도 `pwsh`로만 실행된다.
 
-**고친 뒤에는 검사 5개를 모두 실행한다.**
+**고친 뒤에는 검사 7개를 모두 실행한다.**
 
 ```
 pwsh -NoProfile -File tests\test_control_tower.ps1
+pwsh -NoProfile -File tests\test_plugin_updates.ps1
 pwsh -NoProfile -File tests\test_doc_formats.ps1
 pwsh -NoProfile -File tests\test_devops.ps1
 pwsh -NoProfile -File tests\test_dashboard.ps1
 pwsh -NoProfile -File tests\test_design.ps1
+pwsh -NoProfile -File tests\test_github.ps1
 ```

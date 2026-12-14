@@ -10,6 +10,20 @@ Window 안에서 Powershell (5 or 7) 로 클로드 코드 (혹은 다른 코딩 
 
 
 
+## release_AX 를 옮기면 사내 모든 PC가 받는다
+
+이 코드 저장소에서 브랜치·PR·병합·버전을 다루기 전에 README 「변경을 릴리즈하는 법」을 읽어라.
+반드시 지킬 것은 다음과 같다.
+
+- PR 의 대상 브랜치는 `main` 이다. 사용자가 긴급 수정을 지시했을 때만 `release_AX` 를 대상으로 한다.
+- 기능 변경과 버전 올리기를 한 commit·PR 에 섞지 않는다. 기능 작업 중에는 버전을 건드리지 않는다.
+- 사용자가 릴리즈를 지시하면 먼저 "지금까지 `main` 에 병합된 업데이트로 <새 버전> 을 릴리즈하겠습니다"라고
+  알린다. 그다음 `.claude-plugin/marketplace.json` 의 플러그인 항목 전부의 `version` 만 같은 값으로 올린 PR 을
+  `main` 에 만들고, 병합되면 README 의 명령으로 `release_AX` 를 그 commit 으로 옮긴다. 새 값은
+  `git show origin/release_AX:.claude-plugin/marketplace.json` 의 버전보다 높게 정한다. `plugin.json` 에는
+  `version` 을 적지 않는다. `release_AX` 로의 push 는 배포이므로 사용자가 그 릴리즈를 지시했을 때만 한다.
+- 버전을 낮추거나 이미 릴리즈한 번호를 다시 쓰지 않는다. `release_AX` 에 `--force` push 하지 않는다.
+
 ## 관리 설정(managed settings)을 다시 논하기 전에
 
 검토했고 기각했다. 전달 수단이 넷이라는 것, `HKCU` 경로가 왜 컨트롤 타워의 `CLAUDE.md`

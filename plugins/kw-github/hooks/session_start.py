@@ -36,6 +36,12 @@ UNPUSHED_NOTE = (
     "개발자가 올려 달라고 하면 saving-work 스킬의 「업로드 전 검토」 절을 따른다. 아래 first_push 와 "
     "history_reset 은 그 절에서 확인 질문을 할 때 덧붙일 문장을 정하는 값이다."
 )
+# 사용자 결정(2026-12-11): 올리지 않은 작업이 이 일수 이상 묵으면 한 줄 안내 대신 올릴지 묻는다.
+STALE_DAYS = 3
+STALE_NOTE = (
+    "[kw-github] GitHub 에 올리지 않은 commit 중 가장 오래된 것이 {days}일 전에 저장됐다. 첫 답 끝에 saving-work 스킬의 "
+    "「올리기 권유」 절대로 이 문장으로 물어라: '회사 GitHub 에 올려 둘까요? 올리기 전에 바뀐 내용을 화면으로 먼저 보여 드립니다.'"
+)
 OTHER_OWNER_NOTE = (
     "이 폴더의 origin 은 회사 GitHub(KiwoomAX) 밖이다. 확인 질문을 할 때 그 주소를 함께 알리고, 회사 GitHub 이 아닌 "
     "곳에 올려도 되는지 확인하라."
@@ -74,7 +80,8 @@ def build_context(result, elsewhere=False):
     if result["status"] == "needs-author":
         lines.append(NEEDS_AUTHOR_NOTE)
     if result.get("unpushed"):
-        lines.append(UNPUSHED_NOTE)
+        days = result.get("unpushed_days")
+        lines.append(STALE_NOTE.format(days=days) if days is not None and days >= STALE_DAYS else UNPUSHED_NOTE)
         lines.append(f"first_push: {str(bool(result.get('first_push'))).lower()}, "
                      f"history_reset: {result.get('history_reset') or '없음'}")
         if elsewhere:
@@ -332,15 +339,27 @@ def _dirty_groups(top):
 
 
 def _unpushed_quietly(top):
-    """세션 시작의 올리지 않은 작업 안내를 넣을지 판정한다. GitHub 확인(PR 상태)만 fetch 와 같은 상한 안에서 한다."""
+    """세션 시작의 올리지 않은 작업 안내를 정한다. 안내가 없으면 None 이다.
+
+    GitHub 확인(PR 상태)만 fetch 와 같은 상한 안에서 한다.
+    """
     try:
         pending = save_work.pending_filter(top, gitcmd.Deadline(SYNC_FETCH_SECONDS), strict=True, record=False)
     except save_work.GH_ERRORS:
         pending = {"excluded": []}  # GitHub 를 확인하지 못하면 모든 작업 branch 를 센다
     try:
-        return save_work.unpushed(top, pending=pending)
+        if not save_work.unpushed(top, pending=pending):
+            return None
+        days = save_work.unpushed_days(top, pending=pending)
     except save_work.GH_ERRORS:
-        return False  # 다음 commit 결과가 다시 알린다
+        return None  # 다음 commit 결과가 다시 알린다
+    if days is not None and days >= STALE_DAYS:
+        branches = ", ".join(ref for ref in save_work._counted_refs(top, pending=pending)
+                               if save_work._ahead(top, ref, None))
+        return STALE_NOTE.format(days=days) + (
+            f" 올리지 않은 작업 branch 는 {branches} 이다. 묻기 전에 어느 기능의 작업인지 한 줄로 알려라."
+            f" 개발자가 올리기를 고르면 `{SAVING_REFS}/shared-dashboard.md` 를 Read 해 「올리기 흐름」을 하라.")
+    return SHARED_UNPUSHED_NOTE
 
 
 def _forget_review(top, session_id=None):
@@ -380,8 +399,9 @@ def shared_context(top, session_id=None, source="startup"):
         groups = _dirty_groups(top)
         if groups:
             notes.append(SHARED_DIRTY_NOTE.format(groups=groups))
-        if _unpushed_quietly(top):
-            notes.append(SHARED_UNPUSHED_NOTE)
+        note = _unpushed_quietly(top)
+        if note:
+            notes.append(note)
     # 기능 코드 규칙은 기능 레포 구조를 정하므로 넣지 않는다. 개발자에게 하는 말의 git 용어 규칙만 넣는다.
     return "\n".join(notes) + "\n\n" + GIT_TERMS_PATH.read_text(encoding="utf-8")
 

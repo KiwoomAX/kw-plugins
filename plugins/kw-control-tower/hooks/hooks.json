@@ -8,6 +8,19 @@
             "type": "command",
             "command": "pwsh",
             "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/session-check.ps1"],
+            "statusMessage": "업데이트를 확인하고 있습니다. 잠시만 기다려 주십시오.",
+            "timeout": 90
+          }
+        ]
+      },
+      {
+        "matcher": "resume|clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/session-check.ps1", "-UpdateOnly"],
+            "async": true,
             "timeout": 90
           }
         ]
@@ -62,6 +75,17 @@
             "command": "pwsh",
             "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/kofia-guard.ps1"],
             "if": "PowerShell(*kofia.or.kr*)",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${CLAUDE_PLUGIN_ROOT}/hooks/claude-md-guard.ps1"],
             "timeout": 10
           }
         ]

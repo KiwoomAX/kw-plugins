@@ -186,6 +186,8 @@ Assert 'saving-work no longer asks the old per-commit upload question' (-not $sa
 # 사용자 결정 2026-12-02: 요청을 마칠 때는 화면을 만들지 않고 이 한 줄만 알린다. 화면은 개발자가 올려 달라고 할 때 만든다.
 $doneLine = "작업을 마쳤습니다. 회사 GitHub 에 올리고 싶으시면 '올려줘'라고 말씀해 주세요. 올리기 전에 바뀐 내용을 화면으로 보여 드립니다."
 Assert 'saving-work tells the one line when a request is done' ($saving.Contains($doneLine))
+# 사용자 결정 2026-12-11: 기능이 끝나 보일 때와 작업이 묵었을 때는 선택 창 없이 한 문장으로 올릴지 묻는다.
+Assert 'saving-work has the nudge section the hook names' ($saving.Contains('**올리기 권유.**') -and $saving.Contains('회사 GitHub 에 올려 둘까요?'))
 # 사용자 결정 2026-12-02: 이전·이후 비교는 올릴 범위 전체에 한 쌍이다. 저장 내용마다 이전 버전을 꺼내지 않는다.
 Assert 'saving-work no longer takes out the previous version of every saved change' (-not $saving.Contains('^`)') -and -not $saving.Contains('kw-before-<번호>'))
 # 적대 검토 지적 4: 지운 값을 세션 기억에 기대지 않고 올리기 전 검토에서 다시 찾는다.
@@ -319,6 +321,16 @@ try {
     $null = Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test3' } | ConvertTo-Json -Compress)
     Assert 'the session start hook deletes the review record' (-not (Test-Path -LiteralPath $reviewFile))
     Assert 'the session start hook never pushes' ((Invoke-Git $remote @('rev-parse', 'main')).Trim() -eq $before)
+    # 사용자 결정 2026-12-11: 올리지 않은 작업이 3일 이상 묵으면 한 줄 안내 대신 올릴지 한 문장으로 묻는다.
+    Assert 'fresh unpushed work gets only the one-line notice' (-not $context.Contains('「올리기 권유」'))
+    [IO.File]::WriteAllText((Join-Path $repoDir 'old.py'), "o = 1`n")
+    $null = Invoke-Git $repoDir @('add', 'old.py')
+    # 일수는 author 시각으로 센다. committer 시각은 지금으로 두어 고쳐 쓴 commit 도 처음 저장한 때로 세는지 본다.
+    $env:GIT_AUTHOR_DATE = (Get-Date).AddDays(-5).ToString('yyyy-MM-ddTHH:mm:ss')
+    try { $null = Invoke-Git $repoDir @('commit', '-q', '-m', 'old') } finally { Remove-Item Env:GIT_AUTHOR_DATE }
+    Remove-Item -LiteralPath $marks -Recurse -Force -ErrorAction SilentlyContinue
+    $stale = ((Invoke-Py @((Join-Path $Hooks 'session_start.py')) (@{ cwd = $repoDir; session_id = 'kwgh-test4' } | ConvertTo-Json -Compress)) | ConvertFrom-Json).hookSpecificOutput.additionalContext
+    Assert 'unpushed work older than three days asks once with the nudge section' ($stale.Contains('「올리기 권유」') -and $stale.Contains('올려 둘까요?') -and -not $stale.Contains($notice))
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host '--- two work branches ---'
