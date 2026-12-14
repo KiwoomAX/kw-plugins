@@ -238,7 +238,8 @@ function Get-ReleasedVersion {
     # 내려받은 마켓플레이스에서 릴리즈된 버전을 읽는다. 플러그인 항목의 version 이 모두 있고 모두 같고
     # MAJOR.MINOR.PATCH 형식일 때만 그 값이고, 아니면 $null 이다. 동기화(sync.ps1)에도 같은 함수가 있다.
     param([string]$Dir)
-    $items = @(Get-Prop (Read-Json (Join-PathText $Dir '.claude-plugin\marketplace.json')) 'plugins')
+    # 형식 오류나 잠긴 파일에서 멈추면 앞에서 찾은 다른 곳까지 모두 알리지 못한다.
+    try { $items = @(Get-Prop (Read-Json (Join-PathText $Dir '.claude-plugin\marketplace.json')) 'plugins') } catch { return $null }
     if ($items.Count -eq 0) { return $null }
     $first = "$(Get-Prop $items[0] 'version')"
     if ($first -notmatch '^\d+\.\d+\.\d+$') { return $null }
@@ -258,6 +259,20 @@ function Get-OldVersionText {
     }
     if ($null -eq $low) { return '이전 버전' }
     return $low
+}
+
+function Test-OlderVersion([string]$Version, [string]$Released) {
+    # 설치된 버전이 릴리즈된 버전보다 낮으면 참이다. 버전 형식이 아닌 값은 버전을 쓰기 전에 설치한 것이라 낮다고 본다.
+    # 다르기만 해도 업데이트하면 claude plugin update 가 더 낮은 버전으로 내린다. 동기화(sync.ps1)에도 같은 함수가 있다.
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { return $true }
+    return ([version]$Version -lt [version]$Released)
+}
+
+function Test-TakesRef($Registration) {
+    # 등록에 브랜치를 지정할 수 있는지 본다. 폴더를 직접 등록한 것(source 가 directory)이나 source 가 없는 것에는
+    # ref 를 적을 수 없다. 바꾸려 하면 매 세션 실패가 되풀이된다. 동기화(sync.ps1)에도 같은 함수가 있다.
+    $source = Get-Prop $Registration 'source'
+    return ($null -ne (Get-Prop $source 'repo')) -or ($null -ne (Get-Prop $source 'url'))
 }
 
 function Get-RemoteUrl {
@@ -539,7 +554,7 @@ try {
     # 외부 마켓플레이스는 보지 않는다. 외부의 것을 언제 업데이트할지는 사용자가 정한다.
     #
     # 3가지를 본다. 등록이 목록의 ref(release)를 받는지, 내려받은 마켓플레이스가 GitHub 의 release 최신
-    # commit 인지, 설치된 버전이 내려받은 마켓플레이스에 적힌 버전과 같은지다. commit 번호는 폴더를
+    # commit 인지, 설치된 버전이 내려받은 마켓플레이스에 적힌 버전보다 낮은지다. commit 번호는 폴더를
     # 업데이트할지 정할 때만 쓰고, 플러그인을 업데이트할지는 버전으로만 정한다. 근거는
     # docs/superpowers/specs/2026-12-08-version-release-design.md 에 있다.
     #
@@ -558,8 +573,19 @@ try {
 
         # 등록이 없는 파일은 마켓플레이스 등록을 보는 질문이 다룬다.
         $refLate = $false
+        $takesRef = $false
         foreach ($reg in @($m.Known, $m.Settings)) {
-            if ($null -ne $reg -and "$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $wantRef) { $refLate = $true }
+            if ($wantRef -and (Test-TakesRef $reg)) {
+                $takesRef = $true
+                if ("$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $wantRef) { $refLate = $true }
+            }
+        }
+        # 등록 파일만 바뀌고 폴더가 이전 브랜치에 남은 PC 도 다시 바꾸게 한다. 동기화는 폴더가 그 브랜치가 아니면
+        # 플러그인을 업데이트하지 않으므로, 여기서 놓치면 업데이트가 알림 없이 멈춘다.
+        $headFile = Join-PathText $mkDir '.git\HEAD'
+        if ($takesRef -and -not $refLate) {
+            $script:Budget.Files++
+            if ((Test-Exists $headFile) -and [System.IO.File]::ReadAllText($headFile, $script:U8).Trim() -ne "ref: refs/heads/$wantRef") { $refLate = $true }
         }
 
         # 등록을 아직 바꾸지 않은 PC 의 폴더는 다른 브랜치라 비교할 수 없다. 등록을 바꾸면 폴더도 함께 바뀐다.
@@ -589,8 +615,10 @@ try {
             foreach ($pluginId in @($installedOf.PSObject.Properties.Name)) {
                 if (-not $pluginId.EndsWith("@$mkName")) { continue }
                 foreach ($scope in @(Get-Prop $installedOf $pluginId)) {
+                    # claude plugin update 는 사용자 범위로 설치한 것만 업데이트한다.
+                    if (@($null, 'user') -notcontains (Get-Prop $scope 'scope')) { continue }
                     $ver = "$(Get-Prop $scope 'version')"
-                    if ($ver -ne $released) {
+                    if (Test-OlderVersion $ver $released) {
                         [void]$late.Add(@{ Id = $pluginId; Ver = $ver })
                         break
                     }

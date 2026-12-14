@@ -1320,7 +1320,7 @@ function Invoke-Scenario {
     # -SettingsSource 를 주면 settings.json 에도 우리 마켓플레이스를 그 source 로 등록한다.
     # -RemoteMain 은 GitHub 의 main 이 release 와 다를 때의 commit 번호다.
     param([string]$Installed, [string]$Remote, [hashtable]$Source = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins'; ref = 'release' },
-          [hashtable]$SettingsSource, [string]$RemoteMain, [string]$Released = '0.1.0',
+          [hashtable]$SettingsSource, [string]$RemoteMain, [string]$Released = '0.1.0', [string]$CloneBranch = 'release', [string]$ProjectVersion,
           [string]$Clone, [string]$State, [string]$Seen, [string]$Version = '0.1.0', [string]$Leaf = 'c875eb136526',
           [string]$Other, [string]$OtherUpdated, [switch]$NoGh, [string]$Sync,
           [string]$GitConfig, [switch]$Context, [string]$Day = 'Monday', [string[]]$Leftover = @(),
@@ -1335,6 +1335,7 @@ function Invoke-Scenario {
     $pd = Join-Path $home2 '.claude\plugins'
     New-Item -ItemType Directory -Force -Path (Join-Path $pd 'cache\x') | Out-Null
     $plug = @{ 'kw-control-tower@kiwoom-ax' = @(@{ installPath = (Join-Path $pd 'cache\x'); gitCommitSha = $Installed; version = $Version; lastUpdated = '2000-01-01T00:00:00Z' }) }
+    if ($ProjectVersion) { $plug['kw-control-tower@kiwoom-ax'] += @{ scope = 'project'; installPath = (Join-Path $pd 'cache\x'); version = $ProjectVersion } }
     if ($Other) { $plug['other@elsewhere'] = @(@{ installPath = (Join-Path $pd 'cache\x'); version = $Other; lastUpdated = $OtherUpdated }) }
     @{ version = 2; plugins = $plug } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $pd 'installed_plugins.json')
     @{ 'kiwoom-ax' = @{ source = $Source; autoUpdate = $true } } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $pd 'known_marketplaces.json')
@@ -1345,13 +1346,14 @@ function Invoke-Scenario {
     if ($Clone -and $Clone -ne 'none' -and $Leftover -notcontains '!dangling') {
         $g = Join-Path $pd 'marketplaces\kiwoom-ax\.git'
         New-Item -ItemType Directory -Force -Path (Join-Path $g 'refs\heads') | Out-Null
-        'ref: refs/heads/release' | Set-Content (Join-Path $g 'HEAD')
-        $Clone | Set-Content (Join-Path $g 'refs\heads\release')
+        "ref: refs/heads/$CloneBranch" | Set-Content (Join-Path $g 'HEAD')
+        $Clone | Set-Content (Join-Path $g "refs\heads\$CloneBranch")
     }
     if ($Released -ne 'none' -and $Clone -ne 'none' -and $Leftover -notcontains '!dangling') {
         $mf = New-Item -ItemType Directory -Force -Path (Join-Path $pd 'marketplaces\kiwoom-ax\.claude-plugin')
         $vs = if ($Released -eq 'mixed') { @('0.2.0', '0.3.0') } else { @($Released, $Released) }
         @{ name = 'kiwoom-ax'; plugins = @($vs | ForEach-Object { @{ name = 'p'; version = $_ } }) } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $mf.FullName 'marketplace.json')
+        if ($Released -eq 'broken') { '{ "name": "kiwoom-ax", "plu' | Set-Content (Join-Path $mf.FullName 'marketplace.json') }
     }
     if ($State) { $State | Set-Content (Join-Path $home2 '.claude\kw-control-tower.state') }
     foreach ($lo in $Leftover) {
@@ -1431,6 +1433,27 @@ Check '두 등록 파일 중 하나라도 release 를 받지 않으면 등록을
 Check '등록이 release 가 아니면 GitHub 와 폴더를 비교하지 않는다' {
     $o = Invoke-Scenario -Installed $shaOld -Remote $shaNew -Clone $shaOld -Source $noRef
     ($o -match $refLate) -and ($o -notmatch $mkLate)
+}
+# 등록 파일만 바뀌고 폴더가 main 에 남은 PC 다. 놓치면 동기화가 플러그인 업데이트를 매 세션 조용히 건너뛴다.
+Check '등록은 release 인데 폴더가 다른 브랜치이면 다시 바꾸게 한다' {
+    ((Invoke-Scenario -Installed $shaNew -Remote $shaNew -CloneBranch 'main') -match $refLate) -and
+    ((Invoke-Scenario -Installed $shaNew -Remote 'fail' -Clone $shaOld -CloneBranch 'main') -match $refLate)
+}
+Check '내려받은 마켓플레이스 파일에 형식 오류가 있어도 나머지 알림을 전달한다' {
+    (Invoke-Scenario -Installed $shaOld -Remote $shaNew -Clone $shaOld -Released 'broken') -match $mkLate
+}
+Check '설치된 버전이 릴리즈된 버전보다 높으면 내리지 않는다: 세션 점검 훅' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Version '0.10.0' -Released '0.9.0'
+    ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $late)
+}
+# claude plugin update 는 사용자 범위로 설치한 것만 업데이트한다. 프로젝트 범위까지 보면 매 세션 실패로 나온다.
+Check '프로젝트 범위로 설치한 플러그인의 버전은 보지 않는다: 세션 점검 훅' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Version '0.2.0' -Released '0.2.0' -ProjectVersion '0.1.0'
+    ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $late)
+}
+Check '브랜치를 지정할 수 없는 등록은 바꾸게 하지 않는다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Clone 'none' -Source @{ source = 'directory'; path = 'C:\x' }
+    ($o -match '사내 설정과 다릅니다') -and ($o -notmatch $refLate)
 }
 Check '폴더를 읽지 못하고 GitHub 도 읽지 못해도 등록 차이는 판정한다' {
     (Invoke-Scenario -Installed $shaOld -Remote 'fail' -Clone 'none' -Source $noRef) -match $refLate
@@ -1872,7 +1895,7 @@ if ($a[0] -eq 'plugin' -and $a[1] -eq 'update') {
     if ($env:STUB_UP -eq 'noop') { exit 0 }
     $f = Join-Path $pd 'installed_plugins.json'
     $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
-    foreach ($s in @($j.plugins.($a[2]))) { $s.gitCommitSha = $env:STUB_NEW; $s.version = $env:STUB_VER_NEW }
+    foreach ($s in @($j.plugins.($a[2]) | Where-Object { $_.scope -ne 'project' })) { $s.gitCommitSha = $env:STUB_NEW; $s.version = $env:STUB_VER_NEW }
     $j | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $f
     exit 0
 }
@@ -1905,10 +1928,10 @@ function Invoke-SyncScenario {
     param([string]$Mk = 'ok', [string]$Up = 'ok', [string]$State = '', [switch]$Brief, [string]$Steps = '', [int]$Budget = 0, [int]$Sleep = 0, [string]$Bin = '',
           [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
           [string[]]$Leftover = @(), [string]$Ref = 'release', [string]$SettingsRef, [switch]$NoRegistration, [switch]$UpdateSwitch,
-          [switch]$NoRemote, [string]$OldVersion = '0.1.0', [string]$Released = '0.1.0', [string]$UpPartial = '',
+          [switch]$NoRemote, [string]$OldVersion = '0.1.0', [string]$Released = '0.1.0', [string]$UpPartial = '', [string]$ProjectVersion, [hashtable]$Source,
           [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code, [byte[]]$ClaudeMdBytes = $null)
     if (-not $PSBoundParameters.ContainsKey('SettingsRef')) { $SettingsRef = $Ref }
-    $mkSource = { param($r) $s = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins' }; if ($r) { $s.ref = $r }; $s }
+    $mkSource = { param($r) if ($Source) { return $Source }; $s = @{ source = 'github'; repo = 'KiwoomAX/kw-plugins' }; if ($r) { $s.ref = $r }; $s }
     $branch = if ($Ref) { $Ref } else { 'main' }
     $h = Join-Path $sy ("h-" + [guid]::NewGuid().ToString('n').Substring(0,6))
     $pd = Join-Path $h '.claude\plugins'
@@ -1920,6 +1943,7 @@ function Invoke-SyncScenario {
         $en[$id] = $true
     }
     foreach ($d in $Drop) { $plug.Remove($d) }
+    if ($ProjectVersion) { $plug['kw-control-tower@kiwoom-ax'] += @{ scope = 'project'; installPath = (Join-Path $pd 'cache\x'); version = $ProjectVersion } }
     @{ version = 2; plugins = $plug } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $pd 'installed_plugins.json')
     $set = @{ enabledPlugins = $en }
     if (-not $NoRegistration) { $set.extraKnownMarketplaces = @{ 'kiwoom-ax' = @{ source = (& $mkSource $SettingsRef); autoUpdate = $true } } }
@@ -2165,6 +2189,12 @@ Check 'main 만 받은 폴더가 사용 중이면 그 안에서 git 으로 relea
 # --- 버전으로 업데이트 대상 고르기
 $r = Invoke-SyncScenario -Steps '2' -OldVersion '0.2.0' -Released '0.2.0'
 Check '버전이 같으면 commit 번호가 달라도 업데이트하지 않는다: 동기화' { $r.Calls -notmatch 'plugin update' }
+$r = Invoke-SyncScenario -Steps '2' -OldVersion '0.10.0' -Released '0.9.0'
+Check '설치된 버전이 릴리즈된 버전보다 높으면 내리지 않는다: 동기화' { $r.Calls -notmatch 'plugin update' }
+$r = Invoke-SyncScenario -ProjectVersion '0.1.0'
+Check '프로젝트 범위로 설치한 플러그인이 이전 버전이어도 실패로 적지 않는다: 동기화' { ($r.Ver -eq '0.2.0') -and ($r.Code -eq 0) -and ($r.Out -notmatch '업데이트에 실패') }
+$r = Invoke-SyncScenario -NoRemote -Steps '1' -Source @{ source = 'directory'; path = 'C:\x' }
+Check '브랜치를 지정할 수 없는 등록은 고치지 않고 실패로 적지 않는다' { ($r.KnownRef -eq $null) -and ($r.SettingsRef -eq $null) -and ($r.Code -eq 0) -and ($r.State -notmatch 'updateFails') }
 $r = Invoke-SyncScenario -Steps '2' -Released 'mixed'
 Check '릴리즈된 버전을 읽지 못하면 업데이트하지 않는다' { $r.Calls -notmatch 'plugin update' }
 $r = Invoke-SyncScenario -Up 'noop'

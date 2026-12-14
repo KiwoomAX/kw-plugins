@@ -175,6 +175,15 @@
 5. 「마켓플레이스 등록 바꾸기」의 세 방법을 차례로 시험한다. 같은 이름으로 `KiwoomAX/kw-plugins#release` 를 다시 `add` 했을 때 `known_marketplaces.json` 의 `ref` 와 내려받은 폴더의 브랜치가 바뀌는지, 등록 파일에 `ref` 를 직접 넣고 `marketplace update` 를 했을 때 바뀌는지 본다. 어느 방법이든 플러그인 6개가 제거되지 않는지도 본다.
 6. 등록이 `release` 인 PC 에서 클로드 코드의 자동 업데이트(`autoUpdate`)가 `release` 의 최신 commit 을 받는지 본다. 문서는 `marketplace update` 가 그 브랜치를 받는다고만 적고, 자동 업데이트는 간접 근거만 있다.
 
+**확인 결과(2026-12-14).** Claude Code 2.1.346 을 격리한 설정 폴더와 로컬 코드 저장소로 실행했다. 실제 GitHub 코드 저장소와 시험 PC 에서는 아직 확인하지 않았다.
+
+- 1번: `marketplace.json` 항목의 버전이 `installed_plugins.json` 의 `version` 에 기록되고, `gitCommitSha` 는 마켓플레이스의 commit 번호다.
+- 4번: 내려받은 직후 `.git/refs/heads/release` 파일이 있다. `packed-refs` 로 옮겨지는 때는 보지 못했다.
+- 5번: 두 등록 파일에 `ref` 를 적고 `marketplace update` 를 실행하면 폴더가 `release` 로 바뀌고 플러그인은 제거되지 않는다. 이 방법을 쓴다. 다만 `main` 과 `release` 가 같은 commit 이면 명령이 성공해도 폴더가 `main` 에 남으므로 동기화가 폴더 안에서 git 으로 옮긴다.
+- 6번: 자동 업데이트가 `release` 를 따른다. `release` 가 0.3.0, `main` 이 0.4.0 일 때 등록이 `release` 인 환경은 0.3.0 을, `ref` 가 없는 환경은 0.4.0 을 받았다. 자동 업데이트는 세션을 켜 두기만 하면 24분 동안 실행되지 않았고, 첫 메시지를 보낸 뒤 몇 분 안에 실행됐다.
+- `claude plugin update` 는 더 낮은 버전으로도 내린다. 그래서 세션 점검과 동기화는 설치된 버전이 릴리즈된 버전과 다를 때가 아니라 낮을 때만 업데이트한다.
+- 2번과 3번은 시나리오 시험으로만 확인했다.
+
 ## 함께 고칠 파일
 
 | 파일 | 고칠 내용 |

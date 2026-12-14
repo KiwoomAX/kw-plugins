@@ -289,11 +289,15 @@ function Update-CloneInPlace([string]$Name, [string]$Ref) {
 function Test-MarketplaceRef([string]$Name, [string]$Ref) {
     # 우리 마켓플레이스가 목록의 ref 를 받는지 디스크에서 확인한다. 등록이 있는 파일의 source.ref 와 내려받은 폴더의
     # 브랜치가 모두 같아야 한다. 등록만 바뀌고 폴더가 남아 있으면 이전 브랜치의 내용으로 업데이트하게 된다.
+    $takesRef = $false
     $known = Read-Json $knownPath
     $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
     foreach ($reg in @((Get-Prop $kr $Name), (Get-Prop (Get-Prop (Read-Json $settingsPath) 'extraKnownMarketplaces') $Name))) {
-        if ($null -ne $reg -and "$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $Ref) { return $false }
+        if (-not (Test-TakesRef $reg)) { continue }
+        $takesRef = $true
+        if ("$(Get-Prop (Get-Prop $reg 'source') 'ref')" -ne $Ref) { return $false }
     }
+    if (-not $takesRef) { return $true }
     $h = Join-Path $pluginsDir "marketplaces\$Name\.git\HEAD"
     if (-not (Test-Path -LiteralPath $h)) { return $false }
     return ((Get-Content -LiteralPath $h -Raw -Encoding UTF8).Trim() -eq "ref: refs/heads/$Ref")
@@ -301,7 +305,7 @@ function Test-MarketplaceRef([string]$Name, [string]$Ref) {
 function Set-SourceRef($Registration, [string]$Ref) {
     # 등록의 source 에 ref 를 적고, 바꿨으면 참을 돌려준다. 등록이 없으면 바꾸지 않는다.
     $source = Get-Prop $Registration 'source'
-    if ($null -eq $source -or "$(Get-Prop $source 'ref')" -eq $Ref) { return $false }
+    if (-not (Test-TakesRef $Registration) -or "$(Get-Prop $source 'ref')" -eq $Ref) { return $false }
     $source | Add-Member -NotePropertyName 'ref' -NotePropertyValue $Ref -Force
     return $true
 }
@@ -387,6 +391,20 @@ function Get-ReleasedVersion {
     if ($first -notmatch '^\d+\.\d+\.\d+$') { return $null }
     foreach ($i in $items) { if ("$(Get-Prop $i 'version')" -ne $first) { return $null } }
     return $first
+}
+
+function Test-OlderVersion([string]$Version, [string]$Released) {
+    # 설치된 버전이 릴리즈된 버전보다 낮으면 참이다. 버전 형식이 아닌 값은 버전을 쓰기 전에 설치한 것이라 낮다고 본다.
+    # 다르기만 해도 업데이트하면 claude plugin update 가 더 낮은 버전으로 내린다. 세션 점검 훅에도 같은 함수가 있다.
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { return $true }
+    return ([version]$Version -lt [version]$Released)
+}
+
+function Test-TakesRef($Registration) {
+    # 등록에 브랜치를 지정할 수 있는지 본다. 폴더를 직접 등록한 것(source 가 directory)이나 source 가 없는 것에는
+    # ref 를 적을 수 없다. 바꾸려 하면 매 세션 실패가 되풀이된다. 세션 점검 훅에도 같은 함수가 있다.
+    $source = Get-Prop $Registration 'source'
+    return ($null -ne (Get-Prop $source 'repo')) -or ($null -ne (Get-Prop $source 'url'))
 }
 
 function Get-OldVersionText {
@@ -656,7 +674,7 @@ try {
     }
     if (-not $WhatIfOnly) { $state['suggestedDone'] = ($done -join ';') }
 
-    # 우리 마켓플레이스에서 온 플러그인의 설치된 버전이 릴리즈된 버전과 다르면 업데이트한다. 자동 업데이트가 해 주기로 되어
+    # 우리 마켓플레이스에서 온 플러그인의 설치된 버전이 릴리즈된 버전보다 낮으면 업데이트한다. 자동 업데이트가 해 주기로 되어
     # 있는 일인데 실제로는 멈추는 것을 확인했다. install 은 이미 설치된 것에 쓰지 않는다.
     # 사용자가 비활성화해 둔 값을 true 로 덮기 때문이고, 버전만 바꾸는 것은 update 다.
     $ipPath = Join-Path $pluginsDir 'installed_plugins.json'
@@ -671,14 +689,16 @@ try {
         if (-not $released -or $null -eq $ipOf) { continue }
         foreach ($pluginId in @($ipOf.PSObject.Properties.Name)) {
             if (-not $pluginId.EndsWith("@$mkName")) { continue }
-            $old = @(Get-Prop $ipOf $pluginId | ForEach-Object { "$(Get-Prop $_ 'version')" } | Where-Object { $_ -ne $released })
+            # claude plugin update 는 사용자 범위로 설치한 것만 업데이트한다. 프로젝트 범위까지 보면 매 세션 실패가 된다.
+            $old = @(Get-Prop $ipOf $pluginId | Where-Object { @($null, 'user') -contains (Get-Prop $_ 'scope') } |
+                     ForEach-Object { "$(Get-Prop $_ 'version')" } | Where-Object { Test-OlderVersion $_ $released })
             if ($old.Count -eq 0) { continue }
             $ok = Invoke-Claude @('plugin', 'update', $pluginId)
             if ($WhatIfOnly) { continue }
             # 명령이 성공했다고 해도 버전이 그대로면 실패다. 기록된 버전으로 확인한다.
             if ($ok) {
                 $now = @(Get-Prop (Get-Prop (Read-Json $ipPath) 'plugins') $pluginId)
-                $ok = @($now | Where-Object { "$(Get-Prop $_ 'version')" -ne $released }).Count -eq 0
+                $ok = @($now | Where-Object { @($null, 'user') -contains (Get-Prop $_ 'scope') -and (Test-OlderVersion "$(Get-Prop $_ 'version')" $released) }).Count -eq 0
             }
             if ($ok) {
                 Note "플러그인을 새 버전으로 업데이트했습니다: $pluginId" -Moved
