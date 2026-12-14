@@ -107,14 +107,6 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    `gh` 가 로그인 오류를 내면 멈추고 담당자에게 `gh auth login` 을 직접 실행하라고 알린다. **목록을 보지 못한
    채로 새 repo 를 만들지 않는다.**
 
-   **배포까지 마친 대시보드는 포트 등록부에도 적혀 있다.** 담당자가 볼 권한이 없어 위 목록에 안 보이는 repo 를
-   여기서 찾는다. `repo` 칸이 repo 이름이다. 등록부에 닿지 못하면 그것만 알리고 위 목록으로 판단한다.
-
-   ```powershell
-   $q = '{"query":"select port, container, repo from kw_deploy.port where service_type = ''dashboard'' order by port"}'
-   Invoke-RestMethod -Uri 'http://192.7.9.45:8700/v1/query/all-dict' -Method Post -ContentType 'application/json' -Body $q
-   ```
-
 3. **찾은 repo 확인.** 찾은 repo 가 있으면 주소와 마지막 push 시각을 보여 주고 「이 본부의 대시보드가
    맞습니까」라고 묻는다. 맞다고 하면 받아서 그 폴더에서 이어서 작업한다. 받은 폴더에 `src/frontend/src/shell/`
    이 있으면 「조직 이름 적기」로 가고, 없으면 옛 대시보드이므로 「이미 만든 대시보드를 옮길 때」로 간다.
@@ -123,9 +115,9 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    gh repo clone KiwoomAX/<찾은 이름>
    ```
 
-   **포트 등록부에서만 찾았으면 받지 못한다.** `gh repo list` 에 안 보이고 등록부에만 있는 repo 는 담당자에게
-   볼 권한이 없어 `gh repo clone` 이 `Could not resolve to a Repository` 로 실패한다. 등록부에는 마지막 push 시각도
-   없다. 「GitHub 코드 저장소는 있으나 볼 권한이 없다」고 알리고 AX 팀에 권한을 요청하라고 한 뒤 멈춘다. 새로 만들지 않는다.
+   **운영 중인 대시보드가 목록에 없으면 받지 못한다.** 이 본부 대시보드가 `http://192.7.9.45/<접두어>/` 로 이미 열리는데
+   `gh repo list` 에 안 보이면 담당자에게 볼 권한이 없는 것이다. 「GitHub 코드 저장소는 있으나 볼 권한이 없다」고 알리고
+   AX 팀에 권한을 요청하라고 한 뒤 멈춘다. 새로 만들지 않는다.
 
    **담당자가 모른다고 하면 만들지 않고 멈춘다.** 이 본부의 대시보드를 전에 만든 사람에게 GitHub 코드 저장소 주소를
    물어보라고 알린다. 확신 없이 만들면 둘이 된다.

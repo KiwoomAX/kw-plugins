@@ -4,7 +4,7 @@ SKILL.md 의 3단계에서 연다. 배포 설정 파일(KiwoomAX `kiwoom-deploy.
 
 ## compose 틀
 
-아래 틀을 그대로 두고 이름·포트·경로만 바꾼다. 안 쓰는 줄은 지운다 — 주석까지 그대로 옮겨
+아래 틀을 그대로 두고 이름·경로만 바꾼다. 안 쓰는 줄은 지운다 — 주석까지 그대로 옮겨
 붙이지 않는다.
 
 **compose 파일이 이미 있으면 새로 만들지 않고 그 파일을 고친다.** 서비스 정의가 두 곳에 생기면
@@ -27,15 +27,13 @@ services:
         GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-108948292}
       secrets:                              # 빌드 때만 보인다. 컨테이너에는 들어가지 않는다
         - ghpem
-    ports:
-      - "<배정한 호스트 포트>:<컨테이너 포트>"
     env_file:
       - .env                                # 파이프라인이 자격증명에서 복원한다
     environment:
       - SERVICE_NAME=kiwoom-<이름>
     restart: unless-stopped
     healthcheck:                            # 배포 성공 판정. 실패하면 직전 버전으로 되돌린다
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:<컨테이너 포트>/')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -46,8 +44,10 @@ secrets:
     file: ./certs/kiwoom.pem
 ```
 
-프론트엔드(nginx)면 `build.args` 로 `VITE_*` 를 넘기고 `ports` 를 `"<호스트>:80"` 으로 두며
-`healthcheck` 는 `["CMD", "wget", "-qO-", "http://127.0.0.1/"]` 로 바꾼다. `localhost` 로 적으면 컨테이너
+`ports:` 는 두지 않는다. 이미 있는 compose 에 있으면 지운다(SKILL.md 2단계). 앱이 `8000` 이 아닌 포트로 들으면
+healthcheck 주소의 `8000` 을 그 포트로 바꾼다.
+
+프론트엔드(nginx)면 `build.args` 로 `VITE_*` 를 넘기고 `healthcheck` 는 `["CMD", "wget", "-qO-", "http://127.0.0.1/"]` 로 바꾼다. `localhost` 로 적으면 컨테이너
 안에서 `::1` 로 먼저 풀려, IPv4 에만 붙은 nginx 가 거부하고 늘 unhealthy 가 된다.
 
 ## 환경변수
@@ -223,7 +223,7 @@ mkdir -p /home/chshin84/opt/<저장소 이름>/data
 
 ## 이미 도는 서비스를 넘겨받을 때
 
-1단계의 `--find` 가 「뜬다」를 출력했으면 이 서비스는 Jenkins 밖에서 이미 실행 중이다. 두 가지가 달라진다.
+1단계에서 이미 도는 서비스로 판정했으면 이 서비스는 Jenkins 밖에서 이미 실행 중일 수 있다. 두 가지가 달라진다.
 
 **지금 쓰는 경로를 짐작하지 않는다.** 담당자는 서버를 볼 수 없고, README 나 폴더 구조로 추측한
 경로가 틀리면 첫 배포가 자료 없는 화면을 띄운다. AX 팀에 「`<컨테이너>` 가 지금 쓰는 마운트 경로를
