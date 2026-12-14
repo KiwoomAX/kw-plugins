@@ -1137,7 +1137,7 @@ Write-Host '최신 버전 점검'
 $syncCode = Get-CodeOnly $syncSrc
 # 내려받은 마켓플레이스의 HEAD 를 읽으려면 .git\HEAD 가 가리키는 ref 파일을 찾아가야 한다.
 # 슬래시를 빈 문자열로 바꾸면 refs/heads/main 이 refsheadsmain 이 되어 언제나 없는
-# 파일을 가리키고, 최신 버전이 아닌 것을 조용히 한 번도 알리지 않는다. Join-Path 는
+# 파일을 가리키고, 릴리즈된 버전이 아닌 것을 조용히 한 번도 알리지 않는다. Join-Path 는
 # 슬래시를 그대로 받으므로 바꿀 것이 없다.
 foreach ($pair in @(@{ Name = '세션 점검 훅'; Src = $hookCode }, @{ Name = '동기화'; Src = $syncCode })) {
     Check "ref 경로에서 슬래시를 삭제하지 않는다: $($pair.Name)" {
@@ -1145,7 +1145,7 @@ foreach ($pair in @(@{ Name = '세션 점검 훅'; Src = $hookCode }, @{ Name = 
     }
 }
 # 훅과 동기화 스크립트가 같은 값을 봐야 세션 점검 훅이 알린 것을 동기화가 고친다. 한쪽만 고치면 훅은
-# 최신 버전이 아니라고 하는데 동기화는 업데이트할 것이 없다고 하는 상태가 된다.
+# 다르다고 하는데 동기화는 업데이트할 것이 없다고 하는 상태가 된다.
 Check '세션 점검 훅과 동기화가 같은 방식으로 ref 를 읽는다' {
     ($hookCode -match 'Join-PathText \$g \(\$line\.Substring\(5\)\)') -and
     ($syncCode -match 'Join-Path \$g \(\$line\.Substring\(5\)\)')
@@ -1206,7 +1206,7 @@ foreach ($vf in $verFns) {
 }
 
 # info/refs 응답의 첫 줄은 4자리 길이 접두사가 sha 앞에 붙는다. 접두사를 sha 로
-# 잘못 잡으면 매 세션 최신 버전이 아니라고 나와 동기화가 되풀이된다. 실제 응답의 첫 줄 형식으로 본다.
+# 잘못 잡으면 매 세션 다르다고 나와 동기화가 되풀이된다. 실제 응답의 첫 줄 형식으로 본다.
 Check 'GitHub 의 최신 버전 번호를 바르게 읽는다' {
     $fn = [regex]::Match($hookSrc, '(?s)function Get-RemoteHead \{.*?\n\}').Value
     $sha = '811b47e87fec64c141e23ef69634eafb638b4d40'
