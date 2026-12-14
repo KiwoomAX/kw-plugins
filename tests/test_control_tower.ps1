@@ -1526,11 +1526,12 @@ if ($Brief) {
     Write-Host '@@reload-plugins@@'
 } else { Write-Host '1. 마켓플레이스를 등록하고 최신 버전으로 업데이트합니다.' }
 '@
-Check '로그인하지 않은 PC 에는 로그인 안내를 한 줄로 알린다' {
-    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh
+# kw-plugins 설치와 업데이트에는 로그인이 필요 없다. 화면에는 내지 않고 필요한 작업에서만 클로드가 안내한다(2026-12-14 사용자 결정).
+Check '로그인하지 않은 PC 의 화면에는 로그인 안내를 내지 않고 클로드에게만 필요할 때 안내하라고 한다' {
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Monday'
+    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Monday' -Context
     # 필수 플러그인 안내에 kw-github 라는 이름이 나오므로 대소문자를 가리는 -cmatch 로 GitHub 만 찾는다.
-    $gh = @($o -split "`n" | Where-Object { $_ -cmatch 'GitHub|gh auth|초대' })
-    ($gh.Count -eq 1) -and ($gh[0] -match '^KW 컨트롤 타워: 사내 GitHub 로그인이 필요합니다\. .*gh auth login --web')
+    ($o -cnotmatch 'GitHub|gh auth') -and ($c -match '사용자에게 먼저 언급하지 말고[^\n]*gh auth login --web') -and ($c -match '올리거나 비공개 코드 저장소를 받을 때만')
 }
 Check '로그인한 PC 에는 로그인 안내를 내지 않는다' {
     (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec') -notmatch 'gh auth login'
@@ -1687,16 +1688,13 @@ Check '세션 점검: 앞에 공백이 있는 전역 메모리 표시 줄도 블
         -ClaudeMd ($gmBlock.Replace('# BEGIN global-memory', '  # BEGIN global-memory').Replace('# END global-memory', ' #  END global-memory'))
     ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch '블록 밖 원문')
 }
-Check '월요일이 아니어도 로그인 안내는 낸다' {
-    (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Tuesday') -match 'gh auth login'
-}
 # git 은 섹션과 항목 이름의 대소문자를 구분하지 않고, 따옴표와 줄 끝 주석을 값에서 뺀다. 훅이 다르게 읽으면
 # 승인한 PC 에서도 안내가 끝나지 않는다.
 Check '대소문자와 따옴표와 주석이 달라도 같은 명의로 읽는다' {
     $cfg = "# 메모`n[User]`n`tName = `"홍길동`"`n`tEMAIL = hong@kiwoomam.com ; 사내 메일`n[kw-control-tower]`n`tapprovedemail = hong@kiwoomam.com`n"
     (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $cfg) -notmatch $idLine
 }
-# 로그인 전에는 명의를 GitHub 에서 읽을 수 없다. 안내를 2개 내지 않고, 클로드가 로그인 뒤에 이어 가게 한다.
+# 로그인 전에는 명의를 GitHub 에서 읽을 수 없다. 화면 안내를 내지 않고, 클로드가 로그인 뒤에 이어 가게 한다.
 # 로그인은 사람이 브라우저에서 승인할 때까지 끝나지 않으므로 기본 제한 시간 2분으로는 중단된다.
 Check '로그인하지 않은 PC 에는 명의 안내를 따로 내지 않고 로그인 뒤에 이어 가게 한다' {
     $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh

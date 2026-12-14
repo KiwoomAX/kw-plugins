@@ -682,11 +682,8 @@ try {
     }
 
     # --- 질문 13. 사내 GitHub 로그인이 되어 있나 ---------------------------
-    # 이것은 $asks 로 간다. 브라우저 승인이 필요해 동기화가 대신할 수 없다. $notes 에 넣으면
-    # 로그인하지 않은 PC 에서 매 세션 동기화가 실행되고도 아무것도 고치지 못한다.
-    #
-    # "고칠 수 있는 것만 확인한다" 는 규칙의 예외다. 사용자가 고칠 수 있고 고치면 멈추므로
-    # 없앨 수 없는 소음이 되지 않는다.
+    # 화면에 알리지 않고 클로드에게만 전달한다(2026-12-14 사용자 결정). kw-plugins 는 공개 코드 저장소라 설치와
+    # 업데이트에 로그인이 필요 없고, 코드를 올리거나 비공개 코드 저장소를 받을 때만 필요하다.
     #
     # 파일로 알 수 있는 것은 "로그인한 적 있다" 까지다. 토큰이 만료되거나 취소되어도 파일은
     # 남는다. 그것까지 확인하려면 gh 를 실행하고 네트워크에 나가야 한다.
@@ -712,8 +709,8 @@ try {
     # 스크립트가 같은 파일에 적는다.
     #
     # 이것도 $asks 로 간다. 무엇이 본인 메일인지는 사용자가 승인해야 하므로 동기화가 대신할 수
-    # 없다. 로그인 전에는 GitHub 에서 메일을 읽을 수 없으므로 로그인 안내 하나만 내고,
-    # 클로드가 로그인 뒤에 이어 간다. ~/.gitconfig 를 읽는 것은 2026-10-02 사용자 승인이다.
+    # 없다. 로그인 전에는 GitHub 에서 메일을 읽을 수 없으므로 화면 안내를 내지 않고,
+    # 로그인이 필요한 작업을 할 때 클로드가 로그인 뒤에 이어 간다. ~/.gitconfig 를 읽는 것은 2026-10-02 사용자 승인이다.
     $gitId = Read-GitIdentity (Join-PathText $userHome '.gitconfig')
     $idOk = $gitId.Name -and $gitId.Email -and ($gitId.Approved -eq $gitId.Email)
     # 로그인과 메일 읽기 권한 추가는 사람이 브라우저에서 승인할 때까지 끝나지 않아, 도구의 기본
@@ -732,10 +729,11 @@ try {
                    "pwsh -NoProfile -ExecutionPolicy Bypass -File `"$idScript`" 로 제안을 받아 사용자가 승인한 뒤에 적용하라."
 
     if (-not $loggedIn) {
-        # 한 줄로 낸다. 매 세션 표시되는 안내라 길면 아래의 다른 알림을 밀어낸다(2026-09-29 사용자 결정).
-        $hint = "로그인 명령을 대신 실행할 때는 $browserHint"
+        $hint = 'GitHub 에 로그인되어 있지 않다. 플러그인 설치와 업데이트에는 로그인이 필요 없으니 로그인하라고 하지 마라. ' +
+                "코드를 GitHub 에 올리거나 비공개 코드 저장소를 받을 때만 로그인을 안내하라. 명령은 $loginCommand 이다. 대신 실행할 때는 $browserHint"
         if (-not $idOk) { $hint += " 로그인이 끝나면 git 명의 확인으로 이어 가라. $idHint" }
-        Add-Ask "사내 GitHub 로그인이 필요합니다. 다음을 실행하고 열리는 페이지에 Ctrl+V 로 코드를 붙여 넣으십시오: $loginCommand" $hint
+        Add-QuietRule $hint
+        if (-not $gitId.Name -or -not $gitId.Email) { Add-QuietRule $idQuietRule }
     } elseif (-not $idOk -and [datetime]::Now.DayOfWeek -eq [DayOfWeek]::Monday) {
         # 월요일에만 안내한다. 근거와 부작용은 설계 문서 「명의 안내는 월요일에만 낸다」에 있다.
         $text = if ($gitId.Email) { "git 명의를 아직 확인하지 않았습니다(user.email: $($gitId.Email))." }
