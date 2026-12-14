@@ -1,6 +1,6 @@
 # Jenkins 로그와 함정
 
-SKILL.md 의 4단계에서 AX 팀 답변의 빌드 결과가 `Finished: SUCCESS` 가 아닐 때, 그리고 배포 뒤 사용자가
+SKILL.md 의 4단계에서 빌드 결과(KiwoomAX 는 Jenkins 콘솔 출력, KiwoomAM 은 AX 팀 답변)가 `Finished: SUCCESS` 가 아닐 때, 그리고 배포 뒤 사용자가
 증상을 말할 때 연다.
 
 ## 콘솔 로그에 나오는 줄
@@ -11,7 +11,7 @@ Build → Record → Deploy → Health check → Rollback(실패했을 때만) �
 | 로그에 나오는 줄 | 뜻 | 어떻게 한다 |
 |---|---|---|
 | `Gate: main 외 브랜치(…) → 빌드/배포 안 함` | 브랜치를 잘못 올렸다 | `main` 에 올린다 |
-| `Gate: 스케줄 + 직전 성공 빌드 이후 커밋 없음 → 건너뜀` | 자정 cron 인데 마지막 성공 배포 뒤 새 커밋이 없다 | 정상이다. 지금 배포하려면 AX 팀에 빌드를 요청한다 |
+| `Gate: 스케줄 + 직전 성공 빌드 이후 커밋 없음 → 건너뜀` | 자정 cron 인데 마지막 성공 배포 뒤 새 커밋이 없다 | 정상이다. 지금 배포하려면 Jenkins 에서 직접 빌드한다(KiwoomAM 은 AX 팀에 요청) |
 | `Gate: 실행 조건 불충족 → 이후 stage 건너뜀` · `Finished: NOT_BUILT` | 위 두 조건 중 하나로 실행하지 않았다 | 위 두 줄을 먼저 본다 |
 | `kiwoomDeploy: healthContainer 파라미터는 필수입니다` | KiwoomAM 의 Jenkinsfile 에 그 값을 안 넣었다 | jenkinsfile.md 의 틀을 다시 본다 |
 | `kiwoom-deploy.yml: <키>: …` · `kiwoomDeployFromConfig: kiwoom-deploy.yml 값 검사 실패` | KiwoomAX 설정 파일 값이 규칙에 맞지 않는다 | 줄마다 적힌 키와 이유대로 고친다. 받는 키는 jenkinsfile.md 의 KiwoomAX 절에 있다 |
@@ -49,9 +49,9 @@ Build → Record → Deploy → Health check → Rollback(실패했을 때만) �
 | `docker: command not found` | 정상이다. 검증은 원래 Jenkins 가 한다 | 그대로 4단계 기본 길로 간다. 설치를 요구하지 않는다 |
 | Build 는 통과했는데 Health check 에서 실패한다 | 그 서비스가 쓰는 키가 자격증명에 없다. 파이프라인은 파일이 비었는지만 본다 | 3단계로 돌아가 그 키를 `${VAR:?}` 로 적는다. 그러면 다음 빌드가 이름을 대며 멈춘다 |
 | 빌드는 `FAILURE` 인데 서비스는 잘 돈다 | 새 버전이 헬스에 실패해 직전 버전으로 되돌아갔다 | 로그의 `Rollback:` 줄과 빌드 설명을 확인하고 `=== 실패 로그 ===` 로 원인을 고친다 |
-| push 했는데 몇 시간째 배포가 안 된다 | 정상이다. 새 AX 서버는 AX 팀이 빌드를 실행할 때만 배포한다 | SKILL.md 「AX 팀에 요청하기」의 배포 요청을 보냈는지 본다 |
-| AX 팀이 잡이 없다고 답한다 | `main` 에 배포 설정 파일(KiwoomAX 는 `kiwoom-deploy.yml`, KiwoomAM 은 `Jenkinsfile`)이 없다 | 파일 이름과 브랜치를 본다 |
+| push 했는데 몇 시간째 배포가 안 된다 | 정상이다. push 한 변경은 그날 자정 정기 빌드가 배포한다 | 바로 반영하려면 Jenkins 에서 직접 빌드한다(KiwoomAM 은 AX 팀에 요청) |
+| Jenkins 에 잡이 보이지 않는다 | `main` 에 배포 설정 파일(KiwoomAX 는 `kiwoom-deploy.yml`, KiwoomAM 은 `Jenkinsfile`)이 없거나, GitHub 저장소 쓰기 권한이 없다 | 파일 이름과 브랜치를 본다. 권한은 저장소 관리자에게 받고 5분 뒤 다시 본다 |
 | Health check 가 기다리지 않고 바로 실패한다 | 빌드하는 서비스 어디에도 healthcheck 가 없다 | compose 나 Dockerfile 에 넣는다 |
 | 컨테이너는 뜨는데 앱이 import 에 실패한다 | DooD 에서 상대경로 마운트가 빈 디렉터리로 덮였다 | override 에 `volumes: !reset []` |
 | 배포는 성공했는데 기능 하나가 조용히 빠졌다 | `!reset []` 이 살려야 할 절대경로 마운트까지 지웠다 | `!override` 로 그것만 다시 적는다 |
-| 첫 빌드가 `Prepare secrets` 단계에서 자격증명 `env-<서비스>` 를 찾지 못하고 멈춘다 | AX 팀이 이 저장소의 자격증명을 아직 만들지 않았다 | 문의 서비스에서 등록 완료 답변을 받은 뒤 같은 배포 문의에 빌드를 다시 요청한다. 문의하지 않았으면 SKILL.md 의 「AX 팀에 요청하기」대로 안내한다 |
+| 첫 빌드가 `Prepare secrets` 단계에서 자격증명 `env-<서비스>` 를 찾지 못하고 멈춘다 | AX 팀이 이 저장소의 자격증명을 아직 만들지 않았다 | 문의 서비스에서 등록 완료 답변을 받은 뒤 Jenkins 에서 다시 빌드한다(KiwoomAM 은 같은 배포 문의에 다시 요청). 문의하지 않았으면 SKILL.md 의 「AX 팀에 요청하기」대로 안내한다 |
