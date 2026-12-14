@@ -773,8 +773,12 @@ $restartLine = 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
 function Send-Hook {
     # 전역 CLAUDE.md 에서 지운 원문을 클로드가 전역 메모리로 옮기게 하는 지시. 화면 알림과 따로 정하고
     # 사용자 화면(systemMessage)에는 넣지 않는다. 낼 말이 없는 세션에서도 나간다.
+    # 자동 실행 세션(claude -p, SDK)에는 내지 않는다(2026-12-14 사용자 결정). 맡은 작업의 결과에 옮긴 내용이 섞인다.
+    # 파일은 그대로 남아 다음 대화형 세션이 옮긴다. 값이 없거나 모르는 값이면 대화형으로 보고 낸다.
     $pending = @()
-    try { $pending = Get-PendingMoves $moveDir ([datetime]::Now) } catch { }
+    if (-not "$env:CLAUDE_CODE_ENTRYPOINT".StartsWith('sdk-', [StringComparison]::Ordinal)) {
+        try { $pending = Get-PendingMoves $moveDir ([datetime]::Now) } catch { }
+    }
     if ($null -eq $pending) { $pending = @() }
     if ($say.Count -eq 0 -and $quietRules.Count -eq 0 -and $pending.Count -eq 0) { return }
     $ctx = @()

@@ -1408,10 +1408,13 @@ Check '승인한 명의면 요일과 상관없이 보호 규칙을 주지 않는
 }
 # 가짜 홈은 목록과 다른 곳이 늘 있어 화면에 낼 말이 없는 세션을 시나리오로 만들 수 없다. 그래서
 # Send-Hook 을 떼어 화면에 낼 말 없이 규칙만 있는 세션을 본다.
-function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir) {
+# 시험을 실행한 세션의 값이 섞이지 않게 실행 방식(CLAUDE_CODE_ENTRYPOINT)을 시험마다 지정하고 되돌린다.
+function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir, [string]$Entry = 'cli') {
+    $oldEntry = $env:CLAUDE_CODE_ENTRYPOINT
+    $env:CLAUDE_CODE_ENTRYPOINT = $Entry
     $fn = [regex]::Match($hookSrc, '(?s)function Send-Hook \{.*?\n\}').Value
     $rulesLib = Join-Path $plugin 'scripts\claude-md-rules.ps1'
-    & {
+    try { & {
         $say = New-Object System.Collections.ArrayList; foreach ($s in $Screen) { [void]$say.Add($s) }
         $quietRules = New-Object System.Collections.ArrayList; foreach ($r in $Rules) { [void]$quietRules.Add($r) }
         $askHints = @(); $syncLog = $null; $restartLine = 'kw-control-tower: 다시 켜야 새 버전이 적용됩니다.'
@@ -1419,7 +1422,7 @@ function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir) 
         . $rulesLib
         . ([scriptblock]::Create($fn))
         Send-Hook
-    }
+    } } finally { $env:CLAUDE_CODE_ENTRYPOINT = $oldEntry }
 }
 Check '화면에 낼 말 없이 규칙만 있으면 화면 알림과 먼저 전하라는 지시 없이 규칙만 준다' {
     $j = Invoke-SendHook -Rules @('규칙 하나.') | ConvertFrom-Json
@@ -1461,6 +1464,26 @@ Check '이전 지시: 화면 알림과 함께 있어도 화면에는 지시를 �
     'x' | Set-Content (Join-Path $md '20261211-090000.md')
     $j = Invoke-SendHook -Screen @('KW 컨트롤 타워: 알림.') -MoveDir $md | ConvertFrom-Json
     ($j.systemMessage -eq 'KW 컨트롤 타워: 알림.') -and ($j.hookSpecificOutput.additionalContext -match '\.처리중')
+}
+# claude -p 와 SDK 는 값이 sdk- 로 시작한다. 2026-12-14 에 claude -p 의 훅에서 sdk-cli 를 확인했다.
+Check '이전 지시: 자동 실행 세션에는 내지 않고 옮길 파일은 그대로 둔다' {
+    $md = Join-Path $scn 'move-d'
+    New-Item -ItemType Directory -Force -Path $md | Out-Null
+    $f = Join-Path $md '20261211-090000.md'
+    'x' | Set-Content $f
+    $none = @('sdk-cli', 'sdk-ts', 'sdk-py' | Where-Object { $null -ne (Invoke-SendHook -MoveDir $md -Entry $_) })
+    ($none.Count -eq 0) -and (Test-Path -LiteralPath $f)
+}
+Check '이전 지시: 자동 실행 세션에도 화면 알림과 규칙은 그대로 준다' {
+    $md = Join-Path $scn 'move-d'
+    $j = Invoke-SendHook -Screen @('KW 컨트롤 타워: 알림.') -Rules @('규칙 하나.') -MoveDir $md -Entry 'sdk-cli' | ConvertFrom-Json
+    $ctx = $j.hookSpecificOutput.additionalContext
+    ($j.systemMessage -eq 'KW 컨트롤 타워: 알림.') -and ($ctx -match '규칙 하나') -and ($ctx -notmatch '\.처리중')
+}
+Check '이전 지시: 실행 방식 값이 없거나 다른 대화형 화면이면 낸다' {
+    $md = Join-Path $scn 'move-d'
+    $got = @('', 'claude-vscode', 'claude-desktop' | Where-Object { (Invoke-SendHook -MoveDir $md -Entry $_) -match '\.처리중' })
+    $got.Count -eq 3
 }
 # 가짜 홈에는 동기화 스크립트가 없어 훅이 점검에서 찾은 다른 곳을 그대로 나열한다. 6단계 해당 여부를 그 나열로 본다.
 $gmBlock = "# BEGIN AX 설치 (자동 생성 블록이므로 직접 고치지 마십시오)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# BEGIN global-memory (자동 생성 블록이므로 직접 고치지 마십시오)`n@global-memory/MEMORY.md`n# END global-memory`n"
