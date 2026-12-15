@@ -38,6 +38,8 @@ PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올린
 HISTORY_REASON = "main·master·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 UNKNOWN_TARGET_REASON = ("지울 branch 를 명령에서 알 수 없는 push(업로드)는 차단됩니다. "
                          "branch 이름을 적어 git push origin --delete <branch> 로 지워 주세요.")
+NO_VERIFY_REASON = "검사를 끄는 --no-verify push(업로드)는 차단됩니다. --no-verify 를 빼고 다시 올려 주세요."
+TAG_REASON = "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요."
 GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령에 직접 적어 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
@@ -45,9 +47,9 @@ REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설�
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
 FORCE_REASON = ("main·master·release_AX 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
-                "덮어쓸 수 있다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않는다. "
-                "main·master·release_AX 의 기록은 덮어쓰지 않는다.")
-# 기본 branch 가 master 인 KiwoomAX 레포도 있다(리뷰 반영 2026-12-03). pre-push 훅은 main 만 지킨다. 그 훅이
+                "덮어쓸 수 있습니다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않습니다. "
+                "main·master·release_AX 의 기록은 덮어쓰지 않습니다.")
+# 기본 branch 가 master 인 KiwoomAX 레포도 있다(리뷰 반영 2026-12-03). pre-push 훅은 main 과 release_AX 만 지킨다. 그 훅이
 # 설치되는 기능 레포는 저장 스크립트가 master 를 main 으로 옮긴 뒤 master 를 지우기 때문이다.
 # release_AX 는 사내 모든 PC 가 받는 배포 branch 다(사용자 결정 2026-12-15).
 PROTECTED_BRANCHES = {"main", "master", "release_AX"}
@@ -250,19 +252,19 @@ def _push_sends(args):
 def _push_check(args):
     """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch) 목록) 이다.
 
-    --no-verify 는 --dry-run 이어도 HISTORY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
-    기록을 지우는 옵션, 보호 branch·태그의 삭제와 덮어쓰기는 HISTORY_REASON 이다. 대상을 알 수 없는 삭제는
-    UNKNOWN_TARGET_REASON 이다.
+    --no-verify 는 --dry-run 이어도 NO_VERIFY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
+    보호 branch 의 삭제와 덮어쓰기는 HISTORY_REASON, 태그는 TAG_REASON 이다. --mirror·--prune 과 대상을 알 수
+    없는 삭제는 UNKNOWN_TARGET_REASON 이다.
     이름을 적은 다른 branch 의 삭제는 통과한다. 그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
     형태만 통과하고, 나머지는 FORCE_REASON 이다.
     """
     options, positional = _push_parts(args)
     if any(_long_opt(word, "--no-verify", 6) for word in options):
-        return HISTORY_REASON, []
+        return NO_VERIFY_REASON, []
     if _is_dry_run(options):
         return None, []
     if any(_long_opt(word, name, shortest) for word in options for name, shortest in PUSH_HISTORY_OPTS):
-        return HISTORY_REASON, []
+        return UNKNOWN_TARGET_REASON, []  # --mirror·--prune 은 지워질 branch 를 명령에서 알 수 없다
     deletes = _delete_targets(args)
     if deletes is not None and (not deletes or any(not _plain_branch(name) for name in deletes)):
         return UNKNOWN_TARGET_REASON, []
@@ -288,9 +290,12 @@ def _push_check(args):
     if not (lease or hard or includes):
         return None, []
     targets = [_push_target(spec) for spec in refspecs]
-    if tags or any(target in PROTECTED_BRANCHES or target.startswith(("refs/", "heads/", "tags/"))
-                   for target in targets):
+    if any(target in PROTECTED_BRANCHES or target.startswith(("refs/heads/", "heads/")) for target in targets):
         return HISTORY_REASON, []
+    if tags or any(target.startswith(("refs/tags/", "tags/")) for target in targets):
+        return TAG_REASON, []
+    if any(target.startswith("refs/") for target in targets):
+        return HISTORY_REASON, []  # 그 밖의 refs/ 는 종류를 알 수 없어 거부한다
     if lease and not hard and targets and all(SHORT_BRANCH.match(target) for target in targets):
         return None, [(positional[0], spec.split(":", 1)[0], target) for spec, target in zip(refspecs, targets)]
     return FORCE_REASON, []
@@ -303,7 +308,7 @@ def _lease_reason(top, pushes):
     me = gitcmd.git_try(top, "config", "user.email")[1].strip().lower()
     for remote, source, target in pushes:
         if gitcmd.git_try(top, "show-ref", "-q", "--verify", f"refs/tags/{target}")[0] == 0:
-            return HISTORY_REASON
+            return TAG_REASON
         # PC 가 아는 GitHub 의 끝에는 있고 보낼 commit 에는 없는 commit 이 지워진다.
         code, out, _ = gitcmd.git_try(top, "log", "--format=%ae", f"refs/remotes/{remote}/{target}",
                                       "--not", source, "--")
@@ -411,7 +416,7 @@ def _gh_reason(words):
     if method not in WRITE_METHODS or PR_MERGE_API.match(target):
         return None
     if ANY_REFS.match(target):
-        return None if _branch_delete_api(method, target) else HISTORY_REASON
+        return None if _branch_delete_api(method, target) else _ref_write_reason(target)
     if method == "DELETE" and REPO_API.match(target) and "{" in target:
         return REPO_REASON  # {owner} 를 쓰면 지금 폴더의 코드 저장소를 지운다
     parts = target.lstrip("/").split("/")
@@ -519,6 +524,11 @@ def _graphql_from_file(words):
                for option, value in _api_bodies(words))
 
 
+def _ref_write_reason(target):
+    """지울 수 없는 refs API 요청의 이유다. 태그면 TAG_REASON, 그 밖에는 알 수 없어 HISTORY_REASON 이다."""
+    return TAG_REASON if re.search(r"/git/refs/tags/", target, re.IGNORECASE) else HISTORY_REASON
+
+
 def _branch_delete_api(method, target):
     """보호 branch 가 아닌 branch 를 이름으로 적어 지우는 refs API 요청인가."""
     found = BRANCH_DELETE_API.match(target) if method == "DELETE" else None
@@ -570,9 +580,11 @@ def _gh_anywhere(words):
             return REPO_REASON
         if GRAPHQL_MERGE.search(" ".join(words)):
             return PR_MERGE_REASON  # graphql 은 대상 레포를 알 수 없어 폴더와 무관하게 거부한다
-        return HISTORY_REASON if GRAPHQL_REF_WRITE.search(" ".join(words)) else None
+        if GRAPHQL_REF_WRITE.search(text):
+            return TAG_REASON if "refs/tags" in text and "refs/heads" not in text else HISTORY_REASON
+        return None
     if method in WRITE_METHODS and COMPANY_REFS.match(target):
-        return None if _branch_delete_api(method, target) else HISTORY_REASON
+        return None if _branch_delete_api(method, target) else _ref_write_reason(target)
     return REPO_REASON if method == "DELETE" and COMPANY_REPO.fullmatch(target) else None
 
 
@@ -785,7 +797,8 @@ def main():
                     _deny(reason)
                     return 0
                 continue
-            if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, FORCE_REASON) and shared_repo.is_kiwoomax(top))
+            if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, NO_VERIFY_REASON, TAG_REASON, FORCE_REASON)
+                     and shared_repo.is_kiwoomax(top))
                     or _saving_only(top)):
                 _deny(reason)
                 return 0

@@ -720,6 +720,23 @@ try {
     $m = [regex]::Match($h, 'PRE_PUSH_HISTORY_REASON = "([^"]+)"')
     Assert 'pre-push reason found and does not name master' ($m.Success -and -not $m.Groups[1].Value.Contains('master'))
     Assert 'AX team contact only in the allowed reasons' (-not ([regex]::Matches($g + $h, '"[^"]*AX팀에 문의[^"]*"') | Where-Object { $_.Value -notmatch 'main|release_AX|코드 저장소' }))
+    # 경우마다 맞는 안내 문구가 나온다.
+    $tl = $guardRepos['tool']
+    foreach ($c in 'git push --mirror origin', 'git push --prune origin', 'git push --mir origin') {
+        Assert "unknown-target reason for '$c'" ((Invoke-GuardReason $tl $c) -match 'branch 이름')
+    }
+    foreach ($c in 'git push --no-verify origin feat/x', 'git push --dry-run --no-verify origin feat/x', 'git push --no-ver origin feat/x') {
+        $r = Invoke-GuardReason $tl $c
+        Assert "no-verify reason for '$c'" ($r -match '--no-verify' -and $r -notmatch 'AX팀|release_AX')
+    }
+    foreach ($c in 'git push --force --tags origin', 'git push --force origin HEAD~1:refs/tags/v1', 'gh api -X DELETE repos/KiwoomAX/kw-tool/git/refs/tags/v1', "gh api graphql -f query='mutation{deleteRef(input:{refId:\`"refs/tags/v1\`"}){clientMutationId}}'") {
+        $r = Invoke-GuardReason $tl $c
+        Assert "tag reason for '$c'" ($r -match '태그' -and $r -notmatch 'AX팀')
+    }
+    Assert 'protected ref API delete keeps release_AX reason' ((Invoke-GuardReason $tl 'gh api -X DELETE repos/KiwoomAX/kw-tool/git/refs/heads/main') -match 'release_AX')
+    Assert 'unclassified graphql ref write keeps release_AX reason' ((Invoke-GuardReason $tl "gh api graphql -f query='mutation{updateRef(input:{refId:\`"x\`"}){clientMutationId}}'") -match 'release_AX')
+    Assert 'force reason is polite style' ((Invoke-GuardReason $tl 'git push --force origin feat') -match '습니다')
+    Assert 'no stale pre-push main-only comment' (-not ($g -match 'pre-push 훅은 main 만'))
     Assert 'history_guard has no unused HISTORY_REASON' (-not ($h -match '(?m)^HISTORY_REASON'))
     Assert 'tool: allow graphql -f query=@ text (raw field is not a file)' (-not (Invoke-GuardReason $tool "gh api graphql -f query='@x query { viewer { login } }'"))
 } finally {
