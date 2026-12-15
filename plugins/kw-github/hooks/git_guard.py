@@ -12,11 +12,15 @@ main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 bran
 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다(사용자 결정 2026-12-02). 이 형태가
 아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는 다른 push 와
 같이 거부한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이 내 이메일과
-다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 기록 삭제·강제 push 거부는 origin 이
+다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). git 은 GitHub 에 그 이름의 branch 가 없으면 같은 이름의
+태그를 지우거나 덮어쓰므로, 이름을 적은 삭제와 lease push 도 PC 에 같은 이름의 태그가 있거나 PC 가 받아 온 GitHub 의
+branch 가 없으면 거부한다(최종 리뷰 지적 1, 2026-12-15). 기록 삭제·강제 push 거부는 origin 이
 회사 GitHub 가 아니어도 저장 전용 레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. gh 로 저장소를
 만들거나 설정을 바꾸는 명령도 저장 전용 레포에서 거부한다.
 검토 요청 병합은 명령이 실행되는 폴더로 판정한다. 저장 전용 레포와 git 레포가 아닌 폴더에서는 거부하고, 도구 레포와
 구조를 옮기지 않은 공유 대시보드, 외부 레포에서는 통과한다. 지금 폴더와 다른 KiwoomAX 레포를 대상으로 적으면 거부한다.
+pr-merge 는 저장 전용 레포만 다루므로, pr-merge 안내는 저장 전용 레포로 확인된 병합에만 하고 나머지는 그 레포 폴더에서
+병합하라고 안내한다.
 KiwoomAX 레포 삭제와 레포 공개 설정 변경은 폴더와 무관하게 거부한다(사용자 결정 2026-12-15).
 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 보호 branch 가 아닌 branch 를
 이름으로 적어 지우는 refs API 요청만 통과한다. 사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와
@@ -32,17 +36,22 @@ from pathlib import Path, PureWindowsPath
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-GH_WRITE_REASON = "GitHub 저장소 만들기와 설정 변경은 saving-work 로 한다."
-PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올린다."
+GH_WRITE_REASON = "GitHub 저장소 만들기와 설정 변경은 saving-work 로 합니다."
+PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올립니다."
 # 아래 문장은 scripts/history_guard.py 와 따로 둔다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
 HISTORY_REASON = "main·master·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
-UNKNOWN_TARGET_REASON = ("지울 branch 를 명령에서 알 수 없는 push(업로드)는 차단됩니다. "
-                         "branch 이름을 적어 git push origin --delete <branch> 로 지워 주세요.")
+UNKNOWN_TARGET_REASON = ("지우거나 덮어쓸 branch 를 알 수 없는 push(업로드)는 차단됩니다. "
+                         "branch 이름을 글자 그대로 적어 주세요(예: git push origin --delete <branch>). "
+                         "branch 를 받아 오지 않았으면 git fetch 로 먼저 받아 주세요.")
 NO_VERIFY_REASON = "검사를 끄는 --no-verify push(업로드)는 차단됩니다. --no-verify 를 빼고 다시 올려 주세요."
 TAG_REASON = "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요."
 GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령에 직접 적어 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
-PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
+PR_MERGE_REASON = "이 코드 저장소의 검토 요청 병합은 saving-work 의 pr-merge 로 합니다."
+MERGE_TARGET_REASON = ("병합할 코드 저장소를 이 폴더에서 판정할 수 없습니다. "
+                       "그 코드 저장소 폴더에서 gh pr merge <번호> 로 병합해 주세요.")
+HOOKS_PATH_REASON = "git 검사 폴더(core.hooksPath)를 바꾸는 명령은 차단됩니다."
+REF_API_REASON = "GitHub 의 branch·태그를 API 로 만들거나 바꾸는 요청은 차단됩니다. branch 는 git push 로 올려 주세요."
 REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설정 변경은 차단됩니다. AX팀에 문의해 주세요."
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
@@ -72,11 +81,22 @@ PUSH_HISTORY_OPTS = (("--mirror", 3), ("--no-verify", 6), ("--prune", 5))
 PUSH_SHORT_VALUE = "o"
 # gh pr merge·close 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다.
 GH_PR_SHORT_VALUE = "RbFtAc"
+# gh 가 bool 옵션 값으로 false 로 읽는 글자다.
+GH_FALSE_VALUES = {"0", "f", "F", "false", "FALSE", "False"}
 BRANCH_DELETE_API = re.compile(r"^repos/[^/]+/[^/]+/git/refs/heads/(.+)$", re.IGNORECASE)
 # 강제 push 와 함께 쓰면 태그까지 덮어쓰는 옵션이다.
 PUSH_TAG_OPTS = (("--tags", 4), ("--follow-tags", 5))
-# git push 에서 값을 다음 낱말로 받는 옵션이다. 값을 원격이나 refspec 으로 읽지 않게 건너뛴다.
-PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+# git push 에서 값을 다음 낱말로 받는 긴 옵션과, git 이 줄임말로 받아 주는 가장 짧은 길이다(git 2.53 에서 확인).
+# 값을 원격이나 refspec, -n 같은 옵션으로 읽지 않게 건너뛴다. --re·--rec 는 git 이 고르지 못해 실행되지 않는다.
+PUSH_VALUE_LONG = (("--push-option", 4), ("--receive-pack", 6), ("--recurse-submodules", 6), ("--exec", 3), ("--repo", 5))
+# git push 의 긴 옵션 이름이다. 이 이름(과 --no- 를 붙이거나 뗀 이름)을 글자 그대로 쓰지 않은 옵션이 있으면 --dry-run 으로 보지
+# 않는다. 모르는 옵션이 -n 을 값으로 가져가면 dry-run 이 아닌데 통과하기 때문이다.
+PUSH_LONG_NAMES = {
+    "--all", "--branches", "--mirror", "--prune", "--dry-run", "--porcelain", "--delete", "--tags", "--follow-tags",
+    "--signed", "--atomic", "--push-option", "--receive-pack", "--exec", "--force-with-lease", "--force-if-includes",
+    "--force", "--repo", "--set-upstream", "--thin", "--quiet", "--verbose", "--progress", "--recurse-submodules",
+    "--verify", "--ipv4", "--ipv6",
+}
 API_HOST = re.compile(r"^https?://api\.github\.com/", re.IGNORECASE)
 ANY_REFS = re.compile(r"/?repos/[^/]+/[^/]+/git/refs(/|$)", re.IGNORECASE)
 COMPANY_REFS = re.compile(r"/?repos/kiwoomax/[^/]+/git/refs(/|$)", re.IGNORECASE)
@@ -175,7 +195,8 @@ def _push_parts(args):
     options, positional, index = [], [], 0
     while index < len(args):
         word = args[index]
-        if word in PUSH_VALUE_OPTS:
+        if word == "-o" or (word.startswith("--") and "=" not in word
+                             and any(_long_opt(word, name, shortest) for name, shortest in PUSH_VALUE_LONG)):
             index += 2
             continue
         (options if word.startswith("-") and len(word) > 1 else positional).append(word)
@@ -236,8 +257,17 @@ def _sent_refspecs(options, positional):
     return [spec for spec in positional[1:] if not _is_colon_delete(spec)]
 
 
+def _known_long(word):
+    """긴 옵션을 줄이지 않고 글자 그대로 적었는가. --no- 를 붙이거나 뗀 이름도 받는다."""
+    stem = word.split("=", 1)[0]
+    plain = "--" + stem[len("--no-"):] if stem.startswith("--no-") else stem
+    return stem in PUSH_LONG_NAMES or plain in PUSH_LONG_NAMES
+
+
 def _is_dry_run(options):
-    # 줄임말은 받지 않는다. 줄임말까지 받으면 거부할 push 가 통과한다.
+    # 줄임말은 받지 않는다. 줄임말까지 받으면 거부할 push 가 통과한다. 모르는 긴 옵션이 있어도 dry-run 으로 보지 않는다.
+    if any(word.startswith("--") and not _known_long(word) for word in options):
+        return False
     return "--dry-run" in options or any("n" in _short_flags(word) for word in options)
 
 
@@ -255,7 +285,8 @@ def _push_check(args):
     --no-verify 는 --dry-run 이어도 NO_VERIFY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
     보호 branch 의 삭제와 덮어쓰기는 HISTORY_REASON, 태그는 TAG_REASON 이다. --mirror·--prune 과 대상을 알 수
     없는 삭제는 UNKNOWN_TARGET_REASON 이다.
-    이름을 적은 다른 branch 의 삭제는 통과한다. 그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
+    이름을 적은 다른 branch 의 삭제는 여기서 통과하고, main() 이 delete_pushes 로 태그·받아 온 branch 를 확인한다.
+    그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
     형태만 통과하고, 나머지는 FORCE_REASON 이다.
     """
     options, positional = _push_parts(args)
@@ -301,14 +332,49 @@ def _push_check(args):
     return FORCE_REASON, []
 
 
+def _ref_exists(top, ref):
+    """PC 에 ref 가 있는가. git 이 있다·없다로 답하지 못하면 판단하지 못한 것으로 보고 예외를 낸다(거부로 바뀐다)."""
+    import gitcmd
+
+    code, _, err = gitcmd.git_try(top, "show-ref", "-q", "--verify", ref)
+    if code not in (0, 1):
+        raise RuntimeError(f"git show-ref {ref} 실패({code}): {err!r}")
+    return code == 0
+
+
+def _name_reason(top, remote, name):
+    """이름만 적은 삭제·덮어쓰기 대상의 이유다.
+
+    git 은 GitHub 에 그 이름의 branch 가 없으면 같은 이름의 태그를 고른다. PC 에 같은 이름의 태그가 있으면 TAG_REASON,
+    PC 가 받아 온 GitHub 의 branch 가 없으면 대상을 알 수 없어 UNKNOWN_TARGET_REASON 이다(최종 리뷰 지적 1).
+    """
+    if _ref_exists(top, f"refs/tags/{name}"):
+        return TAG_REASON
+    if not _plain_branch(remote) or not _ref_exists(top, f"refs/remotes/{remote}/{name}"):
+        return UNKNOWN_TARGET_REASON
+    return None
+
+
+def _delete_reason(top, deletes):
+    """이름을 적은 branch 삭제마다 _name_reason 으로 본다."""
+    for remote, names in deletes:
+        for name in names:
+            reason = _name_reason(top, remote, name)
+            if reason:
+                return reason
+    return None
+
+
 def _lease_reason(top, pushes):
-    """lease push 가 태그를 덮어쓰거나 남의 commit 을 지우면 그 이유다. 명령 글자만으로는 알 수 없어 git 에 묻는다."""
+    """lease push 가 태그를 덮어쓰거나, 받아 오지 않은 대상이거나, 남의 commit 을 지우면 그 이유다. 명령 글자만으로는
+    알 수 없어 git 에 묻는다."""
     import gitcmd
 
     me = gitcmd.git_try(top, "config", "user.email")[1].strip().lower()
     for remote, source, target in pushes:
-        if gitcmd.git_try(top, "show-ref", "-q", "--verify", f"refs/tags/{target}")[0] == 0:
-            return TAG_REASON
+        reason = _name_reason(top, remote, target)
+        if reason:
+            return reason
         # PC 가 아는 GitHub 의 끝에는 있고 보낼 commit 에는 없는 commit 이 지워진다.
         code, out, _ = gitcmd.git_try(top, "log", "--format=%ae", f"refs/remotes/{remote}/{target}",
                                       "--not", source, "--")
@@ -326,7 +392,7 @@ def _history_git_reason(words):
             continue
         if words[index] == "-c" and words[index + 1:index + 2] and \
                 words[index + 1].lower().startswith("core.hookspath="):
-            return HISTORY_REASON
+            return HOOKS_PATH_REASON
         index += 2
     rest = words[index:]
     if rest[:1] == ["push"]:
@@ -335,7 +401,7 @@ def _history_git_reason(words):
         values = [word for word in rest[1:] if not word.startswith("-")]
         values = values[1:] if values[:1] == ["set"] else values  # git config set <이름> <값>
         if len(values) >= 2 and values[0].lower() == "core.hookspath":
-            return HISTORY_REASON
+            return HOOKS_PATH_REASON
     return None
 
 
@@ -525,8 +591,12 @@ def _graphql_from_file(words):
 
 
 def _ref_write_reason(target):
-    """지울 수 없는 refs API 요청의 이유다. 태그면 TAG_REASON, 그 밖에는 알 수 없어 HISTORY_REASON 이다."""
-    return TAG_REASON if re.search(r"/git/refs/tags/", target, re.IGNORECASE) else HISTORY_REASON
+    """거부하는 refs API 요청의 이유다. 태그면 TAG_REASON, main·master·release_AX 면 HISTORY_REASON, 그 밖에는
+    REF_API_REASON 이다."""
+    if re.search(r"/git/refs/tags/", target, re.IGNORECASE):
+        return TAG_REASON
+    found = BRANCH_DELETE_API.match(target)
+    return HISTORY_REASON if found and found.group(1) in PROTECTED_BRANCHES else REF_API_REASON
 
 
 def _branch_delete_api(method, target):
@@ -546,8 +616,12 @@ def _pr_deletes_branch(words):
         if word in GH_PR_VALUE_OPTS:
             index += 2
             continue
-        if word == "--delete-branch" or word.startswith("--delete-branch="):
+        if word == "--delete-branch":
             return True
+        if word.startswith("--delete-branch="):
+            # gh 는 false 로 읽는 값만 지우지 않는다. 그 밖의 값은 지우거나 읽지 못하므로 거부한다.
+            if word.split("=", 1)[1] not in GH_FALSE_VALUES:
+                return True
         if word.startswith("-") and not word.startswith("--"):
             for char in word[1:]:
                 if char == "d":
@@ -579,7 +653,7 @@ def _gh_anywhere(words):
         if GRAPHQL_REPO_DELETE.search(text) or (GRAPHQL_REPO_UPDATE.search(text) and GRAPHQL_VISIBILITY.search(text)):
             return REPO_REASON
         if GRAPHQL_MERGE.search(" ".join(words)):
-            return PR_MERGE_REASON  # graphql 은 대상 레포를 알 수 없어 폴더와 무관하게 거부한다
+            return MERGE_TARGET_REASON  # graphql 은 대상 레포를 알 수 없어 폴더와 무관하게 거부한다
         if GRAPHQL_REF_WRITE.search(text):
             return TAG_REASON if "refs/tags" in text and "refs/heads" not in text else HISTORY_REASON
         return None
@@ -663,6 +737,26 @@ def lease_pushes(command, cwd):
     return found
 
 
+def delete_pushes(command, cwd):
+    """통과시킬 branch 삭제마다 (실행되는 폴더, [(원격, 지울 이름 목록)]) 을 돌려준다. 원격을 적지 않았으면 origin 이다."""
+    found = []
+    for words, here in _commands(command, cwd):
+        if _program(words[0]) != "git":
+            continue
+        index, workdir = _git_subcommand(words)
+        if words[index:index + 1] != ["push"]:
+            continue
+        args = words[index + 1:]
+        options, positional = _push_parts(args)
+        if _push_check(args)[0] or _is_dry_run(options):
+            continue  # 거부할 push 는 blocked_commands 가, dry-run 은 아무것도 지우지 않는다
+        deletes = _delete_targets(args)
+        if deletes:
+            remote = positional[0] if positional else "origin"
+            found.append((_resolve(here, workdir) if workdir else here, [(remote, deletes)]))
+    return found
+
+
 def blocked_commands(command, cwd):
     """레포에 따라 막을 수 있는 명령마다 (이유, 그 명령이 실행되는 폴더) 를 돌려준다. git 을 부르지 않는다.
 
@@ -722,11 +816,12 @@ def _merge_reason(where, value):
     if value is not None:
         target = _repo_id(value)
         if target is None:
-            return PR_MERGE_REASON  # 대상을 읽지 못하면 거부한다
+            return MERGE_TARGET_REASON  # 대상을 읽지 못하면 거부한다
         if target != (_origin_id(top) if top else None):
-            return PR_MERGE_REASON if target[0] == "kiwoomax" else None
+            return MERGE_TARGET_REASON if target[0] == "kiwoomax" else None
     if top is None:
-        return PR_MERGE_REASON  # 어느 코드 저장소를 병합하는지 알 수 없다
+        return MERGE_TARGET_REASON  # 어느 코드 저장소를 병합하는지 알 수 없다
+    # pr-merge 는 저장 전용 코드 저장소만 다룬다. 그 코드 저장소로 확인됐을 때만 pr-merge 를 안내한다.
     return PR_MERGE_REASON if _saving_only(top) else None
 
 
@@ -776,7 +871,8 @@ def main():
                 return 0
         found = blocked_commands(command, cwd)
         leases = lease_pushes(command, cwd)
-        if not found and not leases:
+        deletes = delete_pushes(command, cwd)
+        if not found and not leases and not deletes:
             return 0
         import gitcmd
         import save_work
@@ -797,24 +893,27 @@ def main():
                     _deny(reason)
                     return 0
                 continue
-            if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, NO_VERIFY_REASON, TAG_REASON, FORCE_REASON)
+            if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, NO_VERIFY_REASON, TAG_REASON, FORCE_REASON,
+                            HOOKS_PATH_REASON, REF_API_REASON)
                      and shared_repo.is_kiwoomax(top))
                     or _saving_only(top)):
                 _deny(reason)
                 return 0
-        for where, pushes in leases:
+        # 이름을 적은 삭제와 lease push 는 lease 검사와 같은 범위(KiwoomAX 와 저장 전용 코드 저장소)에서 git 에 묻는다.
+        for where, pushes, check in ([(w, p, _delete_reason) for w, p in deletes]
+                                     + [(w, p, _lease_reason) for w, p in leases]):
             try:
                 top = save_work.locate(where)
             except gitcmd.ToolMissing:
                 return 0
             if top is None or not (shared_repo.is_kiwoomax(top) or _saving_only(top)):
                 continue
-            reason = _lease_reason(top, pushes)
+            reason = check(top, pushes)
             if reason:
                 _deny(reason)
                 return 0
     except Exception as exc:  # noqa: BLE001 — 판단하지 못하면 통과시키지 않는다
-        _deny(f"저장 가드가 판단하지 못해 막았다: {exc.__class__.__name__}: {exc}")
+        _deny(f"저장 가드가 판단하지 못해 막았습니다: {exc.__class__.__name__}: {exc}")
     return 0
 
 
