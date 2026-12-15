@@ -5,7 +5,7 @@
 거부하지 않는다. 기능 레포(1인 레포)의 직접 push 도 거부하지 않는다. 기능별 폴더 구조를 갖춘 공유 대시보드
 레포에서만 직접 push 를 거부하고(사용자 결정 2026-12-05), 직접 commit 은 거기서도 허용한다.
 main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 branch 의 삭제, 태그 삭제, 지울 대상을 명령
-글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
+글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/heads/ 가 아닌 refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
 레포에서 거부한다. 이름을 적은 다른 branch 의 삭제와 --dry-run 은 통과한다(사용자 결정 2026-12-15: 꼭 지킬 것만 막는다.
 2026-11-10·11-12 결정을 대체한다). 검토 요청을
 처리하며 branch 를 함께 지우는 gh pr merge·close 옵션은 폴더와 무관하게 거부한다. 그 밖의 branch 는
@@ -75,28 +75,11 @@ GH_API_VALUE_OPTS = {
 }
 GH_API_BODY_OPTS = {"-f", "--raw-field", "-F", "--field", "--input"}
 WRITE_METHODS = {"PUT", "POST", "PATCH", "DELETE"}
-# 기록을 지우거나 검사를 끄는 push 옵션과, git 이 줄임말로 받아 주는 가장 짧은 길이다(--pr 은 --progress 와 겹친다).
-PUSH_HISTORY_OPTS = (("--mirror", 3), ("--no-verify", 6), ("--prune", 5))
-# git push 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다. 그 뒤의 글자는 옵션으로 읽지 않는다.
-PUSH_SHORT_VALUE = "o"
 # gh pr merge·close 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다.
 GH_PR_SHORT_VALUE = "RbFtAc"
 # gh 가 bool 옵션 값으로 false 로 읽는 글자다.
 GH_FALSE_VALUES = {"0", "f", "F", "false", "FALSE", "False"}
 BRANCH_DELETE_API = re.compile(r"^repos/[^/]+/[^/]+/git/refs/heads/(.+)$", re.IGNORECASE)
-# 강제 push 와 함께 쓰면 태그까지 덮어쓰는 옵션이다.
-PUSH_TAG_OPTS = (("--tags", 4), ("--follow-tags", 5))
-# git push 에서 값을 다음 낱말로 받는 긴 옵션과, git 이 줄임말로 받아 주는 가장 짧은 길이다(git 2.53 에서 확인).
-# 값을 원격이나 refspec, -n 같은 옵션으로 읽지 않게 건너뛴다. --re·--rec 는 git 이 고르지 못해 실행되지 않는다.
-PUSH_VALUE_LONG = (("--push-option", 4), ("--receive-pack", 6), ("--recurse-submodules", 6), ("--exec", 3), ("--repo", 5))
-# git push 의 긴 옵션 이름이다. 이 이름(과 --no- 를 붙이거나 뗀 이름)을 글자 그대로 쓰지 않은 옵션이 있으면 --dry-run 으로 보지
-# 않는다. 모르는 옵션이 -n 을 값으로 가져가면 dry-run 이 아닌데 통과하기 때문이다.
-PUSH_LONG_NAMES = {
-    "--all", "--branches", "--mirror", "--prune", "--dry-run", "--porcelain", "--delete", "--tags", "--follow-tags",
-    "--signed", "--atomic", "--push-option", "--receive-pack", "--exec", "--force-with-lease", "--force-if-includes",
-    "--force", "--repo", "--set-upstream", "--thin", "--quiet", "--verbose", "--progress", "--recurse-submodules",
-    "--verify", "--ipv4", "--ipv6",
-}
 API_HOST = re.compile(r"^https?://api\.github\.com/", re.IGNORECASE)
 ANY_REFS = re.compile(r"/?repos/[^/]+/[^/]+/git/refs(/|$)", re.IGNORECASE)
 COMPANY_REFS = re.compile(r"/?repos/kiwoomax/[^/]+/git/refs(/|$)", re.IGNORECASE)
@@ -176,112 +159,69 @@ def _program(word):
 
 
 def _push_target(spec):
-    """refspec 이 덮어쓸 GitHub 쪽 이름이다. branch 면 refs/heads/ 를 뗀 이름, 다른 ref 면 refs/ 로 시작하는 이름이다.
-
-    HEAD 처럼 지금 branch 에 따라 달라지는 이름은 명령만으로 알 수 없으므로 빈 문자열이다.
-    """
-    target = spec.lstrip("+").rsplit(":", 1)[-1]
-    if target.startswith("refs/heads/"):
-        target = target[len("refs/heads/"):]
-    return "" if target in ("HEAD", "@") else target
+    """refspec 이 덮어쓸 GitHub 쪽 이름을 적힌 그대로 돌려준다. 앞의 + 와 : 앞의 원본은 뗀다."""
+    return spec.lstrip("+").rsplit(":", 1)[-1]
 
 
 def _push_reason(args):
     return _push_check(args)[0]
 
 
-def _push_parts(args):
-    """git push 인자의 (옵션 목록, 위치 인자 목록) 이다. 값을 다음 낱말로 받는 옵션은 값까지 뺀다."""
-    options, positional, index = [], [], 0
-    while index < len(args):
-        word = args[index]
-        if word == "-o" or (word.startswith("--") and "=" not in word
-                             and any(_long_opt(word, name, shortest) for name, shortest in PUSH_VALUE_LONG)):
-            index += 2
-            continue
-        (options if word.startswith("-") and len(word) > 1 else positional).append(word)
-        index += 1
-    return options, positional
-
-
-def _long_opt(word, name, shortest):
-    """긴 옵션 name 이거나 git 이 받아 주는 줄임말(shortest 글자 이상)인가. --de 는 --delete 로 읽힌다."""
-    stem = word.split("=", 1)[0]
-    return word.startswith(name) or (len(stem) >= shortest and name.startswith(stem))
-
-
-def _short_flags(word):
-    """-fd 처럼 묶은 짧은 옵션의 글자들이다. 값을 받는 옵션 뒤의 글자는 값이라 뺀다."""
-    if word.startswith("--") or not word.startswith("-"):
-        return ""
-    flags = ""
-    for char in word[1:]:
-        if char in PUSH_SHORT_VALUE:
-            break
-        flags += char
-    return flags
-
-
-def _has_delete_flag(options):
-    return any(_long_opt(word, "--delete", 4) or "d" in _short_flags(word) for word in options)
-
-
 def _is_colon_delete(spec):
     return spec.lstrip("+").startswith(":")
 
 
-def _delete_targets(args):
+def _is_dry_run(spec):
+    """시험 실행인가. 알아보지 못한 옵션이 있으면 그 옵션이 -n 을 값으로 가져갈 수 있어 시험 실행으로 보지 않는다."""
+    return spec.dry_run and not spec.unknown_option
+
+
+def _delete_targets(spec):
     """git push 가 GitHub 에서 지울 이름을 적힌 그대로 모은다. 삭제가 없으면 None 이다.
 
     --delete·-d 가 있으면 refspec 전부가, 없으면 :<이름> 형태의 refspec 이 지울 대상이다.
     """
-    options, positional = _push_parts(args)
-    refspecs = positional[1:]
-    if _has_delete_flag(options):
-        return refspecs
-    colon = [spec.lstrip("+")[1:] for spec in refspecs if _is_colon_delete(spec)]
+    if spec.delete:
+        return list(spec.refspecs)
+    colon = [ref.lstrip("+")[1:] for ref in spec.refspecs if _is_colon_delete(ref)]
     return colon or None
 
 
 def _plain_branch(name):
-    """branch 이름을 글자 그대로 적었는가. HEAD 와 refs/·heads/·tags/ 를 붙인 이름은 대상을 알 수 없다고 본다."""
+    """branch 이름을 글자 그대로 적었으면 그 이름을, 아니면 None 을 돌려준다. refs/heads/<이름> 은 <이름> 으로 읽는다.
+
+    HEAD 와 heads/·tags/·refs/heads/ 가 아닌 refs/ 를 붙인 이름은 대상을 알 수 없다고 본다.
+    """
+    if name.startswith("refs/heads/"):
+        name = name[len("refs/heads/"):]
     # . 과 .. 는 다른 ref 를 가리킬 수 있다(../heads/main). git 도 이런 이름의 ref 를 만들지 않는다.
-    return (bool(SHORT_BRANCH.match(name)) and name != "HEAD" and not name.startswith(("refs/", "heads/", "tags/"))
-            and not any(part in (".", "..") for part in name.split("/")))
+    if (SHORT_BRANCH.match(name) and name != "HEAD" and not name.startswith(("refs/", "heads/", "tags/"))
+            and not any(part in (".", "..") for part in name.split("/"))):
+        return name
+    return None
 
 
-def _sent_refspecs(options, positional):
+def _sent_refspecs(spec):
     """지우지 않고 올리는 refspec 이다."""
-    if _has_delete_flag(options):
+    if spec.delete:
         return []
-    return [spec for spec in positional[1:] if not _is_colon_delete(spec)]
-
-
-def _known_long(word):
-    """긴 옵션을 줄이지 않고 글자 그대로 적었는가. --no- 를 붙이거나 뗀 이름도 받는다."""
-    stem = word.split("=", 1)[0]
-    plain = "--" + stem[len("--no-"):] if stem.startswith("--no-") else stem
-    return stem in PUSH_LONG_NAMES or plain in PUSH_LONG_NAMES
-
-
-def _is_dry_run(options):
-    # 줄임말은 받지 않는다. 줄임말까지 받으면 거부할 push 가 통과한다. 모르는 긴 옵션이 있어도 dry-run 으로 보지 않는다.
-    if any(word.startswith("--") and not _known_long(word) for word in options):
-        return False
-    return "--dry-run" in options or any("n" in _short_flags(word) for word in options)
+    return [ref for ref in spec.refspecs if not _is_colon_delete(ref)]
 
 
 def _push_sends(args):
     """push 가 GitHub 에 commit 을 올리는가. --dry-run 과 지우기만 하는 push 는 올리지 않는다."""
-    options, positional = _push_parts(args)
-    if _is_dry_run(options):
+    import push_args
+
+    spec = push_args.parse(args)
+    if _is_dry_run(spec):
         return False
-    return _delete_targets(args) is None or bool(_sent_refspecs(options, positional))
+    return _delete_targets(spec) is None or bool(_sent_refspecs(spec))
 
 
 def _push_check(args):
-    """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch) 목록) 이다.
+    """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch, 확인할 항목) 목록) 이다.
 
+    인자는 push_args.parse 로 git 과 같은 규칙으로 푼 표준 형태만 보고 판정한다.
     --no-verify 는 --dry-run 이어도 NO_VERIFY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
     보호 branch 의 삭제와 덮어쓰기는 HISTORY_REASON, 태그는 TAG_REASON 이다. --mirror·--prune 과 대상을 알 수
     없는 삭제는 UNKNOWN_TARGET_REASON 이다.
@@ -289,46 +229,45 @@ def _push_check(args):
     그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
     형태만 통과하고, 나머지는 FORCE_REASON 이다.
     """
-    options, positional = _push_parts(args)
-    if any(_long_opt(word, "--no-verify", 6) for word in options):
+    import push_args
+
+    spec = push_args.parse(args)
+    if spec.no_verify:
         return NO_VERIFY_REASON, []
-    if _is_dry_run(options):
+    if _is_dry_run(spec):
         return None, []
-    if any(_long_opt(word, name, shortest) for word in options for name, shortest in PUSH_HISTORY_OPTS):
+    if spec.mirror or spec.prune:
         return UNKNOWN_TARGET_REASON, []  # --mirror·--prune 은 지워질 branch 를 명령에서 알 수 없다
-    deletes = _delete_targets(args)
-    if deletes is not None and (not deletes or any(not _plain_branch(name) for name in deletes)):
+    deletes = _delete_targets(spec)
+    if deletes is not None and (not deletes or any(_plain_branch(name) is None for name in deletes)):
         return UNKNOWN_TARGET_REASON, []
-    if deletes is not None and any(name in PROTECTED_BRANCHES for name in deletes):
+    if deletes is not None and any(_plain_branch(name) in PROTECTED_BRANCHES for name in deletes):
         return HISTORY_REASON, []
-    refspecs = _sent_refspecs(options, positional)
+    refspecs = _sent_refspecs(spec)
     if deletes is not None and not refspecs:
         return None, []
-    lease = hard = includes = tags = False
-    for word in options:
-        # 줄임말도 같은 옵션으로 본다. --f·--forc 처럼 git 이 고르지 못하는 줄임말은 lease 없는 강제 push 로 본다.
-        if _long_opt(word, "--force-with-lease", 9):
-            lease = True
-        elif _long_opt(word, "--force-if-includes", 9) or _long_opt(word, "--no-force-if-includes", 12):
-            includes = True  # lease 를 돕는 옵션이라 혼자서는 덮어쓰지 않지만, 덮어쓰려는 뜻으로 본다
-        elif _long_opt(word, "--force", 3) or _long_opt(word, "--no-force-with-lease", 11):
-            hard = True  # lease 검사 없이 덮어쓴다
-        elif any(_long_opt(word, name, shortest) for name, shortest in PUSH_TAG_OPTS):
-            tags = True
-        else:
-            hard = hard or "f" in _short_flags(word)
-    hard = hard or any(spec.startswith("+") for spec in refspecs)  # refspec 앞의 + 도 lease 검사를 끈다
-    if not (lease or hard or includes):
+    lease = bool(spec.lease)
+    # lease 를 돕는 --force-if-includes 는 혼자서는 덮어쓰지 않지만, 덮어쓰려는 뜻으로 본다.
+    hard = spec.force or any(ref.startswith("+") for ref in refspecs)  # refspec 앞의 + 도 lease 검사를 끈다
+    if not (lease or hard or spec.force_if_includes):
         return None, []
-    targets = [_push_target(spec) for spec in refspecs]
-    if any(target in PROTECTED_BRANCHES or target.startswith(("refs/heads/", "heads/")) for target in targets):
+    written = [_push_target(ref) for ref in refspecs]
+    names = [_plain_branch(target) for target in written]
+    if any(name in PROTECTED_BRANCHES or target.startswith("heads/") for name, target in zip(names, written)):
         return HISTORY_REASON, []
-    if tags or any(target.startswith(("refs/tags/", "tags/")) for target in targets):
+    if spec.tags or spec.follow_tags or any(target.startswith(("refs/tags/", "tags/")) for target in written):
         return TAG_REASON, []
-    if any(target.startswith("refs/") for target in targets):
+    if any(name is None and target.startswith("refs/") for name, target in zip(names, written)):
         return HISTORY_REASON, []  # 그 밖의 refs/ 는 종류를 알 수 없어 거부한다
-    if lease and not hard and targets and all(SHORT_BRANCH.match(target) for target in targets):
-        return None, [(positional[0], spec.split(":", 1)[0], target) for spec, target in zip(refspecs, targets)]
+    if lease and not hard and written and all(names):
+        # 이름만 적은 대상은 같은 이름 태그와 받아 온 branch 를 확인한다. refs/heads/<이름> 은 태그를 건드리지 않아 확인하지
+        # 않는다. 기댓값을 직접 적은 lease(<ref>:<commit>)는 받아 온 branch 를 확인한다.
+        expect = any(value and ":" in value for value in spec.lease)
+        pushes = []
+        for ref, target, name in zip(refspecs, written, names):
+            checks = {"tag", "fetched"} if target == name else ({"fetched"} if expect else set())
+            pushes.append((spec.remote, ref.lstrip("+").split(":", 1)[0], name, checks))
+        return None, pushes
     return FORCE_REASON, []
 
 
@@ -342,21 +281,23 @@ def _ref_exists(top, ref):
     return code == 0
 
 
-def _name_reason(top, remote, name):
+def _name_reason(top, remote, name, checks=frozenset({"tag", "fetched"})):
     """이름만 적은 삭제·덮어쓰기 대상의 이유다.
 
     git 은 GitHub 에 그 이름의 branch 가 없으면 같은 이름의 태그를 고른다. PC 에 같은 이름의 태그가 있으면 TAG_REASON,
     PC 가 받아 온 GitHub 의 branch 가 없으면 대상을 알 수 없어 UNKNOWN_TARGET_REASON 이다(최종 리뷰 지적 1).
+    checks 에 든 확인만 한다. refs/heads/<이름> 형태의 대상은 태그를 건드리지 않아 부르는 쪽이 확인을 줄인다.
     """
-    if _ref_exists(top, f"refs/tags/{name}"):
+    if "tag" in checks and _ref_exists(top, f"refs/tags/{name}"):
         return TAG_REASON
-    if not _plain_branch(remote) or not _ref_exists(top, f"refs/remotes/{remote}/{name}"):
+    if "fetched" in checks and (_plain_branch(remote) != remote
+                                or not _ref_exists(top, f"refs/remotes/{remote}/{name}")):
         return UNKNOWN_TARGET_REASON
     return None
 
 
 def _delete_reason(top, deletes):
-    """이름을 적은 branch 삭제마다 _name_reason 으로 본다."""
+    """이름만 적은 branch 삭제마다 _name_reason 으로 본다."""
     for remote, names in deletes:
         for name in names:
             reason = _name_reason(top, remote, name)
@@ -371,8 +312,8 @@ def _lease_reason(top, pushes):
     import gitcmd
 
     me = gitcmd.git_try(top, "config", "user.email")[1].strip().lower()
-    for remote, source, target in pushes:
-        reason = _name_reason(top, remote, target)
+    for remote, source, target, checks in pushes:
+        reason = _name_reason(top, remote, target, checks)
         if reason:
             return reason
         # PC 가 아는 GitHub 의 끝에는 있고 보낼 commit 에는 없는 commit 이 지워진다.
@@ -602,7 +543,7 @@ def _ref_write_reason(target):
 def _branch_delete_api(method, target):
     """보호 branch 가 아닌 branch 를 이름으로 적어 지우는 refs API 요청인가."""
     found = BRANCH_DELETE_API.match(target) if method == "DELETE" else None
-    return bool(found) and _plain_branch(found.group(1)) and found.group(1) not in PROTECTED_BRANCHES
+    return bool(found) and _plain_branch(found.group(1)) == found.group(1) and found.group(1) not in PROTECTED_BRANCHES
 
 
 def _pr_deletes_branch(words):
@@ -723,7 +664,7 @@ def graphql_file_folders(command, cwd):
 
 
 def lease_pushes(command, cwd):
-    """통과시킬 lease push 마다 (실행되는 폴더, (원격, 보낼 ref, 덮어쓸 branch) 목록) 을 돌려준다."""
+    """통과시킬 lease push 마다 (실행되는 폴더, (원격, 보낼 ref, 덮어쓸 branch, 확인할 항목) 목록) 을 돌려준다."""
     found = []
     for words, here in _commands(command, cwd):
         if _program(words[0]) != "git":
@@ -739,6 +680,8 @@ def lease_pushes(command, cwd):
 
 def delete_pushes(command, cwd):
     """통과시킬 branch 삭제마다 (실행되는 폴더, [(원격, 지울 이름 목록)]) 을 돌려준다. 원격을 적지 않았으면 origin 이다."""
+    import push_args
+
     found = []
     for words, here in _commands(command, cwd):
         if _program(words[0]) != "git":
@@ -747,13 +690,13 @@ def delete_pushes(command, cwd):
         if words[index:index + 1] != ["push"]:
             continue
         args = words[index + 1:]
-        options, positional = _push_parts(args)
-        if _push_check(args)[0] or _is_dry_run(options):
+        spec = push_args.parse(args)
+        if _push_check(args)[0] or _is_dry_run(spec):
             continue  # 거부할 push 는 blocked_commands 가, dry-run 은 아무것도 지우지 않는다
-        deletes = _delete_targets(args)
+        # refs/heads/<이름> 은 branch 만 지우고 태그를 건드리지 않아 git 에 묻지 않는다. 이름만 적은 대상만 모은다.
+        deletes = [name for name in _delete_targets(spec) or [] if _plain_branch(name) == name]
         if deletes:
-            remote = positional[0] if positional else "origin"
-            found.append((_resolve(here, workdir) if workdir else here, [(remote, deletes)]))
+            found.append((_resolve(here, workdir) if workdir else here, [(spec.remote or "origin", deletes)]))
     return found
 
 

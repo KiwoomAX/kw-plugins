@@ -811,6 +811,20 @@ try {
     Assert 'pull-request.md quotes the current pre-push texts' ($m.Success -and $tagText -and $prDoc.Contains($m.Groups[1].Value) -and $prDoc.Contains($tagText))
     Assert 'pull-request.md has no stale pre-push text' (-not $prDoc.Contains('이전 기록을 지우는 push'))
     Assert 'pull-request.md limits the gh pr merge note to this repo' ($prDoc -match '이 코드 저장소에서는 `gh pr merge`')
+
+    Write-Host '--- guard: push normalization ---'
+    # git push 는 git 이 옵션을 읽는 규칙 그대로 풀어 판정한다(spec 2026-12-15 「표기 통일」).
+    foreach ($c in 'git push -vo -n origin --delete main', 'git push -n --no-dry-run origin --delete main', 'git push --push-option -n origin --delete main',
+                   'git push --dry-run --no-dry-run origin :main', 'git push --dry-r --no-dry-run origin :main') {
+        Assert "normalize: refuse '$c'" ((Invoke-GuardReason $tool $c) -match 'release_AX')
+    }
+    foreach ($c in 'git push -n origin --delete main', 'git push --no-dry-run --dry-run origin :main', 'git push -o -n -n origin --delete main',
+                   'git push origin --delete refs/heads/feat/x', 'git push --no-verify --verify origin feat/x') {
+        Assert "normalize: allow '$c'" (-not (Invoke-GuardReason $tool $c))
+    }
+    foreach ($c in 'git push origin --delete refs/heads/main', 'git push origin --delete refs/tags/v1', 'git push origin --delete heads/feat/x') {
+        Assert "normalize: refuse '$c'" (Invoke-GuardReason $tool $c)
+    }
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
