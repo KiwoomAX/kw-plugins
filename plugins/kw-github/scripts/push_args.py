@@ -11,9 +11,11 @@
 
 옵션 목록과 줄임말은 git 2.53 의 `git push -h` 를 기준으로 한다. 다른 옵션과 겹치는 줄임말은 git 도 실행하지 않으므로
 알아보지 못한 옵션(unknown_option)으로 본다. 다만 후보 중에 기록을 지우거나 덮어쓰거나 검사를 끄는 옵션이 있으면
-그 옵션을 적은 것으로도 본다. 판정이 더 엄격한 쪽으로 기운다.
+그 옵션을 적은 것으로도 본다. 후보에 강제 push 종류(--force-with-lease, --force-if-includes)가 있으면 lease 가 아닌
+강제 push(--force)로 본다. 판정이 모호하면 위험한 쪽으로 읽는다(spec 「표기 통일」).
 """
 from dataclasses import dataclass, field
+from typing import Optional
 
 # 짧은 옵션 글자와 그 긴 옵션 이름이다. o 만 값을 받는다.
 SHORT = {"v": "verbose", "q": "quiet", "d": "delete", "n": "dry-run", "f": "force", "u": "set-upstream",
@@ -32,11 +34,13 @@ NO_NEGATION = {"ipv4", "ipv6"}
 # --branches 는 --all 의 다른 이름이다.
 ALIAS = {"branches": "all"}
 # 이 줄임말 길이(-- 포함) 이상이면 다른 옵션과 겹쳐도 이 옵션으로 본다. 지금까지 가드가 써 온 길이다.
-# --no-v 처럼 git 이 고르지 못하는 줄임말도 엄격한 쪽으로 읽는다(--pr 은 --progress 와 겹쳐 --prune 으로 보지 않는다).
+# --no-v 처럼 git 이 고르지 못하는 줄임말도 엄격한 쪽으로 읽는다. --pr 은 --progress 와 겹쳐 알아보지 못한 옵션이지만,
+# 후보에 --prune 이 있어 --prune 을 적은 것으로도 본다(RISKY).
 FIXED_SHORTEST = (("mirror", 3), ("no-verify", 6), ("prune", 5), ("push-option", 4), ("receive-pack", 6),
                   ("recurse-submodules", 6), ("exec", 3), ("repo", 5))
 # 겹치는 줄임말의 후보에 있으면 그 옵션을 적은 것으로도 보는 옵션이다(부정형이 아닌 쪽만).
 RISKY = {"force", "force-with-lease", "force-if-includes", "delete", "mirror", "prune", "no-verify"}
+FORCE_KINDS = {"force", "force-with-lease", "force-if-includes"}
 
 
 @dataclass
@@ -58,11 +62,11 @@ class PushSpec:
     tags: bool = False
     follow_tags: bool = False
     delete: bool = False
-    remote: str = None
+    remote: Optional[str] = None
     refspecs: list = field(default_factory=list)
     unknown_option: bool = False
     option_index: dict = field(default_factory=dict)
-    remote_index: int = None
+    remote_index: Optional[int] = None
     refspec_index: list = field(default_factory=list)
 
 
@@ -140,6 +144,8 @@ def parse(args):
             option, negated, abbreviated, risky = resolve(stem)
             if option is None:
                 spec.unknown_option = True
+                if risky & FORCE_KINDS:
+                    risky = risky | {"force"}  # 가장 위험한 강제 push 로 읽는다. lease 로 읽으면 lease push 로 통과한다
                 for name in risky:
                     _set(spec, name, True)
                     _note(spec, "--" + name, (index, None))

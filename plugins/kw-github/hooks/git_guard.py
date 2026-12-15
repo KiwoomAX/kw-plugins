@@ -619,10 +619,10 @@ def anywhere_reason(command):
     return None
 
 
-def _located(command, cwd):
-    """명령 조각마다 (앞에 붙인 환경변수 지정, 낱말, 실행되는 폴더) 를 돌려준다. cd 로 바뀌는 폴더를 따라간다."""
+def _located_at(command, cwd):
+    """명령 조각마다 (segments 결과의 몇 번째 조각인가, 앞에 붙인 환경변수 지정, 낱말, 실행되는 폴더) 를 돌려준다."""
     here = Path(cwd)
-    for words in segments(command):
+    for position, words in enumerate(segments(command)):
         stripped = _strip_assignments(words)
         if not stripped:
             continue
@@ -630,7 +630,13 @@ def _located(command, cwd):
         if target is not None:
             here = _resolve(here, target)
             continue
-        yield words[:len(words) - len(stripped)], stripped, here
+        yield position, words[:len(words) - len(stripped)], stripped, here
+
+
+def _located(command, cwd):
+    """명령 조각마다 (앞에 붙인 환경변수 지정, 낱말, 실행되는 폴더) 를 돌려준다. cd 로 바뀌는 폴더를 따라간다."""
+    for _, prefix, words, here in _located_at(command, cwd):
+        yield prefix, words, here
 
 
 def _commands(command, cwd):
@@ -729,6 +735,316 @@ def blocked(command):
     return found[0][0] if found else None
 
 
+# 고쳐서 실행하기(spec 2026-12-15 「고쳐서 실행」). 고칠 글자의 위치를 찾지 못하면 고친 명령 대신 아래 안내를 돌려준다.
+REWRITE_NOTE = "이 명령은 고쳐 실행하지 못했습니다. 아래처럼 고쳐 다시 실행해 주세요. "
+FIX_GUIDES = {
+    "force": ("강제 push 는 `git push --force-with-lease=refs/heads/<branch> origin <원본>:refs/heads/<branch>` 로 올립니다. "
+              "PC 가 GitHub 의 그 branch 를 받아 오지 않았으면 `git push origin <원본>:refs/heads/<branch>` 로 올립니다."),
+    "no-verify": "--no-verify 를 빼고 올립니다.",
+    "delete": "지울 branch 는 `git push origin --delete refs/heads/<branch>` 처럼 refs/heads/ 를 붙여 적습니다.",
+    "pr-delete": "검토 요청 명령에서 --delete-branch 와 -d 를 뺍니다.",
+}
+SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`]*`")
+FORCE_KEYS = ("--force", "--no-force", "--force-with-lease", "--no-force-with-lease")
+INCLUDES_KEYS = ("--force-if-includes", "--no-force-if-includes")
+
+
+def _spans(command):
+    """segments 와 같은 규칙으로 명령을 조각과 단어로 나누고, 단어마다 (시작, 끝, 따옴표를 푼 글자) 를 기록한다.
+
+    따옴표가 닫히지 않으면 None 이다. 부르는 쪽은 결과가 segments 와 글자 그대로 같을 때만 위치를 쓴다.
+    """
+    parts, current, index, size = [], [], 0, len(command)
+    while index < size:
+        char = command[index]
+        if char in SEPARATOR_CHARS or char == "\n":
+            if current:
+                parts.append(current)
+            current = []
+            index += 1
+            continue
+        if char.isspace():
+            index += 1
+            continue
+        start, value = index, []
+        while index < size and not command[index].isspace() and command[index] not in SEPARATOR_CHARS:
+            if command[index] in "'\"":
+                close = command.find(command[index], index + 1)
+                if close < 0:
+                    return None
+                value.append(command[index + 1:close])
+                index = close + 1
+            else:
+                value.append(command[index])
+                index += 1
+        current.append((start, index, "".join(value)))
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _fetched(top, remote, name):
+    """PC 가 GitHub 의 그 branch 를 받아 왔는가. 원격 이름이 등록돼 있고 refs/remotes/<원격>/<이름> 이 있어야 한다."""
+    import gitcmd
+
+    if not remote or _plain_branch(remote) != remote:
+        return False
+    if gitcmd.git_try(top, "config", "--get", f"remote.{remote}.url")[0] != 0:
+        return False
+    return gitcmd.git_try(top, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{name}")[0] == 0
+
+
+def _rewrite_scope(where):
+    """--no-verify·강제 push·삭제를 고칠 코드 저장소이면 그 최상위 폴더를, 아니면 None 을 돌려준다.
+
+    지금 거부하는 범위와 같게 KiwoomAX 코드 저장소와 저장 전용 코드 저장소만 고친다.
+    """
+    import gitcmd
+    import save_work
+    import shared_repo
+
+    try:
+        top = save_work.locate(where)
+    except gitcmd.ToolMissing:
+        return None
+    if top is None or not (shared_repo.is_kiwoomax(top) or _saving_only(top)):
+        return None
+    return top
+
+
+def _new_fix():
+    # ops: 단어 위치 -> 바꿀 글자(None 이면 단어를 뺀다), inserts: 단어 위치 -> 그 앞에 넣을 단어들, kinds: 고친 종류,
+    # unsure: 고칠 글자를 확정하지 못했다.
+    return {"ops": {}, "inserts": {}, "kinds": [], "unsure": False}
+
+
+def _drop_options(fix, spec, keys, words):
+    """option_index 에 적힌 옵션을 뺀다. 붙여 쓴 짧은 옵션은 그 글자만 뺀다."""
+    chars = {}
+    for key in keys:
+        for word, place in spec.option_index.get(key, []):
+            if place is None:
+                fix["ops"][word] = None
+            else:
+                chars.setdefault(word, set()).add(place)
+    for word, places in chars.items():
+        kept = "".join(char for place, char in enumerate(words[word]) if place not in places)
+        fix["ops"][word] = None if kept == "-" else kept
+
+
+def _push_fix(args, where):
+    """git push 인자 목록을 고칠 내용이다. 고칠 것이 없으면 None 이다. 단어 위치는 args 기준이다."""
+    import push_args
+
+    spec = push_args.parse(args)
+    if spec.unknown_option:
+        return None
+    dry = _is_dry_run(spec)
+    deletes = None if dry else _delete_targets(spec)
+    sends = [] if dry or spec.delete else [(i, ref) for i, ref in zip(spec.refspec_index, spec.refspecs)
+                                           if not _is_colon_delete(ref)]
+    expect = any(value and ":" in value for value in spec.lease)
+    forced = not dry and not expect and (
+        spec.force or any(ref.startswith("+") for _, ref in sends)
+        or (bool(spec.lease) and any(not _push_target(ref).startswith("refs/heads/") for _, ref in sends)))
+    named_deletes = [name for name in deletes or [] if _plain_branch(name) == name]
+    if not (spec.no_verify or forced or named_deletes):
+        return None
+    top = _rewrite_scope(where)
+    if top is None:
+        return None
+    fix = _new_fix()
+    if spec.no_verify:
+        _drop_options(fix, spec, ("--no-verify",), args)
+        fix["kinds"].append("no-verify")
+    if deletes:
+        places = spec.refspec_index if spec.delete else [i for i, ref in zip(spec.refspec_index, spec.refspecs)
+                                                         if _is_colon_delete(ref)]
+        for place, name in zip(places, deletes):
+            if any(mark in name for mark in "$`"):
+                fix["unsure"] = True
+            elif name.startswith("refs/heads/"):
+                continue
+            elif _plain_branch(name) != name or name in PROTECTED_BRANCHES:
+                return None  # 대상을 알 수 없거나 보호 branch 인 삭제는 거부로 남는다
+            else:
+                word = args[place]
+                cut = len(word) - len(name)  # :<이름> 과 +:<이름> 의 앞 글자는 그대로 둔다
+                fix["ops"][place] = word[:cut] + "refs/heads/" + name
+        fix["kinds"].append("delete")
+    if forced:
+        fix["kinds"].append("force")
+        if not sends:
+            if deletes is None:
+                fix["unsure"] = True  # 보낼 대상을 적지 않아 덮어쓸 branch 를 알 수 없다
+        leases = []
+        for place, ref in sends:
+            target = _push_target(ref)
+            name = _plain_branch(target)
+            if any(mark in ref for mark in "$`"):
+                fix["unsure"] = True
+                continue
+            if name is None or name in PROTECTED_BRANCHES:
+                return None  # 보호 branch·태그·알 수 없는 대상은 거부로 남는다
+            if target == name and _ref_exists(top, f"refs/tags/{name}"):
+                return None  # 같은 이름 태그가 있으면 원래 명령은 태그를 올린다. branch 로 바꾸지 않는다
+            source = ref.lstrip("+").split(":", 1)[0] if ":" in ref else ref.lstrip("+")
+            if not source:
+                return None
+            new = f"{source}:refs/heads/{name}"
+            if new != ref:
+                fix["ops"][place] = new
+            if _fetched(top, spec.remote, name):
+                leases.append(name)
+        _drop_options(fix, spec, FORCE_KEYS if leases else FORCE_KEYS + INCLUDES_KEYS, args)
+        if leases and spec.remote_index is not None:
+            fix["inserts"][spec.remote_index] = [f"--force-with-lease=refs/heads/{name}" for name in leases]
+    return fix
+
+
+def _pr_fix(words):
+    """gh pr merge·close 의 branch 삭제 옵션을 뺄 내용이다. 고칠 것이 없으면 None 이다."""
+    if not _pr_deletes_branch(words):
+        return None
+    fix, index = _new_fix(), 1
+    while index < len(words):
+        word = words[index]
+        if word in GH_PR_VALUE_OPTS:
+            index += 2
+            continue
+        if word == "--delete-branch" or (word.startswith("--delete-branch=")
+                                         and word.split("=", 1)[1] not in GH_FALSE_VALUES):
+            fix["ops"][index] = None
+        elif word.startswith("-") and not word.startswith("--"):
+            kept, removed, takes_next = "-", False, False
+            for place, char in enumerate(word[1:], start=1):
+                if char in GH_PR_SHORT_VALUE:
+                    kept += word[place:]
+                    takes_next = place == len(word) - 1  # 남은 글자가 없으면 다음 단어가 이 옵션의 값이다
+                    break
+                if char == "d":
+                    removed = True
+                else:
+                    kept += char
+            if removed:
+                fix["ops"][index] = None if kept == "-" else kept
+            index += takes_next
+        index += 1
+    if not fix["ops"]:
+        return None
+    fix["kinds"].append("pr-delete")
+    return fix
+
+
+def _segment_fixes(command, cwd):
+    """고칠 조각마다 (segments 의 몇 번째 조각인가, 고칠 내용) 을 돌려준다. 단어 위치는 그 조각의 단어 기준이다."""
+    found = []
+    for position, prefix, words, here in _located_at(command, cwd):
+        program, fix, base = _program(words[0]), None, len(prefix)
+        if program == "git":
+            index, workdir = _git_subcommand(words)
+            if words[index:index + 1] == ["push"]:
+                fix = _push_fix(words[index + 1:], _resolve(here, workdir) if workdir else here)
+                base += index + 1
+        elif program == "gh":
+            fix = _pr_fix(words)
+        if fix:
+            fix["ops"] = {base + word: value for word, value in fix["ops"].items()}
+            fix["inserts"] = {base + word: value for word, value in fix["inserts"].items()}
+            found.append((position, fix))
+    return found
+
+
+def _fixed_words(spans, fix):
+    """고친 뒤의 단어 목록이다."""
+    words = []
+    for place, (_, _, value) in enumerate(spans):
+        words += fix["inserts"].get(place, [])
+        if place not in fix["ops"]:
+            words.append(value)
+        elif fix["ops"][place] is not None:
+            words.append(fix["ops"][place])
+    return words
+
+
+def _edits(command, spans, fix):
+    """원래 명령 글자에서 바꿀 (시작, 끝, 새 글자) 목록이다. 따옴표가 든 단어의 글자를 바꿔야 하면 None 이다."""
+    edits = []
+    for place, value in fix["ops"].items():
+        start, end, plain = spans[place]
+        if value is None:
+            # 단어와 뒤의 공백을 함께 뺀다. 마지막 단어면 단어만 뺀다.
+            edits.append((start, spans[place + 1][0] if place + 1 < len(spans) else end, ""))
+        elif command[start:end] != plain:
+            return None
+        else:
+            edits.append((start, end, value))
+    for place, values in fix["inserts"].items():
+        edits.append((spans[place][0], spans[place][0], " ".join(values) + " "))
+    return edits
+
+
+def _apply(command, edits):
+    # 뒤쪽부터 바꾼다. 같은 위치에서 시작하면 글자를 바꾸는 쪽을 먼저, 넣는 쪽을 나중에 적용한다.
+    for start, end, value in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
+        command = command[:start] + value + command[end:]
+    return command
+
+
+def _quote(word):
+    return word if word and not re.search(r"[\s'\"$`;&|]", word) else "'" + word.replace("'", "''") + "'"
+
+
+def rewrite(command, cwd):
+    """spec 「고쳐서 실행」 표대로 고친 명령을 만든다.
+
+    고칠 명령이면 (고친 명령 전체 글자, None), 고칠 수 없는 이은 명령·치환이 든 명령이면 (None, 고칠 방법을 적은 안내),
+    고친 명령이 다시 판정에서 거부되면 (None, 그 거부 이유), 고칠 것이 없으면 (None, None) 이다. 고칠 때는 원래 명령
+    글자에서 바꿀 단어의 글자만 바꾸고, 나머지 글자(따옴표, 앞에 붙인 환경 변수)는 그대로 둔다.
+    """
+    substituted = bool(SUBSTITUTION.search(command))
+    # 치환은 셸이 단어를 바꾼다. 단어를 그대로 읽으면 옵션을 잘못 읽으므로 하나의 알 수 없는 단어로 바꿔 읽는다.
+    text = SUBSTITUTION.sub("$SUB", command) if substituted else command
+    fixes = _segment_fixes(text, cwd)
+    if not fixes:
+        return None, None
+    parts = segments(text)
+    spans = None if substituted else _spans(text)
+    if spans is not None and [[value for _, _, value in part] for part in spans] != parts:
+        spans = None
+    unsure = substituted or spans is None or any(fix["unsure"] for _, fix in fixes)
+    if not unsure:
+        edits = [_edits(text, spans[position], fix) for position, fix in fixes]
+        if all(edit is not None for edit in edits):
+            fixed = _apply(text, [edit for group in edits for edit in group])
+            if not text[-1:].isspace():
+                fixed = fixed.rstrip()  # 마지막 단어를 빼면 남는 공백이다
+            by_position = dict(fixes)
+            expected = [_fixed_words(part, by_position[position]) if position in by_position
+                        else [value for _, _, value in part] for position, part in enumerate(spans)]
+            if segments(fixed) == [words for words in expected if words]:
+                reason = judge(fixed, cwd)
+                if reason:
+                    return None, reason
+                if len(parts) == 1:
+                    return fixed, None
+                shown = []
+                for position, fix in fixes:
+                    start, end = spans[position][0][0], spans[position][-1][1]
+                    group = [(s - start, e - start, v) for s, e, v in _edits(text, spans[position], fix)]
+                    shown.append("`" + _apply(text[start:end], group).strip() + "`")
+                return None, REWRITE_NOTE + " ".join(shown)
+    if not substituted and spans is not None and not any(fix["unsure"] for _, fix in fixes):
+        # 따옴표 때문에 글자 위치를 바꾸지 못했다. 고친 단어 목록으로 안내한다.
+        shown = ["`" + " ".join(_quote(word) for word in _fixed_words(spans[position], fix)) + "`"
+                 for position, fix in fixes]
+        return None, REWRITE_NOTE + " ".join(shown)
+    kinds = []
+    for _, fix in fixes:
+        kinds += [kind for kind in fix["kinds"] if kind not in kinds]
+    return None, REWRITE_NOTE + " ".join(FIX_GUIDES[kind] for kind in kinds)
+
+
 def _deny(reason):
     # ensure_ascii 를 켠 채 내보낸다. 한국어 Windows 의 cp949 표준 출력에서도 글자가 깨지지 않는다.
     print(json.dumps({
@@ -791,70 +1107,71 @@ def _mark_session(payload):
         pass
 
 
+def judge(command, cwd):
+    """명령을 판정해 거부 이유를, 통과시키면 None 을 돌려준다. 판단하지 못하면 예외를 낸다(main 이 거부로 바꾼다)."""
+    anywhere = anywhere_reason(command)
+    if anywhere:
+        return anywhere
+    # 검토 요청 병합은 작업 폴더의 종류로 판정한다. 도구 코드 저장소에서는 통과한다(사용자 결정 2026-12-15).
+    for where, value in merge_targets(command, cwd):
+        reason = _merge_reason(where, value)
+        if reason:
+            return reason
+    for where in graphql_file_folders(command, cwd):
+        reason = _graphql_file_reason(where)
+        if reason:
+            return reason
+    found = blocked_commands(command, cwd)
+    leases = lease_pushes(command, cwd)
+    deletes = delete_pushes(command, cwd)
+    if not found and not leases and not deletes:
+        return None
+    import gitcmd
+    import save_work
+    import shared_repo
+
+    for reason, where in found:
+        try:
+            top = save_work.locate(where)
+        except gitcmd.ToolMissing:
+            return None  # git 이 없으면 막으려던 명령도 실행되지 않는다
+        if top is None:
+            continue  # 레포가 아닌 폴더에서는 git push 가 실행되지 않는다
+        # 지원 구조가 아닌 대시보드의 일반 push 는 막지 않는다(사용자 결정 2026-10-21). 기록 삭제만 막는다.
+        # 기록 삭제는 KiwoomAX 의 모든 레포에서 막는다(사용자 결정 2026-11-10).
+        # 기능 레포의 직접 commit·push 는 막지 않고, 공유 대시보드의 직접 push 는 막는다(사용자 결정 2026-12-05).
+        if reason in (PUSH_REASON, REPO_REASON):
+            if (_push_blocked_here(top) if reason == PUSH_REASON else shared_repo.is_kiwoomax(top)):
+                return reason
+            continue
+        if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, NO_VERIFY_REASON, TAG_REASON, FORCE_REASON,
+                        HOOKS_PATH_REASON, REF_API_REASON)
+                 and shared_repo.is_kiwoomax(top))
+                or _saving_only(top)):
+            return reason
+    # 이름을 적은 삭제와 lease push 는 lease 검사와 같은 범위(KiwoomAX 와 저장 전용 코드 저장소)에서 git 에 묻는다.
+    for where, pushes, check in ([(w, p, _delete_reason) for w, p in deletes]
+                                 + [(w, p, _lease_reason) for w, p in leases]):
+        try:
+            top = save_work.locate(where)
+        except gitcmd.ToolMissing:
+            return None
+        if top is None or not (shared_repo.is_kiwoomax(top) or _saving_only(top)):
+            continue
+        reason = check(top, pushes)
+        if reason:
+            return reason
+    return None
+
+
 def main():
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
         command = (payload.get("tool_input") or {}).get("command") or ""
         _mark_session(payload)
-        anywhere = anywhere_reason(command)
-        if anywhere:
-            _deny(anywhere)
-            return 0
-        cwd = payload.get("cwd") or os.getcwd()
-        # 검토 요청 병합은 작업 폴더의 종류로 판정한다. 도구 코드 저장소에서는 통과한다(사용자 결정 2026-12-15).
-        for where, value in merge_targets(command, cwd):
-            reason = _merge_reason(where, value)
-            if reason:
-                _deny(reason)
-                return 0
-        for where in graphql_file_folders(command, cwd):
-            reason = _graphql_file_reason(where)
-            if reason:
-                _deny(reason)
-                return 0
-        found = blocked_commands(command, cwd)
-        leases = lease_pushes(command, cwd)
-        deletes = delete_pushes(command, cwd)
-        if not found and not leases and not deletes:
-            return 0
-        import gitcmd
-        import save_work
-        import shared_repo
-
-        for reason, where in found:
-            try:
-                top = save_work.locate(where)
-            except gitcmd.ToolMissing:
-                return 0  # git 이 없으면 막으려던 명령도 실행되지 않는다
-            if top is None:
-                continue  # 레포가 아닌 폴더에서는 git push 가 실행되지 않는다
-            # 지원 구조가 아닌 대시보드의 일반 push 는 막지 않는다(사용자 결정 2026-10-21). 기록 삭제만 막는다.
-            # 기록 삭제는 KiwoomAX 의 모든 레포에서 막는다(사용자 결정 2026-11-10).
-            # 기능 레포의 직접 commit·push 는 막지 않고, 공유 대시보드의 직접 push 는 막는다(사용자 결정 2026-12-05).
-            if reason in (PUSH_REASON, REPO_REASON):
-                if (_push_blocked_here(top) if reason == PUSH_REASON else shared_repo.is_kiwoomax(top)):
-                    _deny(reason)
-                    return 0
-                continue
-            if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, NO_VERIFY_REASON, TAG_REASON, FORCE_REASON,
-                            HOOKS_PATH_REASON, REF_API_REASON)
-                     and shared_repo.is_kiwoomax(top))
-                    or _saving_only(top)):
-                _deny(reason)
-                return 0
-        # 이름을 적은 삭제와 lease push 는 lease 검사와 같은 범위(KiwoomAX 와 저장 전용 코드 저장소)에서 git 에 묻는다.
-        for where, pushes, check in ([(w, p, _delete_reason) for w, p in deletes]
-                                     + [(w, p, _lease_reason) for w, p in leases]):
-            try:
-                top = save_work.locate(where)
-            except gitcmd.ToolMissing:
-                return 0
-            if top is None or not (shared_repo.is_kiwoomax(top) or _saving_only(top)):
-                continue
-            reason = check(top, pushes)
-            if reason:
-                _deny(reason)
-                return 0
+        reason = judge(command, payload.get("cwd") or os.getcwd())
+        if reason:
+            _deny(reason)
     except Exception as exc:  # noqa: BLE001 — 판단하지 못하면 통과시키지 않는다
         _deny(f"저장 가드가 판단하지 못해 막았습니다: {exc.__class__.__name__}: {exc}")
     return 0

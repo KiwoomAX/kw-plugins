@@ -607,6 +607,14 @@ function Invoke-GuardReason([string]$Cwd, [string]$Command) {
     if (-not $out.Trim()) { return '' }
     return [string](($out | ConvertFrom-Json).hookSpecificOutput.permissionDecisionReason)
 }
+# 가드의 rewrite 가 돌려주는 (고친 명령, 안내) 를 Command, Note 로 돌려준다. 고칠 것이 없으면 둘 다 $null 이다.
+function Invoke-GuardRewrite([string]$Cwd, [string]$Command) {
+    $code = 'import json, sys; sys.path.insert(0, sys.argv[1]); import git_guard; print(json.dumps(git_guard.rewrite(sys.argv[2], sys.argv[3])))'
+    $out = Invoke-Py @('-c', $code, $Hooks, $Command, $Cwd)
+    if (-not $out.Trim()) { return [pscustomobject]@{ Command = 'ERROR'; Note = 'ERROR' } }
+    $r = $out | ConvertFrom-Json -NoEnumerate
+    return [pscustomobject]@{ Command = $r[0]; Note = $r[1] }
+}
 
 Write-Host '--- guard: protected branches and branch deletion ---'
 $guardRepos = @{}
@@ -825,6 +833,81 @@ try {
     foreach ($c in 'git push origin --delete refs/heads/main', 'git push origin --delete refs/tags/v1', 'git push origin --delete heads/feat/x') {
         Assert "normalize: refuse '$c'" (Invoke-GuardReason $tool $c)
     }
+    # Task 2 리뷰 Minor 4: refs/heads/ 대상 lease 는 태그를 확인하지 않고, 기댓값 lease 는 받아 온 branch 를 확인하고,
+    # --no-force-with-lease 는 앞의 lease 를 취소한다.
+    Assert 'normalize: lease on refs/heads/v1 skips the tag check' (-not (Invoke-GuardReason $tool 'git push --force-with-lease origin HEAD:refs/heads/v1'))
+    Assert 'normalize: expect lease on an unfetched branch is refused' ((Invoke-GuardReason $tool 'git push --force-with-lease=refs/heads/feat/new:abc123 origin HEAD:refs/heads/feat/new') -match 'git fetch')
+    $toolHead = (Invoke-Git $tool @('rev-parse', 'HEAD')).Trim()
+    Assert 'normalize: expect lease on a fetched branch is allowed' (-not (Invoke-GuardReason $tool "git push --force-with-lease=refs/heads/feat/x:$toolHead origin HEAD:refs/heads/feat/x"))
+    Assert 'normalize: --no-force-with-lease cancels the lease' (-not (Invoke-GuardReason $tool 'git push --force-with-lease --no-force-with-lease origin HEAD:main'))
+    Assert 'normalize: a later lease wins over --no-force-with-lease' ((Invoke-GuardReason $tool 'git push --no-force-with-lease --force-with-lease origin HEAD:main') -match 'release_AX')
+    # Task 2 리뷰 Minor 3: 겹치는 줄임말에 강제 push 종류가 있으면 강제 push 로 읽는다.
+    Assert 'normalize: ambiguous --force- is read as a force push' ((Invoke-GuardReason $tool 'git push --force- origin feat/x') -match 'force-with-lease')
+
+    Write-Host '--- guard: rewrite ---'
+    # spec 2026-12-15 「고쳐서 실행」 표대로 고친 명령을 만든다. 도구 코드 저장소에는 받아 온 feat/x 가 있고 feat/new 는 없다.
+    $leaseX = 'git push --force-with-lease=refs/heads/feat/x origin feat/x:refs/heads/feat/x'
+    $fixed = [ordered]@{
+        'git push origin --delete feat/x' = 'git push origin --delete refs/heads/feat/x'
+        'git push origin :feat/x' = 'git push origin :refs/heads/feat/x'
+        'git push -f origin feat/x' = $leaseX
+        'git push origin +feat/x' = $leaseX
+        'git push --force origin feat/x' = $leaseX
+        'git push --force-with-lease origin feat/x' = $leaseX
+        'git push -f origin feat/new' = 'git push origin feat/new:refs/heads/feat/new'
+        'git push --force-with-lease origin feat/new' = 'git push origin feat/new:refs/heads/feat/new'
+        'git push --no-verify origin feat/x' = 'git push origin feat/x'
+        "GIT_SSH_COMMAND='ssh -i k' git push -f origin feat/x" = "GIT_SSH_COMMAND='ssh -i k' $leaseX"
+        'git push origin --delete feat/new' = 'git push origin --delete refs/heads/feat/new'
+        'git push -d origin feat/x' = 'git push -d origin refs/heads/feat/x'
+        'git push -fu origin feat/x' = 'git push -u --force-with-lease=refs/heads/feat/x origin feat/x:refs/heads/feat/x'
+        'gh pr merge 6 -sd' = 'gh pr merge 6 -s'
+        'gh pr merge 6 -d' = 'gh pr merge 6'
+        'gh pr merge 6 --delete-branch' = 'gh pr merge 6'
+        'gh pr merge 6 --delete-branch=true' = 'gh pr merge 6'
+        'gh pr close 6 --delete-branch' = 'gh pr close 6'
+    }
+    foreach ($c in $fixed.Keys) {
+        $r = Invoke-GuardRewrite $tool $c
+        Assert "rewrite: '$c' becomes '$($fixed[$c])'" ($r.Command -ceq $fixed[$c] -and $null -eq $r.Note)
+        # 고친 명령을 다시 판정하면 통과하고, 다시 고칠 것이 없다(반복 없음).
+        Assert "rewrite: the fixed '$($fixed[$c])' passes the guard" (-not (Invoke-GuardReason $tool $fixed[$c]))
+        $again = Invoke-GuardRewrite $tool $fixed[$c]
+        Assert "rewrite: the fixed '$($fixed[$c])' needs no more fixing" ($null -eq $again.Command -and $null -eq $again.Note)
+    }
+    foreach ($pair in @(@($tool, 'gh pr merge 6 --delete-branch=false'), @($tool, 'git push -f origin main'), @($external, 'git push -f origin feat/x'),
+                        @($tool, 'git push --force-with-lease=feat/new:abc123 origin feat/new'))) {
+        $r = Invoke-GuardRewrite $pair[0] $pair[1]
+        Assert "rewrite: leave '$($pair[1])' in $(Split-Path -Leaf $pair[0])" ($null -eq $r.Command -and $null -eq $r.Note)
+    }
+    Assert 'rewrite: protected branch force push stays refused' ((Invoke-GuardReason $tool 'git push -f origin main') -match 'release_AX')
+    Assert 'rewrite: expect lease on an unfetched branch stays refused' (Invoke-GuardReason $tool 'git push --force-with-lease=feat/new:abc123 origin feat/new')
+    $r = Invoke-GuardRewrite $tool 'git status && git push -f origin feat/x'
+    Assert 'rewrite: a chained command is not rewritten but the note has the fixed push' ($null -eq $r.Command -and [string]$r.Note -and $r.Note.Contains($leaseX))
+    $r = Invoke-GuardRewrite $tool 'git push -f origin $(git branch --show-current)'
+    Assert 'rewrite: a substitution is not rewritten but gets a note' ($null -eq $r.Command -and [string]$r.Note -and $r.Note.Contains('--force-with-lease'))
+    $r = Invoke-GuardRewrite $tool 'git push -f origin HEAD:feat/y'
+    Assert 'rewrite: a lease rewrite over another person''s commit returns that reason' ($null -eq $r.Command -and $r.Note -match '다른 사람')
+    # 여섯 가지 코드 저장소에서 강제 push 와 --no-verify 를 고친 결과
+    $expectByKind = @{
+        'feature' = @($leaseX, 'git push origin feat/x'); 'shared-old' = @($leaseX, 'git push origin feat/x'); 'tool' = @($leaseX, 'git push origin feat/x')
+        'feature-noorigin' = @('git push origin feat/x:refs/heads/feat/x', 'git push origin feat/x')
+    }
+    foreach ($k in 'feature', 'feature-noorigin', 'shared', 'shared-old', 'tool', 'external') {
+        $rf = Invoke-GuardRewrite $guardRepos[$k] 'git push -f origin feat/x'
+        $rn = Invoke-GuardRewrite $guardRepos[$k] 'git push --no-verify origin feat/x'
+        if ($expectByKind.ContainsKey($k)) {
+            Assert "rewrite ${k}: force push" ($rf.Command -ceq $expectByKind[$k][0] -and $null -eq $rf.Note)
+            Assert "rewrite ${k}: --no-verify" ($rn.Command -ceq $expectByKind[$k][1] -and $null -eq $rn.Note)
+        } elseif ($k -eq 'shared') {
+            Assert 'rewrite shared: force push is refused as a direct push' ($null -eq $rf.Command -and $rf.Note -match 'saving-work')
+            Assert 'rewrite shared: --no-verify is refused as a direct push' ($null -eq $rn.Command -and $rn.Note -match 'saving-work')
+        } else {
+            Assert 'rewrite external: force push is left alone' ($null -eq $rf.Command -and $null -eq $rf.Note)
+            Assert 'rewrite external: --no-verify is left alone' ($null -eq $rn.Command -and $null -eq $rn.Note)
+        }
+    }
+    Assert 'rewrite feature: gh pr merge -d is refused for pr-merge' ((Invoke-GuardRewrite $feature 'gh pr merge 6 -d').Note -match 'pr-merge')
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
