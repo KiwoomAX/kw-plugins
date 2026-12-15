@@ -77,6 +77,9 @@ COMPANY_REFS = re.compile(r"/?repos/kiwoomax/[^/]+/git/refs(/|$)", re.IGNORECASE
 COMPANY_REPO = re.compile(r"/?repos/kiwoomax/[^/]+/?", re.IGNORECASE)
 GRAPHQL_REF_WRITE = re.compile(r"\b(updateRefs?|deleteRef)\b")
 GRAPHQL_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b")
+GRAPHQL_REPO_DELETE = re.compile(r"\bdeleteRepository\b")
+GRAPHQL_REPO_UPDATE = re.compile(r"\bupdateRepository\b")
+GRAPHQL_VISIBILITY = re.compile(r"\bvisibility\b", re.IGNORECASE)
 GITHUB_URL = re.compile(r"^((https?|ssh)://)?([^@/]+@)?(www\.)?github\.com[/:]", re.IGNORECASE)
 PR_MERGE_API = re.compile(r"^/?repos/([^/]+/[^/]+)/pulls/\d+/merge/?$", re.IGNORECASE)
 # 코드 저장소 자체를 가리키는 API 경로다. 이 경로의 PATCH 가 공개 설정을 바꾸고, DELETE 가 코드 저장소를 지운다.
@@ -479,27 +482,35 @@ def _repo_delete_target(words):
     return targets[0] if targets else ""
 
 
-def _changes_visibility(words):
-    """gh api 조각의 본문이 private·visibility 를 바꾸거나, 본문을 --input 파일로 주어 내용을 알 수 없는가."""
+def _api_bodies(words):
+    """gh api 조각의 본문 옵션마다 (옵션, 값) 을 돌려준다. 다른 옵션의 값은 본문으로 읽지 않는다."""
     index = 2
     while index < len(words):
         word = words[index]
-        value = None
-        if word == "--input" or word.startswith("--input="):
-            return True
-        if word in GH_API_BODY_OPTS and index + 1 < len(words):
-            value = words[index + 1]
+        if word.startswith("--") and word.split("=", 1)[0] in GH_API_BODY_OPTS and "=" in word:
+            yield tuple(word.split("=", 1))  # --field=private=false 처럼 값을 = 로 붙였다
+        elif word in GH_API_BODY_OPTS:
+            yield word, words[index + 1] if index + 1 < len(words) else ""
             index += 1
-        elif word.startswith(("--field=", "--raw-field=")):
-            value = word.split("=", 1)[1]
         elif word[:2] in ("-f", "-F") and len(word) > 2:
-            value = word[3:] if word[2] == "=" else word[2:]  # -Fprivate=false 처럼 값을 붙였다
+            yield word[:2], word[3:] if word[2] == "=" else word[2:]  # -Fprivate=false 처럼 값을 붙였다
         elif word in GH_API_VALUE_OPTS:
-            index += 1  # 다른 옵션의 값은 본문으로 읽지 않는다
-        if value is not None and value.split("=", 1)[0].split("[", 1)[0].strip().lower() in VISIBILITY_FIELDS:
-            return True
+            index += 1
         index += 1
-    return False
+
+
+def _changes_visibility(words):
+    """gh api 조각의 본문이 private·visibility 를 바꾸거나, 본문을 --input 파일로 주어 내용을 알 수 없는가."""
+    return any(option == "--input" or value.split("=", 1)[0].split("[", 1)[0].strip().lower() in VISIBILITY_FIELDS
+               for option, value in _api_bodies(words))
+
+
+def _graphql_from_file(words):
+    """gh api graphql 조각이 본문을 파일에서 읽어(--input, -F 이름=@파일) 명령 글자로 내용을 볼 수 없는가."""
+    if words[1:2] != ["api"] or _gh_api_call(words)[1] != "graphql":
+        return False
+    return any(option == "--input" or (option in ("-F", "--field") and value.split("=", 1)[-1].startswith("@"))
+               for option, value in _api_bodies(words))
 
 
 def _branch_delete_api(method, target):
@@ -546,6 +557,11 @@ def _gh_anywhere(words):
     if method == "PATCH" and REPO_API.match(target) and _changes_visibility(words):
         return REPO_REASON
     if target == "graphql":
+        text = " ".join(words)
+        # graphql 은 소유자를 믿을 만하게 읽을 수 없다. 코드 저장소 삭제는 폴더와 무관하게, 공개 설정 변경은
+        # 소유자와 무관하게 거부한다.
+        if GRAPHQL_REPO_DELETE.search(text) or (GRAPHQL_REPO_UPDATE.search(text) and GRAPHQL_VISIBILITY.search(text)):
+            return REPO_REASON
         if GRAPHQL_MERGE.search(" ".join(words)):
             return PR_MERGE_REASON  # graphql 은 대상 레포를 알 수 없어 폴더와 무관하게 거부한다
         return HISTORY_REASON if GRAPHQL_REF_WRITE.search(" ".join(words)) else None
@@ -606,6 +622,12 @@ def merge_targets(command, cwd):
             values = _assigned_repos(prefix) or [*env_repos, None]
         found += [(str(here), value) for value in values]
     return found
+
+
+def graphql_file_folders(command, cwd):
+    """본문을 파일에서 읽는 gh api graphql 마다 실행되는 폴더를 돌려준다."""
+    return [str(here) for words, here in _commands(command, cwd)
+            if _program(words[0]) == "gh" and _graphql_from_file(words)]
 
 
 def lease_pushes(command, cwd):
@@ -690,6 +712,19 @@ def _merge_reason(where, value):
     return PR_MERGE_REASON if _saving_only(top) else None
 
 
+def _graphql_file_reason(where):
+    """파일로 준 graphql 본문은 내용을 볼 수 없다. 작업 폴더 origin 이 KiwoomAX 이거나 알 수 없으면 거부한다."""
+    import gitcmd
+    import save_work
+
+    try:
+        top = save_work.locate(where)
+    except gitcmd.ToolMissing:
+        top = None
+    origin = _origin_id(top) if top else None
+    return REPO_REASON if origin is None or origin[0] == "kiwoomax" else None
+
+
 def _mark_session(payload):
     """셸 명령마다 이 세션이 작업 중이라고 표시한다. 실패해도 판정에는 영향을 주지 않는다."""
     try:
@@ -713,6 +748,11 @@ def main():
         # 검토 요청 병합은 작업 폴더의 종류로 판정한다. 도구 코드 저장소에서는 통과한다(사용자 결정 2026-12-15).
         for where, value in merge_targets(command, cwd):
             reason = _merge_reason(where, value)
+            if reason:
+                _deny(reason)
+                return 0
+        for where in graphql_file_folders(command, cwd):
+            reason = _graphql_file_reason(where)
             if reason:
                 _deny(reason)
                 return 0

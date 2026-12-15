@@ -695,6 +695,21 @@ try {
     Assert 'external: refuse --visibility=private' (Invoke-GuardReason $external 'gh repo edit --visibility=private')
     Assert 'external: refuse visibility API field' (Invoke-GuardReason $external 'gh api -X PATCH repos/someone/other --field=visibility=public')
     Assert 'external: allow a repo PATCH without visibility' (-not (Invoke-GuardReason $external 'gh api -X PATCH repos/someone/other -f description=x'))
+    # graphql 로도 코드 저장소 삭제와 공개 설정 변경을 거부한다. graphql 은 소유자를 읽을 수 없어 폴더와 무관하게 본다.
+    foreach ($d in $tool, $external) {
+        Assert "refuse graphql deleteRepository in $d" ((Invoke-GuardReason $d "gh api graphql -f query='mutation{deleteRepository(input:{repositoryId:\`"x\`"}){clientMutationId}}'") -match 'AX팀')
+        Assert "allow graphql viewer query in $d" (-not (Invoke-GuardReason $d "gh api graphql -f query='query { viewer { login } }'"))
+    }
+    Assert 'external: refuse graphql updateRepository visibility' ((Invoke-GuardReason $external "gh api graphql -f query='mutation{updateRepository(input:{repositoryId:\`"x\`",visibility:PUBLIC}){clientMutationId}}'") -match 'AX팀')
+    Assert 'tool: allow graphql updateRepository description' (-not (Invoke-GuardReason $tool "gh api graphql -f query='mutation{updateRepository(input:{repositoryId:\`"x\`",description:\`"d\`"}){clientMutationId}}'"))
+    # 파일로 준 graphql 본문은 내용을 볼 수 없어, 작업 폴더가 KiwoomAX 이거나 알 수 없을 때 거부한다.
+    foreach ($cmd in 'gh api graphql --input q.json', 'gh api graphql -F query=@q.graphql', 'gh api graphql --field=query=@q.graphql') {
+        Assert "tool: refuse '$cmd'" ((Invoke-GuardReason $tool $cmd) -match 'AX팀')
+        Assert "non-repo folder: refuse '$cmd'" ((Invoke-GuardReason $env:TEMP $cmd) -match 'AX팀')
+        Assert "feature-noorigin: refuse '$cmd'" ((Invoke-GuardReason $guardRepos['feature-noorigin'] $cmd) -match 'AX팀')
+        Assert "external: allow '$cmd'" (-not (Invoke-GuardReason $external $cmd))
+    }
+    Assert 'tool: allow graphql -f query=@ text (raw field is not a file)' (-not (Invoke-GuardReason $tool "gh api graphql -f query='@x query { viewer { login } }'"))
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
