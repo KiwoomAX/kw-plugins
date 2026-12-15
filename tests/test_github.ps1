@@ -645,6 +645,56 @@ try {
     Assert 'tool: refuse a short --force on a work branch' (Invoke-GuardReason $guardRepos['tool'] 'git push --forc origin feat/x')
     Assert 'tool: refuse a short --force-with-lease on main' (Invoke-GuardReason $guardRepos['tool'] 'git push --force-w origin main')
     Assert 'tool: an abbreviated --dry-run is not a dry run' (Invoke-GuardReason $guardRepos['tool'] 'git push --dry --mirror origin')
+
+    Write-Host '--- guard: pr merge and repo settings ---'
+    $tool = $guardRepos['tool']; $feature = $guardRepos['feature']; $shared = $guardRepos['shared']; $external = $guardRepos['external']
+    foreach ($k in 'tool', 'shared-old') {
+        $d = $guardRepos[$k]; $r = (Invoke-Git $d @('remote', 'get-url', 'origin')) -replace '^https://github.com/', '' -replace '\.git$', ''
+        foreach ($cmd in "gh pr merge 6 --merge", "gh pr merge 6 -R $r", "gh pr merge 6 -R https://github.com/$r.git", "gh pr merge 6 -R git@github.com:$r.git",
+                         "gh pr merge https://github.com/$r/pull/6", "GH_REPO=$r gh pr merge 6", "gh api -X PUT repos/$r/pulls/6/merge", 'gh api -X PUT repos/{owner}/{repo}/pulls/6/merge') {
+            Assert "${k}: allow '$cmd'" (-not (Invoke-GuardReason $d $cmd))
+        }
+    }
+    foreach ($k in 'feature', 'feature-noorigin', 'shared') {
+        Assert "${k}: gh pr merge points to pr-merge" ((Invoke-GuardReason $guardRepos[$k] 'gh pr merge 6') -match 'pr-merge')
+        Assert "${k}: {owner} merge API points to pr-merge" ((Invoke-GuardReason $guardRepos[$k] 'gh api -X PUT repos/{owner}/{repo}/pulls/6/merge') -match 'pr-merge')
+    }
+    Assert 'tool: refuse -R another KiwoomAX repo'   (Invoke-GuardReason $tool 'gh pr merge 6 -R KiwoomAX/sample-feature')
+    Assert 'tool: refuse GH_REPO another KiwoomAX repo' (Invoke-GuardReason $tool 'GH_REPO=KiwoomAX/other gh pr merge 6')
+    Assert 'tool: refuse graphql mergePullRequest' (Invoke-GuardReason $tool "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\`"x\`"}){clientMutationId}}'")
+    Assert 'tool: cd into a feature folder then merge is refused' (Invoke-GuardReason $tool "cd '$feature' && gh pr merge 6")
+    Assert 'non-repo folder: refuse gh pr merge' (Invoke-GuardReason $env:TEMP 'gh pr merge 6')
+    Assert 'tool: allow merge API on an outside repo' (-not (Invoke-GuardReason $tool 'gh api -X PUT repos/someone/other/pulls/6/merge'))
+    Assert 'feature: merges API still refused'  (Invoke-GuardReason $feature 'gh api -X POST repos/KiwoomAX/sample-feature/merges -f base=main -f head=x')
+    Assert 'shared: contents API still refused' (Invoke-GuardReason $shared 'gh api -X PUT repos/KiwoomAX/sample-dashboard/contents/a.txt -f message=x')
+    Assert 'external: allow deleting a personal repo' (-not (Invoke-GuardReason $external 'gh repo delete someone/other --yes'))
+    Assert 'external: refuse deleting a KiwoomAX repo' ((Invoke-GuardReason $external 'gh repo delete KiwoomAX/x --yes') -match 'AX팀')
+    Assert 'external: refuse GH_REPO KiwoomAX delete' (Invoke-GuardReason $external 'GH_REPO=KiwoomAX/kw-tool gh repo delete --yes')
+    Assert 'tool: refuse bare gh repo delete'    (Invoke-GuardReason $tool 'gh repo delete --yes')
+    foreach ($d in $tool, $external, $env:TEMP) {
+        Assert "refuse visibility change in $d" ((Invoke-GuardReason $d 'gh repo edit --visibility public --accept-visibility-change-consequences') -match 'AX팀')
+    }
+    Assert 'refuse visibility via API (outside owner too)' (Invoke-GuardReason $external 'gh api -X PATCH repos/someone/other -F private=false')
+    Assert 'refuse repo PATCH with --input'          (Invoke-GuardReason $tool 'gh api -X PATCH repos/KiwoomAX/kw-tool --input body.json')
+    # 리뷰 항목: origin 을 다르게 적어도 -R 값과 검토 요청 주소의 여러 표기를 같은 코드 저장소로 본다.
+    $null = Invoke-Git $tool @('remote', 'set-url', 'origin', 'git@github.com:KiwoomAX/kw-tool.git')
+    try {
+        foreach ($cmd in 'gh pr merge 6 -R KiwoomAX/kw-tool', 'gh pr merge 6 -R https://github.com/KiwoomAX/kw-tool.git', 'gh pr merge 6 --repo=kiwoomax/KW-TOOL',
+                         'gh pr merge 6 -RKiwoomAX/kw-tool', 'gh pr merge 6 -R github.com/KiwoomAX/kw-tool', 'gh pr merge https://github.com/KiwoomAX/kw-tool/pull/6') {
+            Assert "tool with ssh origin: allow '$cmd'" (-not (Invoke-GuardReason $tool $cmd))
+        }
+    } finally { $null = Invoke-Git $tool @('remote', 'set-url', 'origin', 'https://github.com/KiwoomAX/kw-tool.git') }
+    Assert 'tool: refuse a PR address of another KiwoomAX repo' (Invoke-GuardReason $tool 'gh pr merge https://github.com/KiwoomAX/sample-feature/pull/6')
+    Assert 'tool: refuse --repo= another KiwoomAX repo' (Invoke-GuardReason $tool 'gh pr merge 6 --repo=KiwoomAX/sample-feature')
+    Assert 'tool: allow -R an outside repo' (-not (Invoke-GuardReason $tool 'gh pr merge 6 -R someone/other'))
+    Assert 'tool: refuse an unreadable -R value' (Invoke-GuardReason $tool 'gh pr merge 6 -R $R')
+    Assert 'tool: refuse a half placeholder merge API' (Invoke-GuardReason $tool 'gh api -X PUT repos/{owner}/sample-feature/pulls/6/merge')
+    Assert 'feature: cd into the tool folder then merge is allowed' (-not (Invoke-GuardReason $feature "cd '$tool' && gh pr merge 6"))
+    Assert 'external: refuse an unreadable delete target' (Invoke-GuardReason $external 'gh repo delete $R --yes')
+    Assert 'external: refuse repo DELETE API on KiwoomAX' ((Invoke-GuardReason $external 'gh api -X DELETE repos/KiwoomAX/x') -match 'AX팀')
+    Assert 'external: refuse --visibility=private' (Invoke-GuardReason $external 'gh repo edit --visibility=private')
+    Assert 'external: refuse visibility API field' (Invoke-GuardReason $external 'gh api -X PATCH repos/someone/other --field=visibility=public')
+    Assert 'external: allow a repo PATCH without visibility' (-not (Invoke-GuardReason $external 'gh api -X PATCH repos/someone/other -f description=x'))
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }

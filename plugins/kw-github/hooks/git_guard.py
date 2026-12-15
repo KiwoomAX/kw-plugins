@@ -11,9 +11,12 @@ main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 bran
 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다(사용자 결정 2026-12-02). 이 형태가
 아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는 다른 push 와
 같이 거부한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이 내 이메일과
-다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 기록 삭제·강제 push·검토 요청 merge 거부는 origin 이
+다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 기록 삭제·강제 push 거부는 origin 이
 회사 GitHub 가 아니어도 저장 전용 레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. gh 로 저장소를
 만들거나 설정을 바꾸는 명령도 저장 전용 레포에서 거부한다.
+검토 요청 병합은 명령이 실행되는 폴더로 판정한다. 저장 전용 레포와 git 레포가 아닌 폴더에서는 거부하고, 도구 레포와
+구조를 옮기지 않은 공유 대시보드, 외부 레포에서는 통과한다. 지금 폴더와 다른 KiwoomAX 레포를 대상으로 적으면 거부한다.
+KiwoomAX 레포 삭제와 레포 공개 설정 변경은 폴더와 무관하게 거부한다(사용자 결정 2026-12-15).
 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 보호 branch 가 아닌 branch 를
 이름으로 적어 지우는 refs API 요청만 통과한다. 사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와
 공유 대시보드 레포에만 설치된다.
@@ -34,6 +37,7 @@ PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올린
 HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
+REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설정 변경은 차단됩니다. AX팀에 문의해 주세요."
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
 FORCE_REASON = ("main·master 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
@@ -73,10 +77,16 @@ COMPANY_REFS = re.compile(r"/?repos/kiwoomax/[^/]+/git/refs(/|$)", re.IGNORECASE
 COMPANY_REPO = re.compile(r"/?repos/kiwoomax/[^/]+/?", re.IGNORECASE)
 GRAPHQL_REF_WRITE = re.compile(r"\b(updateRefs?|deleteRef)\b")
 GRAPHQL_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b")
-# 레포 값의 owner 가 KiwoomAX 인가. owner/repo, github.com/..., git@github.com:... 를 모두 본다.
-COMPANY_REPO_ARG = re.compile(r"(^|[/:])kiwoomax/", re.IGNORECASE)
 GITHUB_URL = re.compile(r"^((https?|ssh)://)?([^@/]+@)?(www\.)?github\.com[/:]", re.IGNORECASE)
-PR_MERGE_API = re.compile(r"^/?repos/([^/]+)/[^/]+/pulls/\d+/merge/?$", re.IGNORECASE)
+PR_MERGE_API = re.compile(r"^/?repos/([^/]+/[^/]+)/pulls/\d+/merge/?$", re.IGNORECASE)
+# 코드 저장소 자체를 가리키는 API 경로다. 이 경로의 PATCH 가 공개 설정을 바꾸고, DELETE 가 코드 저장소를 지운다.
+REPO_API = re.compile(r"^repos/[^/]+/[^/]+/?$", re.IGNORECASE)
+# GITHUB_URL 을 뗀 뒤의 owner/이름 이다. 끝의 .git 과 검토 요청 주소의 /pull/<번호> 는 뗀다.
+REPO_ID = re.compile(r"^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?(?:/pulls?/\d+(?:[/?#].*)?)?/?$")
+# owner 없이 이름만 적은 코드 저장소 값이다. gh 는 로그인한 사람의 코드 저장소로 읽는다.
+PLAIN_REPO_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+URL_LIKE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|@")
+VISIBILITY_FIELDS = {"private", "visibility"}
 GH_REPO_ENV = re.compile(r"GH_REPO\s*=\s*['\"]?([^'\";\s]+)", re.IGNORECASE)
 # gh pr merge 와 gh pr 공통 옵션 중 값을 받는 옵션이다. 값을 레포나 하위 명령으로 읽지 않게 건너뛴다.
 GH_PR_VALUE_OPTS = {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject",
@@ -380,22 +390,21 @@ def _gh_api_call(words):
 
 
 def _gh_reason(words):
-    """gh 명령 한 조각을 본다. 저장 전용 레포에서 막을 이유를 돌려준다."""
-    if _pr_merge_repo(words) == "":
-        return PR_MERGE_REASON  # 레포를 적지 않으면 지금 폴더의 레포를 merge 한다
-    if len(words) > 1 and words[1] == "api":
-        method, target = _gh_api_call(words)
-        if method in WRITE_METHODS and PR_MERGE_API.match(target):
-            return PR_MERGE_REASON  # {owner} 를 쓰면 지금 폴더의 레포를 merge 한다
+    """gh 명령 한 조각을 본다. 저장 전용 레포에서 막을 이유를 돌려준다.
+
+    REPO_REASON 은 예외로 작업 폴더의 origin 이 KiwoomAX 일 때 거부된다. 검토 요청 병합은 merge_targets 가 본다.
+    """
     if words[1:3] == ["repo", "create"]:
         return GH_WRITE_REASON if "--push" in words else None
     if len(words) < 2 or words[1] != "api":
         return None
     method, target = _gh_api_call(words)
-    if method not in WRITE_METHODS:
+    if method not in WRITE_METHODS or PR_MERGE_API.match(target):
         return None
     if ANY_REFS.match(target):
         return None if _branch_delete_api(method, target) else HISTORY_REASON
+    if method == "DELETE" and REPO_API.match(target) and "{" in target:
+        return REPO_REASON  # {owner} 를 쓰면 지금 폴더의 코드 저장소를 지운다
     parts = target.lstrip("/").split("/")
     # 이슈 요청은 코드를 올리지 않는다. 작업 이슈와 기능 이슈의 Issue Type 설정이 이 요청을 쓴다.
     is_issue = parts[0] == "repos" and len(parts) > 3 and parts[3] == "issues"
@@ -423,15 +432,74 @@ def _gh_pr_parts(words):
 
 
 def _pr_merge_repo(words):
-    """gh pr merge 조각이면 레포 값(회사 레포가 하나라도 있으면 그 값, 없으면 빈 문자열)을, 아니면 None 을 돌려준다."""
+    """gh pr merge 조각이면 적은 대상 값 목록(-R/--repo 값과 검토 요청 주소)을, 아니면 None 을 돌려준다."""
     positional, repos = _gh_pr_parts(words)
     if positional[:2] != ["pr", "merge"]:
         return None
-    repos += [word for word in positional[2:] if GITHUB_URL.match(word)]  # 레포 대신 검토 요청 주소를 적었다
-    company = [repo for repo in repos if COMPANY_REPO_ARG.search(GITHUB_URL.sub("", repo) or repo)]
-    if company:
-        return company[0]
-    return repos[0] if repos else ""
+    # 번호 대신 검토 요청 주소를 적었다. GitHub 가 아닌 주소도 대상 값으로 모아, 읽지 못하는 값으로 거부한다.
+    return repos + [word for word in positional[2:] if GITHUB_URL.match(word) or URL_LIKE.search(word)]
+
+
+def _merge_values(words):
+    """검토 요청 병합 조각이면 적은 대상 값 목록(적지 않았으면 빈 목록)을, 아니면 None 을 돌려준다."""
+    if _program(words[0]) != "gh":
+        return None
+    values = _pr_merge_repo(words)
+    if values is not None or words[1:2] != ["api"]:
+        return values
+    method, target = _gh_api_call(words)
+    found = PR_MERGE_API.match(target) if method in WRITE_METHODS else None
+    if not found:
+        return None
+    return [] if found.group(1) == "{owner}/{repo}" else [found.group(1)]
+
+
+def _repo_id(value):
+    """owner/name, https·ssh 주소, 검토 요청 주소를 소문자 (owner, name) 으로 바꾼다. 못 바꾸면 None 이다."""
+    found = REPO_ID.match(GITHUB_URL.sub("", value.strip(), count=1))
+    return (found.group(1).lower(), found.group(2).lower()) if found else None
+
+
+def _company_or_unknown(value):
+    """코드 저장소 값이 KiwoomAX 를 가리키거나, 무엇을 가리키는지 읽지 못하는 값인가."""
+    found = _repo_id(value)
+    return found[0] == "kiwoomax" if found else not PLAIN_REPO_NAME.match(value)
+
+
+def _assigned_repos(prefix):
+    """명령 앞에 붙인 GH_REPO=<값> 의 값들이다."""
+    return [word.split("=", 1)[1] for word in prefix if word.split("=", 1)[0] == "GH_REPO"]
+
+
+def _repo_delete_target(words):
+    """gh repo delete 조각이면 적은 대상(적지 않았으면 빈 문자열)을, 아니면 None 을 돌려준다."""
+    if words[1:3] != ["repo", "delete"]:
+        return None
+    targets = [word for word in words[3:] if not word.startswith("-")]
+    return targets[0] if targets else ""
+
+
+def _changes_visibility(words):
+    """gh api 조각의 본문이 private·visibility 를 바꾸거나, 본문을 --input 파일로 주어 내용을 알 수 없는가."""
+    index = 2
+    while index < len(words):
+        word = words[index]
+        value = None
+        if word == "--input" or word.startswith("--input="):
+            return True
+        if word in GH_API_BODY_OPTS and index + 1 < len(words):
+            value = words[index + 1]
+            index += 1
+        elif word.startswith(("--field=", "--raw-field=")):
+            value = word.split("=", 1)[1]
+        elif word[:2] in ("-f", "-F") and len(word) > 2:
+            value = word[3:] if word[2] == "=" else word[2:]  # -Fprivate=false 처럼 값을 붙였다
+        elif word in GH_API_VALUE_OPTS:
+            index += 1  # 다른 옵션의 값은 본문으로 읽지 않는다
+        if value is not None and value.split("=", 1)[0].split("[", 1)[0].strip().lower() in VISIBILITY_FIELDS:
+            return True
+        index += 1
+    return False
 
 
 def _branch_delete_api(method, target):
@@ -466,51 +534,78 @@ def _pr_deletes_branch(words):
 def _gh_anywhere(words):
     if _pr_deletes_branch(words):
         return DELETE_BRANCH_REASON  # head 가 release_AX 인 검토 요청이면 배포 branch 가 지워진다
-    repo = _pr_merge_repo(words)
-    if repo and COMPANY_REPO_ARG.search(GITHUB_URL.sub("", repo) or repo):
-        return PR_MERGE_REASON
-    if words[1:3] == ["repo", "delete"]:
-        return HISTORY_REASON
+    delete = _repo_delete_target(words)
+    if delete:
+        return REPO_REASON if _company_or_unknown(delete) else None
+    if words[1:3] == ["repo", "edit"] and any(
+            word == "--visibility" or word.startswith("--visibility=") for word in words[3:]):
+        return REPO_REASON  # 공개 설정 변경은 소유자와 관계없이 거부한다
     if len(words) < 2 or words[1] != "api":
         return None
     method, target = _gh_api_call(words)
-    merge = PR_MERGE_API.match(target)
-    if method in WRITE_METHODS and merge and merge.group(1).lower() == "kiwoomax":
-        return PR_MERGE_REASON
+    if method == "PATCH" and REPO_API.match(target) and _changes_visibility(words):
+        return REPO_REASON
     if target == "graphql":
         if GRAPHQL_MERGE.search(" ".join(words)):
             return PR_MERGE_REASON  # graphql 은 대상 레포를 알 수 없어 폴더와 무관하게 거부한다
         return HISTORY_REASON if GRAPHQL_REF_WRITE.search(" ".join(words)) else None
     if method in WRITE_METHODS and COMPANY_REFS.match(target):
         return None if _branch_delete_api(method, target) else HISTORY_REASON
-    return HISTORY_REASON if method == "DELETE" and COMPANY_REPO.fullmatch(target) else None
+    return REPO_REASON if method == "DELETE" and COMPANY_REPO.fullmatch(target) else None
 
 
 def anywhere_reason(command):
     """셸의 현재 폴더와 무관하게 막을 이유를 돌려준다. git 을 부르지 않는다."""
-    env_repo = [value for value in GH_REPO_ENV.findall(command) if COMPANY_REPO_ARG.search(value)]
-    for words in segments(command):
-        words = _strip_assignments(words)
-        if env_repo and words and _program(words[0]) == "gh" and _pr_merge_repo(words) == "":
-            return PR_MERGE_REASON  # GH_REPO 환경변수로 회사 레포를 지정했다
-        reason = _gh_anywhere(words) if words and _program(words[0]) == "gh" else None
+    env_repos = GH_REPO_ENV.findall(command)
+    for prefix, words, _ in _located(command, "."):
+        if _program(words[0]) != "gh":
+            continue
+        reason = _gh_anywhere(words)
+        # 대상을 적지 않은 gh repo delete 는 GH_REPO 의 코드 저장소를 지운다. 없으면 blocked_commands 가 폴더로 본다.
+        if not reason and _repo_delete_target(words) == "" and any(
+                _company_or_unknown(value) for value in (_assigned_repos(prefix) or env_repos)):
+            reason = REPO_REASON
         if reason:
             return reason
     return None
 
 
-def _commands(command, cwd):
-    """명령 조각마다 (낱말, 실행되는 폴더) 를 돌려준다. cd 로 바뀌는 폴더를 따라간다."""
+def _located(command, cwd):
+    """명령 조각마다 (앞에 붙인 환경변수 지정, 낱말, 실행되는 폴더) 를 돌려준다. cd 로 바뀌는 폴더를 따라간다."""
     here = Path(cwd)
     for words in segments(command):
-        words = _strip_assignments(words)
-        if not words:
+        stripped = _strip_assignments(words)
+        if not stripped:
             continue
-        target = _cd_target(words)
+        target = _cd_target(stripped)
         if target is not None:
             here = _resolve(here, target)
             continue
+        yield words[:len(words) - len(stripped)], stripped, here
+
+
+def _commands(command, cwd):
+    """명령 조각마다 (낱말, 실행되는 폴더) 를 돌려준다."""
+    for _, words, here in _located(command, cwd):
         yield words, here
+
+
+def merge_targets(command, cwd):
+    """검토 요청 병합마다 (실행되는 폴더, 대상 코드 저장소 값) 을 돌려준다. 값을 적지 않았으면 None 이다.
+
+    대상 값은 -R/--repo 값, 검토 요청 주소, API 경로의 <owner>/<이름>, GH_REPO 순서로 찾는다. 명령 앞에 붙이지 않은
+    GH_REPO 는 그 병합에 적용되는지 글자만으로 알 수 없어, 그 값들과 함께 None(작업 폴더의 코드 저장소)도 판정한다.
+    """
+    found = []
+    env_repos = GH_REPO_ENV.findall(command)
+    for prefix, words, here in _located(command, cwd):
+        values = _merge_values(words)
+        if values is None:
+            continue
+        if not values:
+            values = _assigned_repos(prefix) or [*env_repos, None]
+        found += [(str(here), value) for value in values]
+    return found
 
 
 def lease_pushes(command, cwd):
@@ -531,17 +626,20 @@ def lease_pushes(command, cwd):
 def blocked_commands(command, cwd):
     """레포에 따라 막을 수 있는 명령마다 (이유, 그 명령이 실행되는 폴더) 를 돌려준다. git 을 부르지 않는다.
 
-    PUSH_REASON 은 공유 대시보드에서만, GH_WRITE_REASON 은 저장 전용 레포에서만, 나머지는 회사 GitHub 레포나
-    저장 전용 레포에서 거부된다. 어느 레포인지는 main() 이 판정한다.
+    PUSH_REASON 은 공유 대시보드에서만, GH_WRITE_REASON 은 저장 전용 레포에서만, REPO_REASON 은 회사 GitHub 레포에서만,
+    나머지는 회사 GitHub 레포나 저장 전용 레포에서 거부된다. 어느 레포인지는 main() 이 판정한다. 검토 요청 병합은
+    merge_targets 가 따로 돌려준다.
     """
     found = []
-    for words, here in _commands(command, cwd):
+    for prefix, words, here in _located(command, cwd):
         program = _program(words[0])
         if program == "git":
             reason, workdir = _git_reason(words)
             where = _resolve(here, workdir) if workdir else here
         elif program == "gh":
             reason, where = _gh_reason(words), here
+            if reason is None and _repo_delete_target(words) == "" and not _assigned_repos(prefix):
+                reason = REPO_REASON  # 대상을 적지 않으면 지금 폴더의 코드 저장소를 지운다
         else:
             continue
         if reason:
@@ -565,6 +663,33 @@ def _deny(reason):
     }))
 
 
+def _origin_id(top):
+    import save_work
+
+    url = save_work.origin_url(top)
+    return _repo_id(url) if url else None
+
+
+def _merge_reason(where, value):
+    """검토 요청 병합 하나를 판정한다. 대상이 작업 폴더 origin 과 다르면 owner 로, 같거나 없으면 폴더 종류로 본다."""
+    import gitcmd
+    import save_work
+
+    try:
+        top = save_work.locate(where)
+    except gitcmd.ToolMissing:
+        top = None  # git 이 없어도 gh 는 -R 값으로 병합할 수 있다. 폴더를 모르는 것으로 본다
+    if value is not None:
+        target = _repo_id(value)
+        if target is None:
+            return PR_MERGE_REASON  # 대상을 읽지 못하면 거부한다
+        if target != (_origin_id(top) if top else None):
+            return PR_MERGE_REASON if target[0] == "kiwoomax" else None
+    if top is None:
+        return PR_MERGE_REASON  # 어느 코드 저장소를 병합하는지 알 수 없다
+    return PR_MERGE_REASON if _saving_only(top) else None
+
+
 def _mark_session(payload):
     """셸 명령마다 이 세션이 작업 중이라고 표시한다. 실패해도 판정에는 영향을 주지 않는다."""
     try:
@@ -584,8 +709,15 @@ def main():
         if anywhere:
             _deny(anywhere)
             return 0
-        found = blocked_commands(command, payload.get("cwd") or os.getcwd())
-        leases = lease_pushes(command, payload.get("cwd") or os.getcwd())
+        cwd = payload.get("cwd") or os.getcwd()
+        # 검토 요청 병합은 작업 폴더의 종류로 판정한다. 도구 코드 저장소에서는 통과한다(사용자 결정 2026-12-15).
+        for where, value in merge_targets(command, cwd):
+            reason = _merge_reason(where, value)
+            if reason:
+                _deny(reason)
+                return 0
+        found = blocked_commands(command, cwd)
+        leases = lease_pushes(command, cwd)
         if not found and not leases:
             return 0
         import gitcmd
@@ -600,14 +732,14 @@ def main():
             if top is None:
                 continue  # 레포가 아닌 폴더에서는 git push 가 실행되지 않는다
             # 지원 구조가 아닌 대시보드의 일반 push 는 막지 않는다(사용자 결정 2026-10-21). 기록 삭제만 막는다.
-            # 기록 삭제는 KiwoomAX 의 모든 레포에서 막는다(사용자 결정 2026-11-10). 검토 요청 merge 도 같다(2026-11-12).
+            # 기록 삭제는 KiwoomAX 의 모든 레포에서 막는다(사용자 결정 2026-11-10).
             # 기능 레포의 직접 commit·push 는 막지 않고, 공유 대시보드의 직접 push 는 막는다(사용자 결정 2026-12-05).
-            if reason == PUSH_REASON:
-                if _push_blocked_here(top):
+            if reason in (PUSH_REASON, REPO_REASON):
+                if (_push_blocked_here(top) if reason == PUSH_REASON else shared_repo.is_kiwoomax(top)):
                     _deny(reason)
                     return 0
                 continue
-            if ((reason in (HISTORY_REASON, FORCE_REASON, PR_MERGE_REASON) and shared_repo.is_kiwoomax(top))
+            if ((reason in (HISTORY_REASON, FORCE_REASON) and shared_repo.is_kiwoomax(top))
                     or _saving_only(top)):
                 _deny(reason)
                 return 0
