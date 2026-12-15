@@ -13,6 +13,8 @@ $Repo      = Split-Path -Parent $PSScriptRoot
 $PluginDir = Join-Path $Repo 'plugins/kw-github'
 $Scripts   = Join-Path $PluginDir 'scripts'
 $Hooks     = Join-Path $PluginDir 'hooks'
+# 가드가 고친 명령을 안내할 때 그 명령 앞에 붙이는 문구다(Task 1 결론 방식 B).
+$GuardFixedText = '이 명령은 다음처럼 고쳐 실행해야 합니다. 다시 실행해 주세요: '
 
 $script:Pass = 0
 $script:Fail = 0
@@ -281,10 +283,12 @@ try {
     # lease push 는 받아 온 GitHub 의 branch 에만 통과한다(최종 리뷰 지적 1). 받아 온 상태를 만들고 확인 뒤 지운다.
     Assert 'the guard refuses a lease push to a branch not fetched' ((Invoke-Guard $repoDir 'git push --force-with-lease origin feat/y') -match '"deny"')
     $null = Invoke-Git $repoDir @('update-ref', 'refs/remotes/origin/feat/y', 'HEAD')
-    Assert 'the guard lets a lease push through in a feature folder' (-not (Invoke-Guard $repoDir 'git push --force-with-lease origin feat/y').Trim())
+    Assert 'the guard lets the lease form through in a feature folder' (-not (Invoke-Guard $repoDir 'git push --force-with-lease=refs/heads/feat/y origin feat/y:refs/heads/feat/y').Trim())
+    $lease = Invoke-Guard $repoDir 'git push --force-with-lease origin feat/y'
+    Assert 'the guard refuses a bare lease push with the lease form' ($lease -match '"deny"' -and ($lease | ConvertFrom-Json).hookSpecificOutput.permissionDecisionReason -ceq ($GuardFixedText + 'git push --force-with-lease=refs/heads/feat/y origin feat/y:refs/heads/feat/y'))
     $null = Invoke-Git $repoDir @('update-ref', '-d', 'refs/remotes/origin/feat/y')
     $force = Invoke-Guard $repoDir 'git push --force origin feat/y'
-    Assert 'the guard denies a non-lease force push of a work branch in a feature folder' ($force -match '"deny"' -and $force.Contains('--force-with-lease'))
+    Assert 'the guard denies a force push of an unfetched work branch with a plain push' ($force -match '"deny"' -and ($force | ConvertFrom-Json).hookSpecificOutput.permissionDecisionReason -ceq ($GuardFixedText + 'git push origin feat/y:refs/heads/feat/y'))
     Assert 'the guard still denies a history-erasing push in a feature folder' ((Invoke-Guard $repoDir 'git push --force origin main') -match '"deny"')
     Assert 'the guard still denies gh pr merge in a feature folder' ((Invoke-Guard $repoDir 'gh pr merge 1') -match '"deny"')
     Assert 'the guard still denies gh repo create --push in a feature folder' ((Invoke-Guard $repoDir 'gh repo create x --private --source . --push') -match '"deny"')
@@ -615,6 +619,13 @@ function Invoke-GuardRewrite([string]$Cwd, [string]$Command) {
     $r = $out | ConvertFrom-Json -NoEnumerate
     return [pscustomobject]@{ Command = $r[0]; Note = $r[1] }
 }
+# 훅에 Bash 도구 입력 전체(제한 시간, 백그라운드 실행, 설명)를 넣어 실행하고 hookSpecificOutput 을 돌려준다. 출력이 없으면 $null 이다.
+function Invoke-GuardOutput([string]$Cwd, [string]$Command) {
+    $toolInput = @{ command = $Command; timeout = 120000; run_in_background = $false; description = 'push the branch' }
+    $out = Invoke-Py @((Join-Path $Hooks 'git_guard.py')) (@{ tool_name = 'Bash'; cwd = $Cwd; session_id = 'kwgh-test'; tool_input = $toolInput } | ConvertTo-Json -Compress)
+    if (-not $out.Trim()) { return $null }
+    return ($out | ConvertFrom-Json).hookSpecificOutput
+}
 
 Write-Host '--- guard: protected branches and branch deletion ---'
 $guardRepos = @{}
@@ -622,10 +633,12 @@ try {
     foreach ($k in 'feature', 'feature-noorigin', 'shared', 'shared-old', 'tool', 'external') { $guardRepos[$k] = New-GuardRepo $k }
     foreach ($k in 'feature', 'feature-noorigin', 'shared', 'shared-old', 'tool') {
         $d = $guardRepos[$k]
-        Assert "${k}: delete a named work branch" (-not (Invoke-GuardReason $d 'git push origin --delete feat/x'))
-        Assert "${k}: delete with colon refspec"   (-not (Invoke-GuardReason $d 'git push origin :feat/x'))
-        Assert "${k}: delete with -d"              (-not (Invoke-GuardReason $d 'git push -d origin feat/x'))
-        Assert "${k}: delete Main (case differs)"  (-not (Invoke-GuardReason $d 'git push origin --delete Main'))
+        # 이름만 적은 삭제는 refs/heads/<이름> 으로 고친 명령을 안내하고, 고친 명령은 통과한다.
+        foreach ($pair in @(@('git push origin --delete feat/x', 'git push origin --delete refs/heads/feat/x'), @('git push origin :feat/x', 'git push origin :refs/heads/feat/x'),
+                            @('git push -d origin feat/x', 'git push -d origin refs/heads/feat/x'), @('git push origin --delete Main', 'git push origin --delete refs/heads/Main'))) {
+            Assert "${k}: '$($pair[0])' is fixed to '$($pair[1])'" ((Invoke-GuardReason $d $pair[0]) -ceq ($GuardFixedText + $pair[1]))
+            Assert "${k}: '$($pair[1])' passes" (-not (Invoke-GuardReason $d $pair[1]))
+        }
         foreach ($p in 'main', 'master', 'release_AX', 'refs/heads/main', 'heads/release_AX', 'HEAD', 'refs/tags/v1', 'tags/v1') {
             Assert "${k}: refuse deleting $p" (Invoke-GuardReason $d "git push origin --delete $p")
         }
@@ -658,7 +671,7 @@ try {
     foreach ($opt in '--de', '--del', '--dele', '--delet') {
         Assert "tool: refuse '$opt' on main" (Invoke-GuardReason $guardRepos['tool'] "git push $opt origin main")
     }
-    Assert 'tool: --del on a work branch is a named delete' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push --del origin feat/x'))
+    Assert 'tool: --del on a work branch is a named delete' ((Invoke-GuardReason $guardRepos['tool'] 'git push --del origin feat/x') -ceq ($GuardFixedText + 'git push --del origin refs/heads/feat/x'))
     Assert 'tool: refuse --mir' (Invoke-GuardReason $guardRepos['tool'] 'git push --mir origin')
     Assert 'tool: refuse --pru' (Invoke-GuardReason $guardRepos['tool'] 'git push --pru origin')
     Assert 'tool: refuse --no-ver' (Invoke-GuardReason $guardRepos['tool'] 'git push --no-ver origin feat/x')
@@ -737,7 +750,7 @@ try {
     Assert 'protected-branch reason names release_AX' ((Invoke-GuardReason $guardRepos['tool'] 'git push origin --delete main') -match 'release_AX')
     Assert 'unknown-target reason asks for a branch name' ((Invoke-GuardReason $guardRepos['tool'] 'git push origin --delete HEAD') -match 'branch 이름')
     Assert 'repo delete reason does not talk about branches' (-not ((Invoke-GuardReason $guardRepos['external'] 'gh repo delete KiwoomAX/x --yes') -match 'branch'))
-    Assert 'force reason names release_AX' ((Invoke-GuardReason $guardRepos['tool'] 'git push --force origin feat') -match 'release_AX')
+    Assert 'force reason names release_AX' ((Invoke-GuardReason $guardRepos['tool'] 'git push --forc origin feat') -match 'release_AX')
     $m = [regex]::Match($h, 'PRE_PUSH_HISTORY_REASON = "([^"]+)"')
     Assert 'pre-push reason found and does not name master' ($m.Success -and -not $m.Groups[1].Value.Contains('master'))
     Assert 'AX team contact only in the allowed reasons' (-not ([regex]::Matches($g + $h, '"[^"]*AX팀에 문의[^"]*"') | Where-Object { $_.Value -notmatch 'main|release_AX|코드 저장소' }))
@@ -746,17 +759,19 @@ try {
     foreach ($c in 'git push --mirror origin', 'git push --prune origin', 'git push --mir origin') {
         Assert "unknown-target reason for '$c'" ((Invoke-GuardReason $tl $c) -match 'branch 이름')
     }
-    foreach ($c in 'git push --no-verify origin feat/x', 'git push --dry-run --no-verify origin feat/x', 'git push --no-ver origin feat/x') {
-        $r = Invoke-GuardReason $tl $c
-        Assert "no-verify reason for '$c'" ($r -match '--no-verify' -and $r -notmatch 'AX팀|release_AX')
+    foreach ($pair in @(@('git push --no-verify origin feat/x', 'git push origin feat/x'), @('git push --dry-run --no-verify origin feat/x', 'git push --dry-run origin feat/x'),
+                        @('git push --no-ver origin feat/x', 'git push origin feat/x'))) {
+        Assert "no-verify is fixed for '$($pair[0])'" ((Invoke-GuardReason $tl $pair[0]) -ceq ($GuardFixedText + $pair[1]))
     }
+    $r = Invoke-GuardReason $tl 'git push --no-verify --frob origin feat/x'
+    Assert 'no-verify reason when the guard cannot fix it' ($r -match '--no-verify' -and $r -notmatch 'AX팀|release_AX')
     foreach ($c in 'git push --force --tags origin', 'git push --force origin HEAD~1:refs/tags/v1', 'gh api -X DELETE repos/KiwoomAX/kw-tool/git/refs/tags/v1', "gh api graphql -f query='mutation{deleteRef(input:{refId:\`"refs/tags/v1\`"}){clientMutationId}}'") {
         $r = Invoke-GuardReason $tl $c
         Assert "tag reason for '$c'" ($r -match '태그' -and $r -notmatch 'AX팀')
     }
     Assert 'protected ref API delete keeps release_AX reason' ((Invoke-GuardReason $tl 'gh api -X DELETE repos/KiwoomAX/kw-tool/git/refs/heads/main') -match 'release_AX')
     Assert 'unclassified graphql ref write keeps release_AX reason' ((Invoke-GuardReason $tl "gh api graphql -f query='mutation{updateRef(input:{refId:\`"x\`"}){clientMutationId}}'") -match 'release_AX')
-    Assert 'force reason is polite style' ((Invoke-GuardReason $tl 'git push --force origin feat') -match '습니다')
+    Assert 'force reason is polite style' ((Invoke-GuardReason $tl 'git push --forc origin feat') -match '습니다')
     Assert 'no stale pre-push main-only comment' (-not ($g -match 'pre-push 훅은 main 만'))
     Assert 'history_guard has no unused HISTORY_REASON' (-not ($h -match '(?m)^HISTORY_REASON'))
     Assert 'tool: allow graphql -f query=@ text (raw field is not a file)' (-not (Invoke-GuardReason $tool "gh api graphql -f query='@x query { viewer { login } }'"))
@@ -765,15 +780,16 @@ try {
     # 지적 1: 이름만 적은 삭제·lease push 는 GitHub 에 그 이름의 branch 가 없으면 같은 이름의 태그를 지운다.
     foreach ($k in 'tool', 'feature') {
         $d = $guardRepos[$k]
-        foreach ($c in 'git push origin --delete v1', 'git push origin :v1', 'git push -d origin v1', 'git push --force-with-lease origin HEAD:v1') {
-            Assert "${k}: tag reason for short name '$c'" ((Invoke-GuardReason $d $c) -match '태그')
+        # 이름만 적은 삭제는 refs/heads/<이름> 으로 고쳐 태그를 건드리지 않는다. lease push 는 같은 이름 태그가 있으면 거부한다.
+        Assert "${k}: tag reason for short name lease push" ((Invoke-GuardReason $d 'git push --force-with-lease origin HEAD:v1') -match '태그')
+        foreach ($pair in @(@('git push origin --delete v1', 'git push origin --delete refs/heads/v1'), @('git push origin :v1', 'git push origin :refs/heads/v1'),
+                            @('git push -d origin v1', 'git push -d origin refs/heads/v1'), @('git push origin --delete v2', 'git push origin --delete refs/heads/v2'),
+                            @('git push origin :v2', 'git push origin :refs/heads/v2'), @('git push --force-with-lease origin HEAD:v2', 'git push origin HEAD:refs/heads/v2'),
+                            @('git push --force-with-lease origin feat/new', 'git push origin feat/new:refs/heads/feat/new'),
+                            @('git push upstream --delete feat/x', 'git push upstream --delete refs/heads/feat/x'),
+                            @('git push origin --delete feat/x feat/a', 'git push origin --delete refs/heads/feat/x refs/heads/feat/a'))) {
+            Assert "${k}: '$($pair[0])' is fixed to '$($pair[1])'" ((Invoke-GuardReason $d $pair[0]) -ceq ($GuardFixedText + $pair[1]))
         }
-        foreach ($c in 'git push origin --delete v2', 'git push origin :v2', 'git push --force-with-lease origin HEAD:v2', 'git push --force-with-lease origin feat/new') {
-            $r = Invoke-GuardReason $d $c
-            Assert "${k}: unknown-target reason asks to fetch for '$c'" ($r -match 'git fetch' -and $r -match 'branch 이름' -and $r -notmatch 'AX팀')
-        }
-        Assert "${k}: unknown remote name is refused" ((Invoke-GuardReason $d 'git push upstream --delete feat/x') -match 'git fetch')
-        Assert "${k}: delete a fetched work branch still allowed" (-not (Invoke-GuardReason $d 'git push origin --delete feat/x feat/a'))
         Assert "${k}: lease push over another person's commit refused" ((Invoke-GuardReason $d 'git push --force-with-lease origin HEAD:feat/y') -match '다른 사람')
     }
     foreach ($c in 'git push origin --delete v1', 'git push origin :v2', 'git push --force-with-lease origin HEAD:v2') {
@@ -836,7 +852,7 @@ try {
     # Task 2 리뷰 Minor 4: refs/heads/ 대상 lease 는 태그를 확인하지 않고, 기댓값 lease 는 받아 온 branch 를 확인하고,
     # --no-force-with-lease 는 앞의 lease 를 취소한다.
     Assert 'normalize: lease on refs/heads/v1 skips the tag check' (-not (Invoke-GuardReason $tool 'git push --force-with-lease origin HEAD:refs/heads/v1'))
-    Assert 'normalize: expect lease on an unfetched branch is refused' ((Invoke-GuardReason $tool 'git push --force-with-lease=refs/heads/feat/new:abc123 origin HEAD:refs/heads/feat/new') -match 'git fetch')
+    Assert 'normalize: expect lease on an unfetched branch is refused' ((Invoke-GuardReason $tool 'git push --force-with-lease=refs/heads/feat/new:abc123 origin HEAD:refs/heads/feat/new') -match '확인할 수 없')
     $toolHead = (Invoke-Git $tool @('rev-parse', 'HEAD')).Trim()
     Assert 'normalize: expect lease on a fetched branch is allowed' (-not (Invoke-GuardReason $tool "git push --force-with-lease=refs/heads/feat/x:$toolHead origin HEAD:refs/heads/feat/x"))
     Assert 'normalize: --no-force-with-lease cancels the lease' (-not (Invoke-GuardReason $tool 'git push --force-with-lease --no-force-with-lease origin HEAD:main'))
@@ -910,6 +926,32 @@ try {
         }
     }
     Assert 'rewrite feature: gh pr merge -d is refused for pr-merge' ((Invoke-GuardRewrite $feature 'gh pr merge 6 -d').Note -match 'pr-merge')
+
+    Write-Host '--- guard: hook output ---'
+    # Task 1 결론(방식 B): 고친 명령은 거부하면서 안내 문구에 적는다. allow·ask 결정과 updatedInput 은 내지 않는다.
+    foreach ($c in 'git push -f origin feat/x', 'git push origin --delete feat/x', 'git push --no-verify origin feat/x', 'gh pr merge 6 -d', 'git push --force-with-lease origin feat/x') {
+        $o = Invoke-GuardOutput $tool $c
+        Assert "output: '$c' is refused with the fixed command" ($o -and $o.permissionDecision -eq 'deny' -and $o.permissionDecisionReason -ceq ($GuardFixedText + $fixed[$c]))
+        Assert "output: '$c' has no updatedInput" ($o -and -not ($o.PSObject.Properties.Name -contains 'updatedInput'))
+    }
+    $o = Invoke-GuardOutput $tool 'git status && git push -f origin feat/x'
+    Assert 'output: a chained command is refused with the fix note' ($o -and $o.permissionDecision -eq 'deny' -and $o.permissionDecisionReason.StartsWith('이 명령은 고쳐 실행하지 못했습니다') -and $o.permissionDecisionReason.Contains($leaseX))
+    $o = Invoke-GuardOutput $tool 'git push --force --tags origin'
+    Assert 'output: a tag push that cannot be fixed keeps the tag reason' ($o -and $o.permissionDecisionReason -match '태그')
+    Assert 'output: an outside repo force push is left alone' ($null -eq (Invoke-GuardOutput $external 'git push -f origin feat/x'))
+    Assert 'output: the fixed command itself passes' ($null -eq (Invoke-GuardOutput $tool $leaseX))
+    # rewrite 안에서 판단하지 못한 예외도 거부로 바뀐다.
+    $raise = 'import sys; sys.path.insert(0, sys.argv[1]); import git_guard' + "`n" +
+             'def fail(*a): raise RuntimeError("show-ref")' + "`n" + 'git_guard._ref_exists = fail; git_guard.main()'
+    $out = Invoke-Py @('-c', $raise, $Hooks) (@{ tool_name = 'Bash'; cwd = $tool; session_id = 'kwgh-test'; tool_input = @{ command = 'git push -f origin feat/x' } } | ConvertTo-Json -Compress)
+    $o = if ($out.Trim()) { ($out | ConvertFrom-Json).hookSpecificOutput } else { $null }
+    Assert 'output: an error inside rewrite becomes a refusal' ($o -and $o.permissionDecision -eq 'deny' -and $o.permissionDecisionReason -match '판단하지 못해')
+    # 거부 안내는 준비 작업이나 명령을 다시 쓰라는 요구를 넣지 않는다(spec 「거부 안내」).
+    $reasons = Invoke-Py @('-c', 'import json, sys; sys.path.insert(0, sys.argv[1]); import git_guard as g; print(json.dumps([v for k, v in vars(g).items() if k.endswith("_REASON")]))', $Hooks) | ConvertFrom-Json
+    Assert 'output: the guard has reason texts to check' ($reasons.Count -ge 10)
+    foreach ($word in 'git fetch', '다시 올려', '직접 적어') {
+        Assert "output: no reason text asks for '$word'" (-not ($reasons | Where-Object { $_.Contains($word) }))
+    }
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }

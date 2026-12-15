@@ -6,12 +6,13 @@
 레포에서만 직접 push 를 거부하고(사용자 결정 2026-12-05), 직접 commit 은 거기서도 허용한다.
 main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 branch 의 삭제, 태그 삭제, 지울 대상을 명령
 글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/heads/ 가 아닌 refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
-레포에서 거부한다. 이름을 적은 다른 branch 의 삭제와 --dry-run 은 통과한다(사용자 결정 2026-12-15: 꼭 지킬 것만 막는다.
+레포에서 거부한다. 이름을 적은 다른 branch 의 삭제와 --dry-run 은 막지 않는다(사용자 결정 2026-12-15: 꼭 지킬 것만 막는다.
 2026-11-10·11-12 결정을 대체한다). 검토 요청을
 처리하며 branch 를 함께 지우는 gh pr merge·close 옵션은 폴더와 무관하게 거부한다. 그 밖의 branch 는
-`git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다(사용자 결정 2026-12-02). 이 형태가
-아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는 다른 push 와
-같이 거부한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이 내 이메일과
+`git push --force-with-lease=refs/heads/<branch> origin <원본>:refs/heads/<branch>` 처럼 lease 와 branch 이름을
+적은 형태로만 덮어쓸 수 있다(사용자 결정 2026-12-02). 이 형태는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는
+다른 push 와 같이 거부한다.
+이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이 내 이메일과
 다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). git 은 GitHub 에 그 이름의 branch 가 없으면 같은 이름의
 태그를 지우거나 덮어쓰므로, 이름을 적은 삭제와 lease push 도 PC 에 같은 이름의 태그가 있거나 PC 가 받아 온 GitHub 의
 branch 가 없으면 거부한다(최종 리뷰 지적 1, 2026-12-15). 기록 삭제·강제 push 거부는 origin 이
@@ -25,6 +26,11 @@ KiwoomAX 레포 삭제와 레포 공개 설정 변경은 폴더와 무관하게 
 회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 보호 branch 가 아닌 branch 를
 이름으로 적어 지우는 refs API 요청만 통과한다. 사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와
 공유 대시보드 레포에만 설치된다.
+고칠 수 있는 명령은 고친 명령을 안내하며 거부한다(spec 2026-12-15 「고쳐서 실행」). 이름만 적은 branch 삭제는 대상을
+refs/heads/<이름> 으로, 보호 branch 가 아닌 branch 의 강제 push 는 위 lease 형태(받아 오지 않은 branch 는 일반 push)로,
+--no-verify 와 검토 요청의 branch 삭제 옵션은 그 옵션을 뺀 명령으로 고친다. 고친 명령을 다시 판정해 통과할 때만 안내한다.
+훅은 허용(allow)·확인(ask) 결정이나 바꾼 도구 입력을 내지 않는다. 클로드가 안내받은 명령으로 다시 실행하므로 사용자의
+권한 설정을 그대로 거친다(Task 1 결론 방식 B). 고칠 수 없는 강제 push 는 거부한다.
 """
 import json
 import os
@@ -40,12 +46,13 @@ GH_WRITE_REASON = "GitHub 저장소 만들기와 설정 변경은 saving-work �
 PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올립니다."
 # 아래 문장은 scripts/history_guard.py 와 따로 둔다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
 HISTORY_REASON = "main·master·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
-UNKNOWN_TARGET_REASON = ("지우거나 덮어쓸 branch 를 알 수 없는 push(업로드)는 차단됩니다. "
-                         "branch 이름을 글자 그대로 적어 주세요(예: git push origin --delete <branch>). "
-                         "branch 를 받아 오지 않았으면 git fetch 로 먼저 받아 주세요.")
-NO_VERIFY_REASON = "검사를 끄는 --no-verify push(업로드)는 차단됩니다. --no-verify 를 빼고 다시 올려 주세요."
+UNKNOWN_TARGET_REASON = ("지우거나 덮어쓸 branch 를 확인할 수 없는 push(업로드)는 차단됩니다. "
+                         "branch 이름을 적은 삭제는 할 수 있습니다. 예: git push origin --delete <branch>")
+NO_VERIFY_REASON = "검사를 끄는 --no-verify push(업로드)는 차단됩니다. --no-verify 가 없는 push 는 검사를 거쳐 올라갑니다."
 TAG_REASON = "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요."
-GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령에 직접 적어 주세요."
+GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령 글자로 적은 요청은 확인해 처리합니다."
+# 고친 명령이 있으면 이 문구 뒤에 고친 명령 전체를 붙여 거부한다(Task 1 결론 방식 B). 클로드가 이 명령으로 다시 실행한다.
+REWRITTEN_REASON = "이 명령은 다음처럼 고쳐 실행해야 합니다. 다시 실행해 주세요: "
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "이 코드 저장소의 검토 요청 병합은 saving-work 의 pr-merge 로 합니다."
 MERGE_TARGET_REASON = ("병합할 코드 저장소를 이 폴더에서 판정할 수 없습니다. "
@@ -56,7 +63,8 @@ REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설�
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
 FORCE_REASON = ("main·master·release_AX 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
-                "덮어쓸 수 있습니다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않습니다. "
+                "덮어쓸 수 있습니다. 예: git push --force-with-lease=refs/heads/<branch> origin <원본>:refs/heads/<branch>. "
+                "-f 와 + 는 함께 쓰지 않습니다. "
                 "main·master·release_AX 의 기록은 덮어쓰지 않습니다.")
 # 기본 branch 가 master 인 KiwoomAX 레포도 있다(리뷰 반영 2026-12-03). pre-push 훅은 main 과 release_AX 만 지킨다. 그 훅이
 # 설치되는 기능 레포는 저장 스크립트가 master 를 main 으로 옮긴 뒤 master 를 지우기 때문이다.
@@ -1176,12 +1184,32 @@ def judge(command, cwd):
     return None
 
 
+# 고칠 방법 안내가 이 이유보다 쓸모 있다. 다른 이유(태그, 보호 branch 등)는 고쳐도 통과하지 않으므로 그 이유를 그대로 알린다.
+FIXABLE_REASONS = {FORCE_REASON, NO_VERIFY_REASON, DELETE_BRANCH_REASON}
+
+
+def _rewritten(command, cwd):
+    """훅이 낼 거부 이유다. 통과시키면 None 이다.
+
+    고친 명령이 있으면 그 명령을 적은 REWRITTEN_REASON, 고칠 방법 안내만 있으면 그 안내(원래 명령이 고칠 수 없는 이유로
+    거부되면 그 이유), 고칠 것이 없으면 judge 의 판정이다. allow·ask 결정과 updatedInput 은 내지 않는다(Task 1 결론 방식 B:
+    고친 명령은 클로드가 다시 실행해 사용자의 권한 설정을 그대로 거친다).
+    """
+    fixed, note = rewrite(command, cwd)
+    if fixed:
+        return REWRITTEN_REASON + fixed
+    reason = judge(command, cwd)
+    if note and (reason is None or reason in FIXABLE_REASONS):
+        return note
+    return reason
+
+
 def main():
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
         command = (payload.get("tool_input") or {}).get("command") or ""
         _mark_session(payload)
-        reason = judge(command, payload.get("cwd") or os.getcwd())
+        reason = _rewritten(command, payload.get("cwd") or os.getcwd())
         if reason:
             _deny(reason)
     except Exception as exc:  # noqa: BLE001 — 판단하지 못하면 통과시키지 않는다
