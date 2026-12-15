@@ -679,6 +679,23 @@ try {
     Assert 'tool: refuse a short --force on a work branch' (Invoke-GuardReason $guardRepos['tool'] 'git push --forc origin feat/x')
     Assert 'tool: refuse a short --force-with-lease on main' (Invoke-GuardReason $guardRepos['tool'] 'git push --force-w origin main')
     Assert 'tool: an abbreviated --dry-run is not a dry run' (Invoke-GuardReason $guardRepos['tool'] 'git push --dry --mirror origin')
+    # Bash 와 PowerShell 은 단어 첫 글자 # 부터 줄 끝까지를 주석으로 버린다. 주석 안의 글자를 옵션으로 읽지 않는다(최종 검토 Important 1).
+    foreach ($cmd in 'git push --force origin main # not a --dry-run', 'git push origin --delete main # -n',
+                     'git push origin --delete main # cleanup after --dry-run check') {
+        Assert "tool: a comment does not hide '$cmd'" ((Invoke-GuardReason $guardRepos['tool'] $cmd) -match 'release_AX')
+    }
+    Assert 'tool: a comment does not cancel --no-verify' ((Invoke-GuardReason $guardRepos['tool'] 'git push --no-verify origin feat/x # then --verify later') -ceq ($GuardFixedText + 'git push origin feat/x # then --verify later'))
+    Assert 'tool: # inside a word is not a comment' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat#1'))
+    Assert 'tool: words after feat#1 are still read' (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat#1 --no-verify')
+    Assert 'tool: # inside quotes is not a comment' (Invoke-GuardReason $guardRepos['tool'] "git push origin 'a #b' --no-verify")
+    # 최종 검토 Minor: lease 옵션은 -- 앞에 넣는다. -d=false 는 그대로 두고, gh 가 읽지 못하는 값은 고치지 않는다.
+    Assert 'tool: lease goes before --' ((Invoke-GuardReason $guardRepos['tool'] 'git push -f -- origin feat/x') -ceq ($GuardFixedText + 'git push --force-with-lease=refs/heads/feat/x -- origin feat/x:refs/heads/feat/x'))
+    Assert 'tool: allow gh pr merge -d=false' (-not (Invoke-GuardReason $guardRepos['tool'] 'gh pr merge 6 -d=false'))
+    Assert 'tool: -d=true is removed whole' ((Invoke-GuardReason $guardRepos['tool'] 'gh pr merge 6 -sd=true') -ceq ($GuardFixedText + 'gh pr merge 6 -s'))
+    foreach ($c in 'gh pr merge 6 --delete-branch=yes', 'gh pr merge 6 -d=yes') {
+        Assert "tool: '$c' is refused, not rewritten" ((Invoke-GuardReason $guardRepos['tool'] $c) -match 'refs/heads/<branch>')
+    }
+    Assert 'tool: a named lease does not check other targets' ((Invoke-GuardReason $guardRepos['tool'] 'git push --force-with-lease=refs/heads/feat/x origin feat/x:refs/heads/feat/x feat/z') -eq '')
 
     Write-Host '--- guard: pr merge and repo settings ---'
     $tool = $guardRepos['tool']; $feature = $guardRepos['feature']; $shared = $guardRepos['shared']; $external = $guardRepos['external']

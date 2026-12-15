@@ -49,7 +49,8 @@ class PushSpec:
 
     option_index 는 옵션 이름(-- 를 붙인 git 의 이름, 부정형은 --no-<이름> 과 --verify)마다 그 옵션이 원래 인자 목록의
     몇 번째 단어에서 왔는지와, 붙여 쓴 짧은 옵션이면 그 단어의 몇 번째 글자인지를 적는다. 값을 받는 옵션은 옵션의 위치를
-    적는다. remote_index 와 refspec_index 는 원격 이름과 보낼 대상의 단어 위치다.
+    적는다. remote_index 와 refspec_index 는 원격 이름과 보낼 대상의 단어 위치다. separator_index 는 옵션의 끝을 알리는
+    -- 의 단어 위치다(없으면 None). 옵션을 넣을 때는 이 위치보다 앞에 넣어야 git 이 옵션으로 읽는다.
     """
     dry_run: bool = False
     force: bool = False
@@ -68,6 +69,7 @@ class PushSpec:
     option_index: dict = field(default_factory=dict)
     remote_index: Optional[int] = None
     refspec_index: list = field(default_factory=list)
+    separator_index: Optional[int] = None
 
 
 def _names():
@@ -137,6 +139,7 @@ def parse(args):
     while index < len(args):
         word = args[index]
         if word == "--":
+            spec.separator_index = index
             positional += [(i, args[i]) for i in range(index + 1, len(args))]
             break
         if word.startswith("--"):

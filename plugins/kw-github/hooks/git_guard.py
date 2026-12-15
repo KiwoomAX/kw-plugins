@@ -7,10 +7,10 @@
 main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 branch 의 삭제, 태그 삭제, 지울 대상을 명령
 글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/heads/ 가 아닌 refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
 레포에서 거부한다. 기록 삭제·강제 push 거부와 아래의 고쳐서 실행하기는 origin 이 회사 GitHub 가 아니어도 저장 전용
-레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. --dry-run 은 통과한다.
-그 밖의 branch 의 삭제와 덮어쓰기는 막지 않고 고친 명령을 안내한다(사용자 결정 2026-12-15: 꼭 지킬 것만 막는다.
-2026-11-10·11-12 결정을 대체한다. spec 2026-12-15 「고쳐서 실행」). 고칠 수 있는 명령은 고친 명령 전체를 적어 거부하고,
-클로드가 그 명령으로 다시 실행한다. 훅은 허용(allow)·확인(ask) 결정이나 바꾼 도구 입력을 내지 않으므로 다시 실행한 명령도
+레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. --dry-run 은 통과하지만, --no-verify 가 함께 있으면 거부한다.
+셸 주석(따옴표 밖에서 단어 첫 글자로 나온 # 부터 그 줄 끝까지)은 실행되지 않으므로 읽지 않는다.
+그 밖의 branch 의 삭제와 덮어쓰기는 원래 명령을 거부하되, 이유에 고친 명령 전체를 적는다(사용자 결정 2026-12-15: 꼭 지킬
+것만 막는다. 2026-11-10·11-12 결정을 대체한다. spec 2026-12-15 「고쳐서 실행」). 클로드가 그 고친 명령으로 다시 실행한다. 훅은 허용(allow)·확인(ask) 결정이나 바꾼 도구 입력을 내지 않으므로 다시 실행한 명령도
 사용자의 권한 설정을 그대로 거친다(Task 1 결론 방식 B). 고친 명령은 다시 판정해 통과할 때만 안내하고, 거부되면 그 이유를
 알린다. 고치는 명령은 다음과 같다.
 - 이름만 적은 branch 삭제(--delete <이름>, :<이름>)는 대상을 refs/heads/<이름> 으로 고친다. 이 형태는 branch 만 지우므로
@@ -22,9 +22,11 @@ main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 bran
 - --no-verify 와 gh pr merge·close 의 branch 삭제 옵션(--delete-branch, -d)은 그 옵션을 뺀다. 검토 요청 명령은 폴더와
   무관하게 고친다.
 lease 형태라도 지워질 commit 중 작성자 이메일이 내 이메일과 다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03).
-refs/heads/ 를 붙이지 않은 대상의 lease push 는 PC 에 같은 이름의 태그가 있으면 거부한다. git 은 GitHub 에 그 이름의 branch 가
-없으면 같은 이름의 태그를 덮어쓰기 때문이다(최종 리뷰 지적 1, 2026-12-15). 기댓값을 적은 lease(<ref>:<commit>)는 PC 가
-받아 온 GitHub 의 branch 가 없으면 거부한다. 고칠 수 없는 강제 push(줄여 쓴 옵션, 대상을 적지 않은 push 등)는 거부한다.
+refs/heads/ 를 붙이지 않은 대상의 lease push 는 PC 에 같은 이름의 태그가 있거나 PC 가 받아 온 GitHub 의 그 branch 가 없으면
+거부한다. git 은 GitHub 에 그 이름의 branch 가 없으면 같은 이름의 태그를 덮어쓰기 때문이다(최종 리뷰 지적 1, 2026-12-15).
+기댓값을 적은 lease(<ref>:<commit>)는 대상을 어떻게 적었든 PC 가 받아 온 GitHub 의 branch 가 없으면 거부한다. 이 확인은
+lease 가 적용되는 대상에만 한다. 이름을 적은 lease(--force-with-lease=<branch>)는 그 branch 에만 적용된다.
+고칠 수 없는 강제 push(줄여 쓴 옵션, 대상을 적지 않은 push 등)는 거부한다.
 lease 형태의 push 는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는 다른 push 와 같이 거부한다.
 gh 로 저장소를 만들거나 설정을 바꾸는 명령은 저장 전용 레포에서 거부한다.
 검토 요청 병합은 명령이 실행되는 폴더로 판정한다. 저장 전용 레포와 git 레포가 아닌 폴더에서는 거부하고, 도구 레포와
@@ -51,7 +53,7 @@ PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올립
 # 아래 문장은 scripts/history_guard.py 와 따로 둔다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
 HISTORY_REASON = "main·master·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 UNKNOWN_TARGET_REASON = ("지우거나 덮어쓸 branch 를 확인할 수 없는 push(업로드)는 차단됩니다. "
-                         "branch 이름을 적은 삭제는 할 수 있습니다. 예: git push origin --delete <branch>")
+                         "branch 이름을 적은 삭제는 할 수 있습니다. 예: git push origin --delete refs/heads/<branch>")
 NO_VERIFY_REASON = "검사를 끄는 --no-verify push(업로드)는 차단됩니다. --no-verify 가 없는 push 는 검사를 거쳐 올라갑니다."
 TAG_REASON = "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요."
 GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령 글자로 적은 요청은 확인해 처리합니다."
@@ -65,7 +67,7 @@ HOOKS_PATH_REASON = "git 검사 폴더(core.hooksPath)를 바꾸는 명령은 �
 REF_API_REASON = "GitHub 의 branch·태그를 API 로 만들거나 바꾸는 요청은 차단됩니다. branch 는 git push 로 올려 주세요."
 REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설정 변경은 차단됩니다. AX팀에 문의해 주세요."
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
-                        "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
+                        "처리한 뒤 `git push origin --delete refs/heads/<branch>` 로 branch 이름을 적어 지워 주세요.")
 FORCE_REASON = ("main·master·release_AX 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
                 "덮어쓸 수 있습니다. 예: git push --force-with-lease=refs/heads/<branch> origin <원본>:refs/heads/<branch>. "
                 "-f 와 + 는 함께 쓰지 않습니다. "
@@ -89,8 +91,9 @@ GH_API_BODY_OPTS = {"-f", "--raw-field", "-F", "--field", "--input"}
 WRITE_METHODS = {"PUT", "POST", "PATCH", "DELETE"}
 # gh pr merge·close 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다.
 GH_PR_SHORT_VALUE = "RbFtAc"
-# gh 가 bool 옵션 값으로 false 로 읽는 글자다.
+# gh 가 bool 옵션 값으로 false·true 로 읽는 글자다. 그 밖의 값이면 gh 가 명령을 실행하지 않는다.
 GH_FALSE_VALUES = {"0", "f", "F", "false", "FALSE", "False"}
+GH_TRUE_VALUES = {"1", "t", "T", "true", "TRUE", "True"}
 BRANCH_DELETE_API = re.compile(r"^repos/[^/]+/[^/]+/git/refs/heads/(.+)$", re.IGNORECASE)
 API_HOST = re.compile(r"^https?://api\.github\.com/", re.IGNORECASE)
 ANY_REFS = re.compile(r"/?repos/[^/]+/[^/]+/git/refs(/|$)", re.IGNORECASE)
@@ -117,9 +120,40 @@ GH_PR_VALUE_OPTS = {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "
                     "--match-head-commit", "-A", "--author-email"}
 
 
+def _blank_comments(command):
+    """셸 주석을 같은 길이의 공백으로 바꾼다. 글자 위치는 그대로다.
+
+    Bash 와 PowerShell 은 따옴표 밖에서 단어 첫 글자로 나온 # 부터 그 줄 끝까지를 실행하지 않는다. 그 글자를 옵션으로
+    읽으면 주석 안의 --dry-run 이나 --verify 때문에 거부할 push 가 통과한다(최종 검토 Important 1). 단어 중간의 #(feat#1)과
+    따옴표 안의 # 은 그대로 둔다. 따옴표가 닫히지 않으면 그 뒤는 바꾸지 않는다.
+    """
+    chars, index, size, word_start = list(command), 0, len(command), True
+    while index < size:
+        char = command[index]
+        if char.isspace() or char in SEPARATOR_CHARS:
+            word_start = True
+            index += 1
+            continue
+        if char == "#" and word_start:
+            end = command.find("\n", index)
+            end = size if end < 0 else end
+            chars[index:end] = " " * (end - index)
+            index = end
+            continue
+        word_start = False
+        if char in "'\"":
+            close = command.find(char, index + 1)
+            if close < 0:
+                break
+            index = close + 1
+            continue
+        index += 1
+    return "".join(chars)
+
+
 def segments(command):
-    """명령을 조각으로 나눈다. 따옴표 안의 ; 는 나누지 않는다."""
-    text = command.replace("\r\n", "\n").replace("\n", " ; ")
+    """명령을 조각으로 나눈다. 따옴표 안의 ; 는 나누지 않고, 셸 주석은 읽지 않는다."""
+    text = _blank_comments(command).replace("\r\n", "\n").replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=SEPARATOR_CHARS)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -231,15 +265,17 @@ def _push_sends(args):
 
 
 def _push_check(args):
-    """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch, 확인할 항목) 목록) 이다.
+    """git push 의 인자를 본다. (거부할 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch, 확인할 항목) 목록) 이다.
 
     인자는 push_args.parse 로 git 과 같은 규칙으로 푼 표준 형태만 보고 판정한다.
     --no-verify 는 --dry-run 이어도 NO_VERIFY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
-    보호 branch 의 삭제와 덮어쓰기는 HISTORY_REASON, 태그는 TAG_REASON 이다. --mirror·--prune 과 대상을 알 수
-    없는 삭제는 UNKNOWN_TARGET_REASON 이다.
-    이름을 적은 다른 branch 의 삭제는 여기서 통과하고, main() 이 delete_pushes 로 태그·받아 온 branch 를 확인한다.
-    그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
-    형태만 통과하고, 나머지는 FORCE_REASON 이다.
+    --mirror·--prune 과 대상을 알 수 없는 삭제는 UNKNOWN_TARGET_REASON, 보호 branch 의 삭제와 덮어쓰기는 HISTORY_REASON,
+    태그는 TAG_REASON 이다.
+    이름을 적은 다른 branch 의 삭제는 여기서 통과한다. 이름만 적은 삭제 대상은 delete_pushes 가 모으고, judge 가
+    _delete_reason 으로 같은 이름 태그와 받아 온 branch 를 확인한다.
+    강제 push 는 -f·--force·+ 없이 lease 만 쓰고 대상을 모두 branch 이름으로 적었을 때만 통과한다. 이때 lease 가 적용되는
+    대상마다 확인할 항목을 돌려주고, judge 가 _lease_reason 으로 확인한다. 나머지 강제 push 는 FORCE_REASON 이다.
+    고친 명령은 이 함수가 아니라 rewrite 가 만든다.
     """
     import push_args
 
@@ -275,8 +311,18 @@ def _push_check(args):
         # 이름만 적은 대상은 같은 이름 태그와 받아 온 branch 를 확인한다. refs/heads/<이름> 은 태그를 건드리지 않아 확인하지
         # 않는다. 기댓값을 직접 적은 lease(<ref>:<commit>)는 받아 온 branch 를 확인한다.
         expect = any(value and ":" in value for value in spec.lease)
+        # 이름을 적은 lease 는 그 branch 에만 적용된다. 다른 대상은 덮어쓰지 않는 일반 push 라 확인하지 않는다.
+        # 이름을 글자 그대로 읽지 못하면 모든 대상에 적용되는 것으로 보고 모두 확인한다.
+        every, leased = any(value is None for value in spec.lease), set()
+        for value in spec.lease:
+            if value:
+                lease_name = _plain_branch(value.split(":", 1)[0])
+                every = every or lease_name is None
+                leased.add(lease_name)
         pushes = []
         for ref, target, name in zip(refspecs, written, names):
+            if not every and name not in leased:
+                continue
             checks = {"tag", "fetched"} if target == name else ({"fetched"} if expect else set())
             pushes.append((spec.remote, ref.lstrip("+").split(":", 1)[0], name, checks))
         return None, pushes
@@ -576,8 +622,11 @@ def _pr_deletes_branch(words):
             if word.split("=", 1)[1] not in GH_FALSE_VALUES:
                 return True
         if word.startswith("-") and not word.startswith("--"):
-            for char in word[1:]:
+            for place, char in enumerate(word[1:], start=1):
                 if char == "d":
+                    # -d=false 처럼 = 로 값을 붙이면 gh 는 그 값으로 읽는다. false 로 읽는 값만 지우지 않는다.
+                    if word[place + 1:place + 2] == "=" and word[place + 2:] in GH_FALSE_VALUES:
+                        break
                     return True
                 if char in GH_PR_SHORT_VALUE:
                     break
@@ -765,7 +814,9 @@ def _spans(command):
     """segments 와 같은 규칙으로 명령을 조각과 단어로 나누고, 단어마다 (시작, 끝, 따옴표를 푼 글자) 를 기록한다.
 
     따옴표가 닫히지 않으면 None 이다. 부르는 쪽은 결과가 segments 와 글자 그대로 같을 때만 위치를 쓴다.
+    셸 주석은 segments 와 같이 공백으로 바꿔 읽는다. 글자 위치는 바뀌지 않는다.
     """
+    command = _blank_comments(command)
     parts, current, index, size = [], [], 0, len(command)
     while index < size:
         char = command[index]
@@ -922,7 +973,11 @@ def _push_fix(args, where):
                 leases.append(name)
         _drop_options(fix, spec, FORCE_KEYS if leases else FORCE_KEYS + INCLUDES_KEYS, args)
         if leases and spec.remote_index is not None:
-            fix["inserts"][spec.remote_index] = [f"--force-with-lease=refs/heads/{name}" for name in leases]
+            # 원격 이름이 -- 뒤에 있으면 -- 앞에 넣는다. -- 뒤의 글자는 git 이 옵션으로 읽지 않는다.
+            place = spec.remote_index
+            if spec.separator_index is not None and spec.separator_index < place:
+                place = spec.separator_index
+            fix["inserts"][place] = [f"--force-with-lease=refs/heads/{name}" for name in leases]
     return fix
 
 
@@ -936,8 +991,13 @@ def _pr_fix(words):
         if word in GH_PR_VALUE_OPTS:
             index += 2
             continue
-        if word == "--delete-branch" or (word.startswith("--delete-branch=")
-                                         and word.split("=", 1)[1] not in GH_FALSE_VALUES):
+        if word.startswith("--delete-branch="):
+            value = word.split("=", 1)[1]
+            if value not in GH_FALSE_VALUES | GH_TRUE_VALUES:
+                return None  # gh 가 실행하지 않는 값이다. 옵션을 빼면 실행되지 않던 병합이 실행되므로 고치지 않는다
+            if value in GH_TRUE_VALUES:
+                fix["ops"][index] = None
+        elif word == "--delete-branch":
             fix["ops"][index] = None
         elif word.startswith("-") and not word.startswith("--"):
             kept, removed, takes_next = "-", False, False
@@ -945,6 +1005,17 @@ def _pr_fix(words):
                 if char in GH_PR_SHORT_VALUE:
                     kept += word[place:]
                     takes_next = place == len(word) - 1  # 남은 글자가 없으면 다음 단어가 이 옵션의 값이다
+                    break
+                if char == "d" and word[place + 1:place + 2] == "=":
+                    # -d=<값> 은 값까지가 이 옵션이다. false 로 읽는 값은 그대로 두고(spec: =false 는 그대로 둔다),
+                    # true 로 읽는 값은 값까지 빼고, 그 밖의 값은 고치지 않는다.
+                    value = word[place + 2:]
+                    if value not in GH_FALSE_VALUES | GH_TRUE_VALUES:
+                        return None
+                    if value in GH_FALSE_VALUES:
+                        kept += word[place:]
+                    else:
+                        removed = True
                     break
                 if char == "d":
                     removed = True
