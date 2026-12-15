@@ -56,14 +56,15 @@ GH_API_VALUE_OPTS = {
 }
 GH_API_BODY_OPTS = {"-f", "--raw-field", "-F", "--field", "--input"}
 WRITE_METHODS = {"PUT", "POST", "PATCH", "DELETE"}
-PUSH_HISTORY_OPTS = ("--mirror", "--no-verify", "--prune")
+# 기록을 지우거나 검사를 끄는 push 옵션과, git 이 줄임말로 받아 주는 가장 짧은 길이다(--pr 은 --progress 와 겹친다).
+PUSH_HISTORY_OPTS = (("--mirror", 3), ("--no-verify", 6), ("--prune", 5))
 # git push 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다. 그 뒤의 글자는 옵션으로 읽지 않는다.
 PUSH_SHORT_VALUE = "o"
 # gh pr merge·close 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다.
 GH_PR_SHORT_VALUE = "RbFtAc"
 BRANCH_DELETE_API = re.compile(r"^repos/[^/]+/[^/]+/git/refs/heads/(.+)$", re.IGNORECASE)
 # 강제 push 와 함께 쓰면 태그까지 덮어쓰는 옵션이다.
-PUSH_TAG_OPTS = ("--tags", "--follow-tags")
+PUSH_TAG_OPTS = (("--tags", 4), ("--follow-tags", 5))
 # git push 에서 값을 다음 낱말로 받는 옵션이다. 값을 원격이나 refspec 으로 읽지 않게 건너뛴다.
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 API_HOST = re.compile(r"^https?://api\.github\.com/", re.IGNORECASE)
@@ -163,6 +164,12 @@ def _push_parts(args):
     return options, positional
 
 
+def _long_opt(word, name, shortest):
+    """긴 옵션 name 이거나 git 이 받아 주는 줄임말(shortest 글자 이상)인가. --de 는 --delete 로 읽힌다."""
+    stem = word.split("=", 1)[0]
+    return word.startswith(name) or (len(stem) >= shortest and name.startswith(stem))
+
+
 def _short_flags(word):
     """-fd 처럼 묶은 짧은 옵션의 글자들이다. 값을 받는 옵션 뒤의 글자는 값이라 뺀다."""
     if word.startswith("--") or not word.startswith("-"):
@@ -176,7 +183,7 @@ def _short_flags(word):
 
 
 def _has_delete_flag(options):
-    return "--delete" in options or any("d" in _short_flags(word) for word in options)
+    return any(_long_opt(word, "--delete", 4) or "d" in _short_flags(word) for word in options)
 
 
 def _is_colon_delete(spec):
@@ -198,7 +205,9 @@ def _delete_targets(args):
 
 def _plain_branch(name):
     """branch 이름을 글자 그대로 적었는가. HEAD 와 refs/·heads/·tags/ 를 붙인 이름은 대상을 알 수 없다고 본다."""
-    return bool(SHORT_BRANCH.match(name)) and name != "HEAD" and not name.startswith(("refs/", "heads/", "tags/"))
+    # . 과 .. 는 다른 ref 를 가리킬 수 있다(../heads/main). git 도 이런 이름의 ref 를 만들지 않는다.
+    return (bool(SHORT_BRANCH.match(name)) and name != "HEAD" and not name.startswith(("refs/", "heads/", "tags/"))
+            and not any(part in (".", "..") for part in name.split("/")))
 
 
 def _sent_refspecs(options, positional):
@@ -209,6 +218,7 @@ def _sent_refspecs(options, positional):
 
 
 def _is_dry_run(options):
+    # 줄임말은 받지 않는다. 줄임말까지 받으면 거부할 push 가 통과한다.
     return "--dry-run" in options or any("n" in _short_flags(word) for word in options)
 
 
@@ -229,11 +239,11 @@ def _push_check(args):
     형태만 통과하고, 나머지는 FORCE_REASON 이다.
     """
     options, positional = _push_parts(args)
-    if any(word.startswith("--no-verify") for word in options):
+    if any(_long_opt(word, "--no-verify", 6) for word in options):
         return HISTORY_REASON, []
     if _is_dry_run(options):
         return None, []
-    if any(word.startswith(PUSH_HISTORY_OPTS) for word in options):
+    if any(_long_opt(word, name, shortest) for word in options for name, shortest in PUSH_HISTORY_OPTS):
         return HISTORY_REASON, []
     deletes = _delete_targets(args)
     if deletes is not None and (not deletes or any(
@@ -244,13 +254,14 @@ def _push_check(args):
         return None, []
     lease = hard = includes = tags = False
     for word in options:
-        if word.startswith("--force-with-lease"):
+        # 줄임말도 같은 옵션으로 본다. --f·--forc 처럼 git 이 고르지 못하는 줄임말은 lease 없는 강제 push 로 본다.
+        if _long_opt(word, "--force-with-lease", 9):
             lease = True
-        elif word.startswith(("--force-if-includes", "--no-force-if-includes")):
+        elif _long_opt(word, "--force-if-includes", 9) or _long_opt(word, "--no-force-if-includes", 12):
             includes = True  # lease 를 돕는 옵션이라 혼자서는 덮어쓰지 않지만, 덮어쓰려는 뜻으로 본다
-        elif word.startswith(("--force", "--no-force-with-lease")):
+        elif _long_opt(word, "--force", 3) or _long_opt(word, "--no-force-with-lease", 11):
             hard = True  # lease 검사 없이 덮어쓴다
-        elif word.startswith(PUSH_TAG_OPTS):
+        elif any(_long_opt(word, name, shortest) for name, shortest in PUSH_TAG_OPTS):
             tags = True
         else:
             hard = hard or "f" in _short_flags(word)

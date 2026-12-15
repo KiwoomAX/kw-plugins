@@ -628,6 +628,23 @@ try {
     Assert 'tool: refuse graphql deleteRef' (Invoke-GuardReason $guardRepos['tool'] "gh api graphql -f query='mutation{deleteRef(input:{refId:\`"x\`"}){clientMutationId}}'")
     Assert 'shared: mixed push with a delete is still a direct push' ((Invoke-GuardReason $guardRepos['shared'] 'git push origin feat/a :feat/b') -match 'saving-work')
     Assert 'external: lease push on main stays allowed' (-not (Invoke-GuardReason $guardRepos['external'] 'git push --force-with-lease origin main'))
+    # 이름 안의 . 과 .. 는 다른 ref 를 가리킬 수 있어 대상을 알 수 없다고 본다(Task 1 리뷰 지적).
+    foreach ($name in '../tags/v1', '../heads/main', './main') {
+        Assert "tool: refuse refs delete API on $name" (Invoke-GuardReason $guardRepos['tool'] "gh api -X DELETE repos/KiwoomAX/kw-tool/git/refs/heads/$name")
+        Assert "tool: refuse deleting $name" (Invoke-GuardReason $guardRepos['tool'] "git push origin --delete $name")
+    }
+    # git 은 긴 옵션의 줄임말을 받는다. 거부하는 옵션은 줄임말도 거부한다.
+    foreach ($opt in '--de', '--del', '--dele', '--delet') {
+        Assert "tool: refuse '$opt' on main" (Invoke-GuardReason $guardRepos['tool'] "git push $opt origin main")
+    }
+    Assert 'tool: --del on a work branch is a named delete' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push --del origin feat/x'))
+    Assert 'tool: refuse --mir' (Invoke-GuardReason $guardRepos['tool'] 'git push --mir origin')
+    Assert 'tool: refuse --pru' (Invoke-GuardReason $guardRepos['tool'] 'git push --pru origin')
+    Assert 'tool: refuse --no-ver' (Invoke-GuardReason $guardRepos['tool'] 'git push --no-ver origin feat/x')
+    Assert 'tool: refuse --no-ver with --dry-run' (Invoke-GuardReason $guardRepos['tool'] 'git push --dry-run --no-ver origin feat/x')
+    Assert 'tool: refuse a short --force on a work branch' (Invoke-GuardReason $guardRepos['tool'] 'git push --forc origin feat/x')
+    Assert 'tool: refuse a short --force-with-lease on main' (Invoke-GuardReason $guardRepos['tool'] 'git push --force-w origin main')
+    Assert 'tool: an abbreviated --dry-run is not a dry run' (Invoke-GuardReason $guardRepos['tool'] 'git push --dry --mirror origin')
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
