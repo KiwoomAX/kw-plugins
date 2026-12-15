@@ -30,11 +30,17 @@ searching-winus 의 코드 예시처럼 `httpx` 를 쓴다. 서비스의 의존�
 
 ```python
 import os
+import ssl
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException
 
-GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
+# 서버에 배포하면 배포 설정이 QUERY_GATEWAY_URL 을 넣어 준다. 기본값은 PC 에서 개발할 때 쓰는 주소다.
+GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "https://192.7.4.221/dbgateway")
+# 사내 서버 인증서를 기본 신뢰 목록에 더한다. 값은 searching-winus 의 scripts/fetch_manifest.py 의 AX2_CA 를 옮겨 적는다.
+AX2_CA = """<searching-winus 의 scripts/fetch_manifest.py 의 AX2_CA 값>"""
+TLS = ssl.create_default_context()
+TLS.load_verify_locations(cadata=AX2_CA)
 
 router = APIRouter()
 
@@ -58,7 +64,7 @@ def _login_token(x_auth_access_token: str | None) -> str:
 def _post(path: str, body: dict, token: str) -> dict | None:
     """샌드박스 경로 하나를 부른다. 테이블 삭제처럼 응답 본문이 없는 경로(204)는 None 이다."""
     r = httpx.post(f"{GATEWAY_URL}/sandbox/{path}", json=body,
-                   headers={"Authorization": f"Bearer {token}"}, timeout=30)
+                   headers={"Authorization": f"Bearer {token}"}, timeout=30, verify=TLS)
     if r.is_success:
         return r.json() if r.content else None
     try:
