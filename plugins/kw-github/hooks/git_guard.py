@@ -844,9 +844,19 @@ def _push_fix(args, where):
     sends = [] if dry or spec.delete else [(i, ref) for i, ref in zip(spec.refspec_index, spec.refspecs)
                                            if not _is_colon_delete(ref)]
     expect = any(value and ":" in value for value in spec.lease)
+    # -f·--force·값 없는 lease 는 모든 대상을 덮어쓰고, + 와 lease 값은 그 대상만 덮어쓴다. 덮어쓰지 않던 대상에 lease 를
+    # 붙이면 원래 명령보다 덮어쓰는 범위가 넓어지므로 그대로 둔다(Task 3 리뷰 Important).
+    every = spec.force or any(value is None for value in spec.lease)
+    named = {value[len("refs/heads/"):] if value.startswith("refs/heads/") else value for value in spec.lease if value}
+
+    def overwrites(ref):
+        target = _push_target(ref)
+        return every or ref.startswith("+") or target in named or _plain_branch(target) in named
+
     forced = not dry and not expect and (
         spec.force or any(ref.startswith("+") for _, ref in sends)
-        or (bool(spec.lease) and any(not _push_target(ref).startswith("refs/heads/") for _, ref in sends)))
+        or (bool(spec.lease) and any(overwrites(ref) and not _push_target(ref).startswith("refs/heads/")
+                                     for _, ref in sends)))
     named_deletes = [name for name in deletes or [] if _plain_branch(name) == name]
     if not (spec.no_verify or forced or named_deletes):
         return None
@@ -879,6 +889,8 @@ def _push_fix(args, where):
                 fix["unsure"] = True  # 보낼 대상을 적지 않아 덮어쓸 branch 를 알 수 없다
         leases = []
         for place, ref in sends:
+            if not overwrites(ref):
+                continue
             target = _push_target(ref)
             name = _plain_branch(target)
             if any(mark in ref for mark in "$`"):

@@ -860,7 +860,9 @@ try {
         "GIT_SSH_COMMAND='ssh -i k' git push -f origin feat/x" = "GIT_SSH_COMMAND='ssh -i k' $leaseX"
         'git push origin --delete feat/new' = 'git push origin --delete refs/heads/feat/new'
         'git push -d origin feat/x' = 'git push -d origin refs/heads/feat/x'
-        'git push -fu origin feat/x' = 'git push -u --force-with-lease=refs/heads/feat/x origin feat/x:refs/heads/feat/x'
+        # + 가 없는 대상은 원래 덮어쓰지 않으므로 받아 온 branch 라도 lease 를 붙이지 않는다(Task 3 리뷰 Important).
+        'git push origin +feat/x feat/a' = 'git push --force-with-lease=refs/heads/feat/x origin feat/x:refs/heads/feat/x feat/a'
+        'git push -fu origin feat/x' ='git push -u --force-with-lease=refs/heads/feat/x origin feat/x:refs/heads/feat/x'
         'gh pr merge 6 -sd' = 'gh pr merge 6 -s'
         'gh pr merge 6 -d' = 'gh pr merge 6'
         'gh pr merge 6 --delete-branch' = 'gh pr merge 6'
