@@ -143,7 +143,8 @@ $dbName  = ([regex]::Match($dbText, '(?m)^name:\s*(\S+)\s*$')).Groups[1].Value
 Assert 'searching-winus frontmatter name matches the folder' ($dbName -eq 'searching-winus')
 Assert 'searching-winus files point at no personal skills folder' (-not ($dbAll -match '~/\.claude/skills'))
 Assert 'searching-winus files call no python3' (-not ($dbAll -match '\bpython3\b'))
-Assert 'searching-winus files carry no build-history notes' (-not ($dbAll -match '\b20\d\d-\d\d-\d\d\b|실측'))
+# 날짜 형식이 틀린 값의 예시(`2026-11-26`)는 작업 기록이 아니므로, 코드 표시(`) 안의 날짜는 세지 않는다.
+Assert 'searching-winus files carry no build-history notes' (-not ($dbAll -match '(?<!`)\b20\d\d-\d\d-\d\d\b(?!`)|실측'))
 Assert 'nothing shipped to skill users names the registry tables' (-not ($dbAll -match 'kw_deploy'))
 # The skill reads the manifest and nothing else: publishing it is somebody else's job elsewhere.
 Assert 'the skill says nothing about publishing the manifest' (-not ($dbAll -match '관리자|build_manifest'))
