@@ -37,7 +37,7 @@ if ($args[1] -eq 'marketplace' -and $args[2] -eq 'update') {
     if (-not $ref) { $ref = 'main' }
     git -C $d fetch -q origin "+refs/heads/${ref}:refs/remotes/origin/$ref" 2>&1 | Out-Null
     git -C $d checkout -q -f -B $ref "origin/$ref" 2>&1 | Out-Null
-    exit $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 if ($args[1] -eq 'update') {
     $id = $args[2]; $p, $n = $id -split '@'
@@ -56,8 +56,16 @@ if ($args[1] -eq 'update') {
     foreach ($s in @($j.plugins.$id | Where-Object { $_.scope -eq $sc })) { $s.version = $v; $s.installPath = $to }
     $j | ConvertTo-Json -Depth 9 | Set-Content $f
 }
+# 클로드 코드가 자동 업데이트로 자기 파일을 교체할 때처럼 실행 파일을 잠깐 치운다.
+if ($env:STUB_GONE -and $env:STUB_GONE -eq $args[2]) { Move-Item -LiteralPath $env:STUB_CMD -Destination "$env:STUB_CMD.old" }
+if ($env:STUB_GONE -and $env:STUB_GONE -eq $args[3]) { Move-Item -LiteralPath $env:STUB_CMD -Destination "$env:STUB_CMD.old" }
 exit 0
 '@ | Set-Content -LiteralPath (Join-Path $tmp 'bin\claude.ps1') -Encoding UTF8
+# 실행 파일이 없을 때 .ps1 은 종료 코드만 다르고 claude.exe 는 예외가 난다. .cmd 도 예외가 나므로 실행 파일이 사라지는 검사에 쓴다.
+New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'bin-cmd') | Out-Null
+$stubCmd = Join-Path $tmp 'bin-cmd\claude.cmd'
+[System.IO.File]::WriteAllText($stubCmd, "@pwsh -NoProfile -File `"$tmp\bin\claude.ps1`" %* & exit`r`n")
+$script:Bin = Join-Path $tmp 'bin'
 
 # 플러그인 폴더의 복사본이다. 목록을 비우고 동기화의 단계 3~10 을 떼어, 이 PC 의 파이썬과 레지스트리를 바꾸지 않게 한다.
 $root = Join-Path $tmp 'root'
@@ -112,7 +120,7 @@ function New-Pc([hashtable]$Auto = @{ a = $true; b = $true }, [string]$Version =
 function Start-Hook($Pc, [switch]$UpdateOnly, [string]$MkFail, [string]$UpFail, [string]$Entry = 'cli', [switch]$NoGit) {
     if (Test-Path $Pc.Log) { Remove-Item $Pc.Log }
     $env:STUB_LOG = $Pc.Log; $env:STUB_MK_FAIL = $MkFail; $env:STUB_UP_FAIL = $UpFail
-    $path = if ($NoGit) { "'$tmp\bin;$([System.IO.Path]::GetDirectoryName($ps7));C:\Windows\System32'" } else { "'$tmp\bin;' + `$env:PATH" }
+    $path = if ($NoGit) { "'$tmp\bin;$([System.IO.Path]::GetDirectoryName($ps7));C:\Windows\System32'" } else { "'$script:Bin;' + `$env:PATH" }
     $out = & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ("`$env:USERPROFILE='$($Pc.Home)'; `$env:APPDATA='$($Pc.Home)'; `$env:CLAUDE_PLUGIN_ROOT='$root'; " +
         "`$env:CLAUDE_CODE_ENTRYPOINT='$Entry'; `$env:PATH=$path; & '$root\hooks\session-check.ps1' $(if ($UpdateOnly) { '-UpdateOnly' })") 2>&1
     foreach ($v in 'STUB_LOG', 'STUB_MK_FAIL', 'STUB_UP_FAIL') { Remove-Item "Env:\$v" -ErrorAction SilentlyContinue }
@@ -277,6 +285,33 @@ $pc = New-Pc -Auto @{ a = $true } -Version ''
 $null = Add-Release $pc 'a' 'main' '' -Note 'same'; $null = Start-Hook $pc
 $null = Add-Release $pc 'a' 'main' '' -Note 'same'; $r = Start-Hook $pc
 Check '버전 없는 플러그인은 설치된 내용이 같으면 알리지 않는다' { ($r.Calls -match 'plugin update p-a@a') -and ($r.Screen -notmatch '새 버전으로|reload-plugins') -and ($r.State -match 'synced-a=') }
+
+Write-Host '같은 날 다시 실패하거나 실행 파일이 잠깐 없을 때'
+$pc = New-Pc -Auto @{ a = $true }
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$null = Start-Hook $pc -MkFail 'a'
+$r = Start-Hook $pc -MkFail 'a'
+Check '같은 날 두 번째 실패도 횟수를 센다' { $r.State -match "(?m)^fails-a=$today;2;p-a@a\s*$" }
+$script:Bin = Split-Path -Parent $stubCmd; $env:STUB_CMD = $stubCmd
+$pc = New-Pc -Auto @{ a = $true }
+$null = Add-Release $pc 'a' 'main' '1.1.0'
+$back = Start-ThreadJob -ArgumentList $stubCmd {
+    param($c)
+    for ($i = 0; $i -lt 300 -and -not (Test-Path -LiteralPath "$c.old"); $i++) { Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 3000
+    Move-Item -LiteralPath "$c.old" -Destination $c
+}
+$env:STUB_GONE = 'a'
+$r = Start-Hook $pc
+$env:STUB_GONE = $null
+$null = $back | Wait-Job | Receive-Job; Remove-Job $back
+Check '클로드 실행 파일이 잠깐 없으면 기다렸다가 업데이트한다' { ($r.A -eq '1.1.0') -and ($r.State -notmatch 'fails-a') -and ($r.Screen -notmatch '업데이트하지 못했습니다') }
+$pc = New-Pc -Auto @{ a = $true }; Edit-Installed $pc $two
+$null = Add-Release $pc 'a' 'main' '1.1.0' -Names 'p-a', 'q'
+$env:STUB_GONE = 'p-a@a'
+$r = Start-Hook $pc
+$env:STUB_GONE = $null; $env:STUB_CMD = $null; $script:Bin = Join-Path $tmp 'bin'
+Check '클로드 실행 파일이 계속 없으면 업데이트하지 못한 플러그인만 실패로 적는다' { ($r.A -eq '1.1.0') -and ($r.State -match "(?m)^fails-a=$today;1;q@a\s*$") -and ($r.Screen -notmatch 'p-a : 새 버전') }
 
 Write-Host '확인하지 못한 마켓플레이스'
 $pc = New-Pc -Ref 'main'
