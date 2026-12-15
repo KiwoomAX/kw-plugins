@@ -9,7 +9,9 @@ main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 bran
 레포에서 거부한다. 기록 삭제·강제 push 거부와 아래의 고쳐서 실행하기는 origin 이 회사 GitHub 가 아니어도 저장 전용
 레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. --dry-run 은 통과하지만, --no-verify 가 함께 있으면 거부한다.
 셸 주석(따옴표 밖에서 단어 첫 글자로 나온 # 부터 그 줄 끝까지)은 지운 읽기와 지우지 않은 읽기로 모두 판정해, 하나라도
-거부하면 거부한다. 두 읽기의 고친 명령이 다르면 고치지 않고 거부 이유를 알린다.
+거부하면 거부한다. 두 읽기의 고친 명령이 다르면 고치지 않고 거부 이유를 알린다. git push 와 gh pr merge·close 조각에
+역슬래시나 백틱이 있으면 셸이 어떻게 읽을지 알 수 없어 고치지 않고 거부한다(push 는 위의 거부 범위에서, 검토 요청 명령은
+폴더와 무관하게).
 그 밖의 branch 의 삭제와 덮어쓰기는 원래 명령을 거부하되, 이유에 고친 명령 전체를 적는다(사용자 결정 2026-12-15: 꼭 지킬
 것만 막는다. 2026-11-10·11-12 결정을 대체한다. spec 2026-12-15 「고쳐서 실행」). 클로드가 그 고친 명령으로 다시 실행한다. 훅은 허용(allow)·확인(ask) 결정이나 바꾼 도구 입력을 내지 않으므로 다시 실행한 명령도
 사용자의 권한 설정을 그대로 거친다(Task 1 결론 방식 B). 고친 명령은 다시 판정해 통과할 때만 안내하고, 거부되면 그 이유를
@@ -58,6 +60,9 @@ UNKNOWN_TARGET_REASON = ("지우거나 덮어쓸 branch 를 확인할 수 없는
 NO_VERIFY_REASON = "검사를 끄는 --no-verify push(업로드)는 차단됩니다. --no-verify 가 없는 push 는 검사를 거쳐 올라갑니다."
 TAG_REASON = "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요."
 GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령 글자로 적은 요청은 확인해 처리합니다."
+ESCAPE_REASON = ("역슬래시(\\)나 백틱(`)이 든 push(업로드)와 검토 요청 병합·닫기 명령은 셸이 어떻게 읽을지 확인할 수 없어 "
+                 "차단됩니다. 역슬래시와 백틱 없이 다시 실행해 주세요. 띄어쓰기나 따옴표가 든 옵션 값은 작은따옴표로 감쌉니다. "
+                 "예: git push -o 'ci skip' origin <branch>")
 # 고친 명령이 있으면 이 문구 뒤에 고친 명령 전체를 붙여 거부한다(Task 1 결론 방식 B). 클로드가 이 명령으로 다시 실행한다.
 REWRITTEN_REASON = "이 명령은 다음처럼 고쳐 실행해야 합니다. 다시 실행해 주세요: "
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
@@ -453,11 +458,31 @@ def _git_subcommand(words):
     return index, workdir
 
 
+def _has_escape(words):
+    """조각에 역슬래시나 백틱이 있는가. 이 훅은 셸이 역슬래시·백틱으로 바꿔 읽는 따옴표와 공백을 셸과 똑같이 읽지 못해, 이 글자가 있으면
+    옵션과 대상을 잘못 읽을 수 있다(재검토 지적 2026-12-16). 판정이 모호하면 위험한 쪽으로 읽는다(spec 「표기 통일」)."""
+    return any("\\" in word or "`" in word for word in words)
+
+
+def _escaped_check(words):
+    """git push 나 gh pr merge·close 조각에 역슬래시·백틱이 있는가. 고친 명령을 만들지 않고 ESCAPE_REASON 으로 거부한다."""
+    program = _program(words[0])
+    if program == "git":
+        index, _ = _git_subcommand(words)
+        return words[index:index + 1] == ["push"] and _has_escape(words)
+    if program == "gh":
+        positional, _ = _gh_pr_parts(words)
+        return positional[:2] in (["pr", "merge"], ["pr", "close"]) and _has_escape(words)
+    return False
+
+
 def _git_reason(words):
     """git 명령 한 조각을 본다. (저장 전용 레포에서 막을 이유, -C 로 준 폴더) 를 돌려준다. commit 은 이유가 없다."""
     index, workdir = _git_subcommand(words)
     if index >= len(words):
         return None, workdir
+    if _escaped_check(words):
+        return ESCAPE_REASON, workdir
     reason = _history_git_reason(words)
     if reason is None and words[index] == "push" and _push_sends(words[index + 1:]):
         reason = PUSH_REASON  # 기록 삭제·강제 push 가 아닌 일반 push 다. 공유 대시보드에서만 거부된다
@@ -657,6 +682,8 @@ def _pr_deletes_branch(words):
 
 
 def _gh_anywhere(words):
+    if _escaped_check(words):
+        return ESCAPE_REASON  # branch 삭제 옵션을 폴더와 무관하게 거부하므로, 그 옵션을 읽지 못하는 명령도 폴더와 무관하게 거부한다
     if _pr_deletes_branch(words):
         return DELETE_BRANCH_REASON  # head 가 release_AX 인 검토 요청이면 배포 branch 가 지워진다
     delete = _repo_delete_target(words)
@@ -1058,6 +1085,8 @@ def _segment_fixes(command, cwd):
     found = []
     for position, prefix, words, here in _located_at(command, cwd):
         program, fix, base = _program(words[0]), None, len(prefix)
+        if _escaped_check(words):
+            continue  # 단어를 믿을 수 없어 고치지 않는다. judge 가 ESCAPE_REASON 으로 거부한다
         if program == "git":
             index, workdir = _git_subcommand(words)
             if words[index:index + 1] == ["push"]:
@@ -1279,7 +1308,7 @@ def _judge_once(command, cwd):
                 return reason
             continue
         if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, NO_VERIFY_REASON, TAG_REASON, FORCE_REASON,
-                        HOOKS_PATH_REASON, REF_API_REASON)
+                        HOOKS_PATH_REASON, REF_API_REASON, ESCAPE_REASON)
                  and shared_repo.is_kiwoomax(top))
                 or _saving_only(top)):
             return reason

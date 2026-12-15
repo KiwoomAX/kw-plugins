@@ -692,6 +692,16 @@ try {
         Assert "tool: refuse escaped-quote comment '$cmd'" (Invoke-GuardReason $guardRepos['tool'] $cmd)
     }
     Assert 'tool: a plain comment still passes' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat/x # note'))
+    # 역슬래시·백틱이 든 push 와 검토 요청 병합은 셸이 어떻게 읽을지 알 수 없어 고치지 않고 거부한다(재검토 2 지적).
+    foreach ($cmd in 'git push -o "a\" #" --force origin main # --dry-run', 'git push -o "a\" #" --delete origin main # -n',
+                     'git push -o "a\" #" --mirror origin # --dry-run', 'git push -o "a\" #" --no-verify origin feat/x # --verify',
+                     'git push -o a\ #b --delete origin main # --dry-run', 'git push -o "a\"b" --force origin main -o "c\"d"',
+                     'git push -o "a`"b" --force origin main -o "c`"d"', 'git push origin -o "a\"b" +main -o "c\"d" feat/x') {
+        Assert "tool: refuse escape characters '$cmd'" ((Invoke-GuardReason $guardRepos['tool'] $cmd) -match '역슬래시')
+    }
+    Assert 'tool: a Windows path outside push is not affected' (-not (Invoke-GuardReason $guardRepos['tool'] 'git add C:\tmp\a.txt'))
+    Assert 'tool: a plain push is not affected' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat/x'))
+    Assert 'external: a push with escape characters is not affected' (-not (Invoke-GuardReason $guardRepos['external'] 'git push -o "a\"b" --force origin main -o "c\"d"'))
     Assert 'tool: # inside a word is not a comment' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat#1'))
     Assert 'tool: words after feat#1 are still read' (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat#1 --no-verify')
     Assert 'tool: # inside quotes is not a comment' (Invoke-GuardReason $guardRepos['tool'] "git push origin 'a #b' --no-verify")
