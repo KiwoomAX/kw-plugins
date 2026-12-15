@@ -4,15 +4,19 @@
 아니다. Claude 가 실수로 위험한 명령을 실행하지 않게 하는 장치다. 로컬 브랜치 작업, merge, 직접 commit 은
 거부하지 않는다. 기능 레포(1인 레포)의 직접 push 도 거부하지 않는다. 기능별 폴더 구조를 갖춘 공유 대시보드
 레포에서만 직접 push 를 거부하고(사용자 결정 2026-12-05), 직접 commit 은 거기서도 허용한다.
-main·master 의 이전 commit 기록을 지우는 push 와 branch·태그 삭제는 origin 이 회사 GitHub(KiwoomAX)인 모든
-레포에서 거부한다. 그 밖의 branch 는 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다
-(사용자 결정 2026-12-02). 이 형태가 아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고,
-공유 대시보드 레포에서는 다른 push 와 같이 거부한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질
-commit 중 작성자 이메일이 내 이메일과 다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 기록 삭제·강제
-push·검토 요청 merge 거부는 origin 이 회사 GitHub 가 아니어도 저장 전용 레포(기능 레포와 지원 구조의 공유
-대시보드 레포)에 적용한다. gh 로 저장소를 만들거나 설정을 바꾸는 명령도 저장 전용 레포에서 거부한다.
-회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 사람의 터미널은 pre-push 훅이
-맡고, 그 훅은 기능 레포와 공유 대시보드 레포에만 설치된다.
+main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 branch 의 삭제, 태그 삭제, 지울 대상을 명령
+글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
+레포에서 거부한다. 이름을 적은 다른 branch 의 삭제와 --dry-run 은 통과한다(사용자 결정 2026-12-15). 검토 요청을
+처리하며 branch 를 함께 지우는 gh pr merge·close 옵션은 폴더와 무관하게 거부한다. 그 밖의 branch 는
+`git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다(사용자 결정 2026-12-02). 이 형태가
+아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는 다른 push 와
+같이 거부한다. 이 형태라도 PC 에 같은 이름의 태그가 있거나, 지워질 commit 중 작성자 이메일이 내 이메일과
+다른 commit 이 있으면 거부한다(리뷰 반영 2026-12-03). 기록 삭제·강제 push·검토 요청 merge 거부는 origin 이
+회사 GitHub 가 아니어도 저장 전용 레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. gh 로 저장소를
+만들거나 설정을 바꾸는 명령도 저장 전용 레포에서 거부한다.
+회사 GitHub 의 ref 를 지우거나 바꾸는 gh 명령은 폴더와 무관하게 거부한다. 보호 branch 가 아닌 branch 를
+이름으로 적어 지우는 refs API 요청만 통과한다. 사람의 터미널은 pre-push 훅이 맡고, 그 훅은 기능 레포와
+공유 대시보드 레포에만 설치된다.
 """
 import json
 import os
@@ -30,12 +34,15 @@ PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올린
 HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
+DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
+                        "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
 FORCE_REASON = ("main·master 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
                 "덮어쓸 수 있다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않는다. "
                 "main·master 의 기록은 덮어쓰지 않는다.")
 # 기본 branch 가 master 인 KiwoomAX 레포도 있다(리뷰 반영 2026-12-03). pre-push 훅은 main 만 지킨다. 그 훅이
 # 설치되는 기능 레포는 저장 스크립트가 master 를 main 으로 옮긴 뒤 master 를 지우기 때문이다.
-PROTECTED_BRANCHES = {"main", "master"}
+# release_AX 는 사내 모든 PC 가 받는 배포 branch 다(사용자 결정 2026-12-15).
+PROTECTED_BRANCHES = {"main", "master", "release_AX"}
 # 덮어써도 되는 branch 이름이다. 셸이 바꾸는 $·백틱·따옴표와 * 패턴, @{-1} 같은 형태는 대상을 알 수 없어 거부한다.
 SHORT_BRANCH = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 
@@ -49,7 +56,12 @@ GH_API_VALUE_OPTS = {
 }
 GH_API_BODY_OPTS = {"-f", "--raw-field", "-F", "--field", "--input"}
 WRITE_METHODS = {"PUT", "POST", "PATCH", "DELETE"}
-PUSH_HISTORY_OPTS = ("--mirror", "--no-verify", "--delete", "--prune")
+PUSH_HISTORY_OPTS = ("--mirror", "--no-verify", "--prune")
+# git push 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다. 그 뒤의 글자는 옵션으로 읽지 않는다.
+PUSH_SHORT_VALUE = "o"
+# gh pr merge·close 의 짧은 옵션 중 뒤의 글자를 값으로 받는 옵션이다.
+GH_PR_SHORT_VALUE = "RbFtAc"
+BRANCH_DELETE_API = re.compile(r"^repos/[^/]+/[^/]+/git/refs/heads/(.+)$", re.IGNORECASE)
 # 강제 push 와 함께 쓰면 태그까지 덮어쓰는 옵션이다.
 PUSH_TAG_OPTS = ("--tags", "--follow-tags")
 # git push 에서 값을 다음 낱말로 받는 옵션이다. 값을 원격이나 refspec 으로 읽지 않게 건너뛴다.
@@ -138,21 +150,100 @@ def _push_reason(args):
     return _push_check(args)[0]
 
 
-def _push_check(args):
-    """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch) 목록) 이다.
-
-    기록을 지우는 옵션, 삭제, main·master·태그 덮어쓰기는 HISTORY_REASON 이다. 그 밖의 강제 push 는
-    `--force-with-lease origin <branch 이름>` 형태만 통과하고, 나머지는 FORCE_REASON 이다.
-    """
-    lease = hard = includes = tags = False
-    positional, index = [], 0
+def _push_parts(args):
+    """git push 인자의 (옵션 목록, 위치 인자 목록) 이다. 값을 다음 낱말로 받는 옵션은 값까지 뺀다."""
+    options, positional, index = [], [], 0
     while index < len(args):
         word = args[index]
         if word in PUSH_VALUE_OPTS:
             index += 2
             continue
-        if word.startswith(PUSH_HISTORY_OPTS) or word.lstrip("+").startswith(":"):
-            return HISTORY_REASON, []
+        (options if word.startswith("-") and len(word) > 1 else positional).append(word)
+        index += 1
+    return options, positional
+
+
+def _short_flags(word):
+    """-fd 처럼 묶은 짧은 옵션의 글자들이다. 값을 받는 옵션 뒤의 글자는 값이라 뺀다."""
+    if word.startswith("--") or not word.startswith("-"):
+        return ""
+    flags = ""
+    for char in word[1:]:
+        if char in PUSH_SHORT_VALUE:
+            break
+        flags += char
+    return flags
+
+
+def _has_delete_flag(options):
+    return "--delete" in options or any("d" in _short_flags(word) for word in options)
+
+
+def _is_colon_delete(spec):
+    return spec.lstrip("+").startswith(":")
+
+
+def _delete_targets(args):
+    """git push 가 GitHub 에서 지울 이름을 적힌 그대로 모은다. 삭제가 없으면 None 이다.
+
+    --delete·-d 가 있으면 refspec 전부가, 없으면 :<이름> 형태의 refspec 이 지울 대상이다.
+    """
+    options, positional = _push_parts(args)
+    refspecs = positional[1:]
+    if _has_delete_flag(options):
+        return refspecs
+    colon = [spec.lstrip("+")[1:] for spec in refspecs if _is_colon_delete(spec)]
+    return colon or None
+
+
+def _plain_branch(name):
+    """branch 이름을 글자 그대로 적었는가. HEAD 와 refs/·heads/·tags/ 를 붙인 이름은 대상을 알 수 없다고 본다."""
+    return bool(SHORT_BRANCH.match(name)) and name != "HEAD" and not name.startswith(("refs/", "heads/", "tags/"))
+
+
+def _sent_refspecs(options, positional):
+    """지우지 않고 올리는 refspec 이다."""
+    if _has_delete_flag(options):
+        return []
+    return [spec for spec in positional[1:] if not _is_colon_delete(spec)]
+
+
+def _is_dry_run(options):
+    return "--dry-run" in options or any("n" in _short_flags(word) for word in options)
+
+
+def _push_sends(args):
+    """push 가 GitHub 에 commit 을 올리는가. --dry-run 과 지우기만 하는 push 는 올리지 않는다."""
+    options, positional = _push_parts(args)
+    if _is_dry_run(options):
+        return False
+    return _delete_targets(args) is None or bool(_sent_refspecs(options, positional))
+
+
+def _push_check(args):
+    """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch) 목록) 이다.
+
+    --no-verify 는 --dry-run 이어도 HISTORY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
+    기록을 지우는 옵션, 보호 branch·태그·대상을 알 수 없는 이름의 삭제와 덮어쓰기는 HISTORY_REASON 이다.
+    이름을 적은 다른 branch 의 삭제는 통과한다. 그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
+    형태만 통과하고, 나머지는 FORCE_REASON 이다.
+    """
+    options, positional = _push_parts(args)
+    if any(word.startswith("--no-verify") for word in options):
+        return HISTORY_REASON, []
+    if _is_dry_run(options):
+        return None, []
+    if any(word.startswith(PUSH_HISTORY_OPTS) for word in options):
+        return HISTORY_REASON, []
+    deletes = _delete_targets(args)
+    if deletes is not None and (not deletes or any(
+            not _plain_branch(name) or name in PROTECTED_BRANCHES for name in deletes)):
+        return HISTORY_REASON, []
+    refspecs = _sent_refspecs(options, positional)
+    if deletes is not None and not refspecs:
+        return None, []
+    lease = hard = includes = tags = False
+    for word in options:
         if word.startswith("--force-with-lease"):
             lease = True
         elif word.startswith(("--force-if-includes", "--no-force-if-includes")):
@@ -161,14 +252,8 @@ def _push_check(args):
             hard = True  # lease 검사 없이 덮어쓴다
         elif word.startswith(PUSH_TAG_OPTS):
             tags = True
-        elif word.startswith("-") and not word.startswith("--") and len(word) > 1:
-            if "d" in word[1:]:
-                return HISTORY_REASON, []
-            hard = hard or "f" in word[1:]
-        elif not word.startswith("-"):
-            positional.append(word)
-        index += 1
-    refspecs = positional[1:]
+        else:
+            hard = hard or "f" in _short_flags(word)
     hard = hard or any(spec.startswith("+") for spec in refspecs)  # refspec 앞의 + 도 lease 검사를 끈다
     if not (lease or hard or includes):
         return None, []
@@ -252,7 +337,7 @@ def _git_reason(words):
     if index >= len(words):
         return None, workdir
     reason = _history_git_reason(words)
-    if reason is None and words[index] == "push":
+    if reason is None and words[index] == "push" and _push_sends(words[index + 1:]):
         reason = PUSH_REASON  # 기록 삭제·강제 push 가 아닌 일반 push 다. 공유 대시보드에서만 거부된다
     return reason, workdir
 
@@ -299,7 +384,7 @@ def _gh_reason(words):
     if method not in WRITE_METHODS:
         return None
     if ANY_REFS.match(target):
-        return HISTORY_REASON
+        return None if _branch_delete_api(method, target) else HISTORY_REASON
     parts = target.lstrip("/").split("/")
     # 이슈 요청은 코드를 올리지 않는다. 작업 이슈와 기능 이슈의 Issue Type 설정이 이 요청을 쓴다.
     is_issue = parts[0] == "repos" and len(parts) > 3 and parts[3] == "issues"
@@ -338,7 +423,38 @@ def _pr_merge_repo(words):
     return repos[0] if repos else ""
 
 
+def _branch_delete_api(method, target):
+    """보호 branch 가 아닌 branch 를 이름으로 적어 지우는 refs API 요청인가."""
+    found = BRANCH_DELETE_API.match(target) if method == "DELETE" else None
+    return bool(found) and _plain_branch(found.group(1)) and found.group(1) not in PROTECTED_BRANCHES
+
+
+def _pr_deletes_branch(words):
+    """gh pr merge·close 에 branch 를 함께 지우는 옵션(--delete-branch, -d)이 있는가."""
+    positional, _ = _gh_pr_parts(words)
+    if positional[:2] not in (["pr", "merge"], ["pr", "close"]):
+        return False
+    index = 1
+    while index < len(words):
+        word = words[index]
+        if word in GH_PR_VALUE_OPTS:
+            index += 2
+            continue
+        if word == "--delete-branch" or word.startswith("--delete-branch="):
+            return True
+        if word.startswith("-") and not word.startswith("--"):
+            for char in word[1:]:
+                if char == "d":
+                    return True
+                if char in GH_PR_SHORT_VALUE:
+                    break
+        index += 1
+    return False
+
+
 def _gh_anywhere(words):
+    if _pr_deletes_branch(words):
+        return DELETE_BRANCH_REASON  # head 가 release_AX 인 검토 요청이면 배포 branch 가 지워진다
     repo = _pr_merge_repo(words)
     if repo and COMPANY_REPO_ARG.search(GITHUB_URL.sub("", repo) or repo):
         return PR_MERGE_REASON
@@ -355,7 +471,7 @@ def _gh_anywhere(words):
             return PR_MERGE_REASON  # graphql 은 대상 레포를 알 수 없어 폴더와 무관하게 거부한다
         return HISTORY_REASON if GRAPHQL_REF_WRITE.search(" ".join(words)) else None
     if method in WRITE_METHODS and COMPANY_REFS.match(target):
-        return HISTORY_REASON
+        return None if _branch_delete_api(method, target) else HISTORY_REASON
     return HISTORY_REASON if method == "DELETE" and COMPANY_REPO.fullmatch(target) else None
 
 

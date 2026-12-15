@@ -556,6 +556,82 @@ Assert 'the shared repo self reviewer ships' (Test-Path (Join-Path $PluginDir 'a
 $reviewerText = Read-TextOrEmpty (Join-Path $PluginDir 'agents/shared-repo-reviewer.md')
 Assert 'the shared repo self reviewer reads the history of every unpushed commit' ($reviewerText.Contains('git log -p'))
 
+# 가드 판정을 코드 저장소 종류마다 확인한다(spec 2026-12-15 「이 문서의 코드 저장소 구분」의 다섯 종류와 origin 없는 기능 코드 저장소).
+function New-GuardRepo([string]$Kind) {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-guard-$Kind-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $null = Invoke-Git $dir @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $dir (@('config') + $kv) }
+    $origin = @{
+        'feature' = 'https://github.com/KiwoomAX/sample-feature.git'
+        'shared' = 'https://github.com/KiwoomAX/sample-dashboard.git'
+        'shared-old' = 'https://github.com/KiwoomAX/sample-dashboard.git'
+        'tool' = 'https://github.com/KiwoomAX/kw-tool.git'
+        'external' = 'https://github.com/someone/other.git'
+    }[$Kind]
+    if ($origin) { $null = Invoke-Git $dir @('remote', 'add', 'origin', $origin) }
+    if ($Kind -like 'feature*') {
+        [IO.File]::WriteAllText((Join-Path $dir '.kiwoom-feature'), "name=sample`ntitle=t`nissue=1`n")
+        $null = Invoke-Git $dir @('add', '.kiwoom-feature')
+        $null = Invoke-Git $dir @('commit', '-q', '-m', 'feature')
+    }
+    if ($Kind -eq 'shared') {
+        foreach ($rel in @('src/frontend/src/features/fund/menu.ts', 'src/backend/features/fund/router.py')) {
+            $path = Join-Path $dir $rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+            [IO.File]::WriteAllText($path, "// $rel`n")
+        }
+        $null = Invoke-Git $dir @('add', '-A')
+        $null = Invoke-Git $dir @('commit', '-q', '-m', 'dashboard')
+    }
+    if ($Kind -eq 'shared-old') { $null = Invoke-Git $dir @('commit', '-q', '--allow-empty', '-m', 'dashboard') }
+    if ($Kind -like 'shared*') { $null = Invoke-Git $dir @('update-ref', 'refs/remotes/origin/main', 'HEAD') }
+    return $dir
+}
+# 가드가 거부하면 그 이유를, 통과시키면 빈 문자열을 돌려준다. 한국어 이유는 \uXXXX 로 나오므로 JSON 을 풀어 읽는다.
+function Invoke-GuardReason([string]$Cwd, [string]$Command) {
+    $out = Invoke-Py @((Join-Path $Hooks 'git_guard.py')) (@{ tool_name = 'Bash'; cwd = $Cwd; session_id = 'kwgh-test'; tool_input = @{ command = $Command } } | ConvertTo-Json -Compress)
+    if (-not $out.Trim()) { return '' }
+    return [string](($out | ConvertFrom-Json).hookSpecificOutput.permissionDecisionReason)
+}
+
+Write-Host '--- guard: protected branches and branch deletion ---'
+$guardRepos = @{}
+try {
+    foreach ($k in 'feature', 'feature-noorigin', 'shared', 'shared-old', 'tool', 'external') { $guardRepos[$k] = New-GuardRepo $k }
+    foreach ($k in 'feature', 'feature-noorigin', 'shared', 'shared-old', 'tool') {
+        $d = $guardRepos[$k]
+        Assert "${k}: delete a named work branch" (-not (Invoke-GuardReason $d 'git push origin --delete feat/x'))
+        Assert "${k}: delete with colon refspec"   (-not (Invoke-GuardReason $d 'git push origin :feat/x'))
+        Assert "${k}: delete with -d"              (-not (Invoke-GuardReason $d 'git push -d origin feat/x'))
+        Assert "${k}: delete Main (case differs)"  (-not (Invoke-GuardReason $d 'git push origin --delete Main'))
+        foreach ($p in 'main', 'master', 'release_AX', 'refs/heads/main', 'heads/release_AX', 'HEAD', 'refs/tags/v1', 'tags/v1') {
+            Assert "${k}: refuse deleting $p" (Invoke-GuardReason $d "git push origin --delete $p")
+        }
+        Assert "${k}: refuse if any target is protected" (Invoke-GuardReason $d 'git push origin --delete feat/a main')
+        Assert "${k}: refuse --mirror"     (Invoke-GuardReason $d 'git push --mirror origin')
+        Assert "${k}: refuse --prune"      (Invoke-GuardReason $d 'git push --prune origin')
+        Assert "${k}: refuse --no-verify"  (Invoke-GuardReason $d 'git push --no-verify origin feat/x')
+        Assert "${k}: refuse --no-verify with --dry-run" (Invoke-GuardReason $d 'git push --dry-run --no-verify origin feat/x')
+        Assert "${k}: refuse lease on release_AX" (Invoke-GuardReason $d 'git push --force-with-lease origin release_AX')
+        Assert "${k}: refuse core.hooksPath" (Invoke-GuardReason $d 'git config core.hooksPath x')
+        Assert "${k}: allow --dry-run push" (-not (Invoke-GuardReason $d 'git push --dry-run origin feat/x'))
+    }
+    foreach ($k in 'feature', 'shared', 'tool') {
+        $d = $guardRepos[$k]; $r = (Invoke-Git $d @('remote', 'get-url', 'origin')) -replace '^https://github.com/', '' -replace '\.git$', ''
+        Assert "${k}: refs delete API on a work branch" (-not (Invoke-GuardReason $d "gh api -X DELETE repos/$r/git/refs/heads/feat/x"))
+        Assert "${k}: refuse refs delete API on release_AX" (Invoke-GuardReason $d "gh api -X DELETE repos/$r/git/refs/heads/release_AX")
+    }
+    foreach ($cmd in 'gh pr merge 1 -d', 'gh pr merge 1 -sd', 'gh pr merge 1 --delete-branch=true', 'gh pr close 1 --delete-branch', 'gh pr close 1 -d') {
+        Assert "tool: refuse '$cmd'" (Invoke-GuardReason $guardRepos['tool'] $cmd)
+    }
+    Assert 'tool: refuse graphql deleteRef' (Invoke-GuardReason $guardRepos['tool'] "gh api graphql -f query='mutation{deleteRef(input:{refId:\`"x\`"}){clientMutationId}}'")
+    Assert 'shared: mixed push with a delete is still a direct push' ((Invoke-GuardReason $guardRepos['shared'] 'git push origin feat/a :feat/b') -match 'saving-work')
+    Assert 'external: lease push on main stays allowed' (-not (Invoke-GuardReason $guardRepos['external'] 'git push --force-with-lease origin main'))
+} finally {
+    foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 Write-Host '--- review page ---'
 # review-page 는 올릴 commit 마다 쉬운 문장을 받아 검토 화면을 코드 저장소 밖에 만든다(spec 2026-12-01).
 $work6   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-rp-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
