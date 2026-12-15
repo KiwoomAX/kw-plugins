@@ -43,11 +43,11 @@ compose 파일: <compose 파일>
 실행 주기: <cron 식> — <한국 시간 설명>
 실행 명령: docker compose -f <compose 파일> -f <Jenkins 덮어쓰기 파일> run --rm -T <서비스>
 예상 실행 시간: <담당자가 답한 시간>
-자료 경로: /home/chshin84/opt/<저장소 이름>/data
+자료 경로: /srv/data/<프로젝트 이름>/data
 
 AX 팀이 할 일
 1. 서버에 저장소 클론
-2. 자료 폴더 생성 — mkdir -p /home/chshin84/opt/<저장소 이름>/data
+2. 자료 폴더 생성 — mkdir -p /srv/data/<프로젝트 이름>/data, 자료를 쓰는 컨테이너 사용자로 소유자 변경
 3. 체크아웃 루트에 .env 배치 — 이 compose 파일이 요구하는 키 전부 포함
 4. compose나 Dockerfile이 쓰는 certs/를 체크아웃에 배치
 5. 체크아웃 폴더에서 실행 명령과 같은 파일로 빌드 — docker compose -f <compose 파일> -f <Jenkins 덮어쓰기 파일> build <서비스>
