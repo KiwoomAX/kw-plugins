@@ -6,7 +6,8 @@
 레포에서만 직접 push 를 거부하고(사용자 결정 2026-12-05), 직접 commit 은 거기서도 허용한다.
 main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 branch 의 삭제, 태그 삭제, 지울 대상을 명령
 글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
-레포에서 거부한다. 이름을 적은 다른 branch 의 삭제와 --dry-run 은 통과한다(사용자 결정 2026-12-15). 검토 요청을
+레포에서 거부한다. 이름을 적은 다른 branch 의 삭제와 --dry-run 은 통과한다(사용자 결정 2026-12-15: 꼭 지킬 것만 막는다.
+2026-11-10·11-12 결정을 대체한다). 검토 요청을
 처리하며 branch 를 함께 지우는 gh pr merge·close 옵션은 폴더와 무관하게 거부한다. 그 밖의 branch 는
 `git push --force-with-lease origin <branch 이름>` 형태로만 덮어쓸 수 있다(사용자 결정 2026-12-02). 이 형태가
 아닌 강제 push 는 모두 거부한다. 이 형태는 기능 레포에서는 통과하고, 공유 대시보드 레포에서는 다른 push 와
@@ -33,16 +34,19 @@ sys.path.insert(0, str(SCRIPTS))
 
 GH_WRITE_REASON = "GitHub 저장소 만들기와 설정 변경은 saving-work 로 한다."
 PUSH_REASON = "공유 대시보드에는 saving-work 의 검토를 거쳐 올린다."
-# 아래 두 문장은 scripts/history_guard.py 와 같다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
-HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
+# 아래 문장은 scripts/history_guard.py 와 따로 둔다. 이 파일 맨 위에서 불러오면 불러오기 실패가 거부로 바뀌지 않는다.
+HISTORY_REASON = "main·master·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
+UNKNOWN_TARGET_REASON = ("지울 branch 를 명령에서 알 수 없는 push(업로드)는 차단됩니다. "
+                         "branch 이름을 적어 git push origin --delete <branch> 로 지워 주세요.")
+GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수 없어 차단됩니다. 요청 내용을 명령에 직접 적어 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "검토 요청 반영은 saving-work 의 pr-merge 로 한다."
 REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설정 변경은 차단됩니다. AX팀에 문의해 주세요."
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete <branch>` 로 branch 이름을 적어 지워 주세요.")
-FORCE_REASON = ("main·master 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
+FORCE_REASON = ("main·master·release_AX 가 아닌 branch 의 기록은 --force-with-lease 와 branch 이름을 글자 그대로 적어야 "
                 "덮어쓸 수 있다. 예: git push --force-with-lease origin <branch>. -f 와 + 는 함께 쓰지 않는다. "
-                "main·master 의 기록은 덮어쓰지 않는다.")
+                "main·master·release_AX 의 기록은 덮어쓰지 않는다.")
 # 기본 branch 가 master 인 KiwoomAX 레포도 있다(리뷰 반영 2026-12-03). pre-push 훅은 main 만 지킨다. 그 훅이
 # 설치되는 기능 레포는 저장 스크립트가 master 를 main 으로 옮긴 뒤 master 를 지우기 때문이다.
 # release_AX 는 사내 모든 PC 가 받는 배포 branch 다(사용자 결정 2026-12-15).
@@ -247,7 +251,8 @@ def _push_check(args):
     """git push 의 인자를 본다. (막을 이유, 통과시킨 lease push 의 (원격, 보낼 ref, 덮어쓸 branch) 목록) 이다.
 
     --no-verify 는 --dry-run 이어도 HISTORY_REASON 이다. 그 밖에 --dry-run 은 아무것도 바꾸지 않아 통과한다.
-    기록을 지우는 옵션, 보호 branch·태그·대상을 알 수 없는 이름의 삭제와 덮어쓰기는 HISTORY_REASON 이다.
+    기록을 지우는 옵션, 보호 branch·태그의 삭제와 덮어쓰기는 HISTORY_REASON 이다. 대상을 알 수 없는 삭제는
+    UNKNOWN_TARGET_REASON 이다.
     이름을 적은 다른 branch 의 삭제는 통과한다. 그 밖의 강제 push 는 `--force-with-lease origin <branch 이름>`
     형태만 통과하고, 나머지는 FORCE_REASON 이다.
     """
@@ -259,8 +264,9 @@ def _push_check(args):
     if any(_long_opt(word, name, shortest) for word in options for name, shortest in PUSH_HISTORY_OPTS):
         return HISTORY_REASON, []
     deletes = _delete_targets(args)
-    if deletes is not None and (not deletes or any(
-            not _plain_branch(name) or name in PROTECTED_BRANCHES for name in deletes)):
+    if deletes is not None and (not deletes or any(not _plain_branch(name) for name in deletes)):
+        return UNKNOWN_TARGET_REASON, []
+    if deletes is not None and any(name in PROTECTED_BRANCHES for name in deletes):
         return HISTORY_REASON, []
     refspecs = _sent_refspecs(options, positional)
     if deletes is not None and not refspecs:
@@ -722,7 +728,7 @@ def _graphql_file_reason(where):
     except gitcmd.ToolMissing:
         top = None
     origin = _origin_id(top) if top else None
-    return REPO_REASON if origin is None or origin[0] == "kiwoomax" else None
+    return GRAPHQL_FILE_REASON if origin is None or origin[0] == "kiwoomax" else None
 
 
 def _mark_session(payload):
@@ -779,7 +785,7 @@ def main():
                     _deny(reason)
                     return 0
                 continue
-            if ((reason in (HISTORY_REASON, FORCE_REASON) and shared_repo.is_kiwoomax(top))
+            if ((reason in (HISTORY_REASON, UNKNOWN_TARGET_REASON, FORCE_REASON) and shared_repo.is_kiwoomax(top))
                     or _saving_only(top)):
                 _deny(reason)
                 return 0

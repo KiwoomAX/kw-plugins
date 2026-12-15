@@ -704,11 +704,23 @@ try {
     Assert 'tool: allow graphql updateRepository description' (-not (Invoke-GuardReason $tool "gh api graphql -f query='mutation{updateRepository(input:{repositoryId:\`"x\`",description:\`"d\`"}){clientMutationId}}'"))
     # 파일로 준 graphql 본문은 내용을 볼 수 없어, 작업 폴더가 KiwoomAX 이거나 알 수 없을 때 거부한다.
     foreach ($cmd in 'gh api graphql --input q.json', 'gh api graphql -F query=@q.graphql', 'gh api graphql --field=query=@q.graphql') {
-        Assert "tool: refuse '$cmd'" ((Invoke-GuardReason $tool $cmd) -match 'AX팀')
-        Assert "non-repo folder: refuse '$cmd'" ((Invoke-GuardReason $env:TEMP $cmd) -match 'AX팀')
-        Assert "feature-noorigin: refuse '$cmd'" ((Invoke-GuardReason $guardRepos['feature-noorigin'] $cmd) -match 'AX팀')
+        Assert "tool: refuse '$cmd'" ((Invoke-GuardReason $tool $cmd) -match '파일에서 읽은')
+        Assert "non-repo folder: refuse '$cmd'" ((Invoke-GuardReason $env:TEMP $cmd) -match '파일에서 읽은')
+        Assert "feature-noorigin: refuse '$cmd'" ((Invoke-GuardReason $guardRepos['feature-noorigin'] $cmd) -match '파일에서 읽은')
         Assert "external: allow '$cmd'" (-not (Invoke-GuardReason $external $cmd))
     }
+    Assert 'graphql file reason does not talk about repo deletion' (-not ((Invoke-GuardReason $tool 'gh api graphql --input q.json') -match '삭제|AX팀'))
+    # 안내 문구와 문서
+    $g = Read-TextOrEmpty (Join-Path $Hooks 'git_guard.py'); $h = Read-TextOrEmpty (Join-Path $PluginDir 'scripts/history_guard.py')
+    Assert 'the guard docstring names release_AX as protected' ($g -match 'release_AX')
+    Assert 'protected-branch reason names release_AX' ((Invoke-GuardReason $guardRepos['tool'] 'git push origin --delete main') -match 'release_AX')
+    Assert 'unknown-target reason asks for a branch name' ((Invoke-GuardReason $guardRepos['tool'] 'git push origin --delete HEAD') -match 'branch 이름')
+    Assert 'repo delete reason does not talk about branches' (-not ((Invoke-GuardReason $guardRepos['external'] 'gh repo delete KiwoomAX/x --yes') -match 'branch'))
+    Assert 'force reason names release_AX' ((Invoke-GuardReason $guardRepos['tool'] 'git push --force origin feat') -match 'release_AX')
+    $m = [regex]::Match($h, 'PRE_PUSH_HISTORY_REASON = "([^"]+)"')
+    Assert 'pre-push reason found and does not name master' ($m.Success -and -not $m.Groups[1].Value.Contains('master'))
+    Assert 'AX team contact only in the allowed reasons' (-not ([regex]::Matches($g + $h, '"[^"]*AX팀에 문의[^"]*"') | Where-Object { $_.Value -notmatch 'main|release_AX|코드 저장소' }))
+    Assert 'history_guard has no unused HISTORY_REASON' (-not ($h -match '(?m)^HISTORY_REASON'))
     Assert 'tool: allow graphql -f query=@ text (raw field is not a file)' (-not (Invoke-GuardReason $tool "gh api graphql -f query='@x query { viewer { login } }'"))
 } finally {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }

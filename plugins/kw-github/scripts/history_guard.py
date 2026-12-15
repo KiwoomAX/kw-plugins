@@ -9,14 +9,13 @@ from pathlib import Path
 
 import gitcmd
 
-HISTORY_REASON = "이전 기록을 지우는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
 # (fetch first) 는 저장 스크립트가 원격 변경을 알아보는 기존 판별 문구다.
 FETCH_FIRST_REASON = "GitHub 에 PC 에 없는 commit 이 있습니다 (fetch first). 최신 내용을 받은 뒤 다시 올려 주세요."
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 TAG_REASON = "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요."
 # 이 훅은 main·release_AX 만 지킨다. master 는 main 으로 옮긴 뒤 저장 스크립트가 지우므로 적지 않는다.
 PRE_PUSH_HISTORY_REASON = "main·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요."
-INSTALL_FAILED_NOTE = "이 레포에는 기록 삭제 차단을 설치하지 못했습니다. AX팀에 문의해 주세요."
+INSTALL_FAILED_NOTE = "이 코드 저장소에는 main·release_AX 의 기록 삭제 차단을 설치하지 못했습니다. AX팀에 문의해 주세요."
 HOOK_MARK = b"# kw-github pre-push"
 ORIGINAL_NAME = "pre-push.kw-original"
 
