@@ -684,7 +684,14 @@ try {
                      'git push origin --delete main # cleanup after --dry-run check') {
         Assert "tool: a comment does not hide '$cmd'" ((Invoke-GuardReason $guardRepos['tool'] $cmd) -match 'release_AX')
     }
-    Assert 'tool: a comment does not cancel --no-verify' ((Invoke-GuardReason $guardRepos['tool'] 'git push --no-verify origin feat/x # then --verify later') -ceq ($GuardFixedText + 'git push origin feat/x # then --verify later'))
+    # 주석을 지운 읽기와 지우지 않은 읽기의 고친 명령이 다르면 고치지 않고 이유로 거부한다(재검토 지적 2026-12-16).
+    Assert 'tool: a comment does not cancel --no-verify' ((Invoke-GuardReason $guardRepos['tool'] 'git push --no-verify origin feat/x # then --verify later') -match '--no-verify push')
+    # 이스케이프한 따옴표·공백 뒤의 # 은 셸이 주석으로 읽지 않을 수 있다. 어느 쪽으로 읽어도 거부하면 거부한다.
+    foreach ($cmd in 'gh pr merge 6 --subject "Merge \"feat #3\"" --delete-branch', 'git push -o "a\" # " --force origin main',
+                     'git push -o "x \"y #z\"" --delete origin main', 'git push -o a\ #b --delete origin main') {
+        Assert "tool: refuse escaped-quote comment '$cmd'" (Invoke-GuardReason $guardRepos['tool'] $cmd)
+    }
+    Assert 'tool: a plain comment still passes' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat/x # note'))
     Assert 'tool: # inside a word is not a comment' (-not (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat#1'))
     Assert 'tool: words after feat#1 are still read' (Invoke-GuardReason $guardRepos['tool'] 'git push origin feat#1 --no-verify')
     Assert 'tool: # inside quotes is not a comment' (Invoke-GuardReason $guardRepos['tool'] "git push origin 'a #b' --no-verify")

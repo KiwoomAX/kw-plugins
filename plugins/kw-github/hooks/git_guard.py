@@ -8,7 +8,8 @@ main·master·release_AX 의 이전 commit 기록을 지우는 push 와 그 bran
 글자로 알 수 없는 삭제(--mirror, --prune, HEAD, refs/heads/ 가 아닌 refs/ 를 붙인 이름)는 origin 이 회사 GitHub(KiwoomAX)인 모든
 레포에서 거부한다. 기록 삭제·강제 push 거부와 아래의 고쳐서 실행하기는 origin 이 회사 GitHub 가 아니어도 저장 전용
 레포(기능 레포와 지원 구조의 공유 대시보드 레포)에 적용한다. --dry-run 은 통과하지만, --no-verify 가 함께 있으면 거부한다.
-셸 주석(따옴표 밖에서 단어 첫 글자로 나온 # 부터 그 줄 끝까지)은 실행되지 않으므로 읽지 않는다.
+셸 주석(따옴표 밖에서 단어 첫 글자로 나온 # 부터 그 줄 끝까지)은 지운 읽기와 지우지 않은 읽기로 모두 판정해, 하나라도
+거부하면 거부한다. 두 읽기의 고친 명령이 다르면 고치지 않고 거부 이유를 알린다.
 그 밖의 branch 의 삭제와 덮어쓰기는 원래 명령을 거부하되, 이유에 고친 명령 전체를 적는다(사용자 결정 2026-12-15: 꼭 지킬
 것만 막는다. 2026-11-10·11-12 결정을 대체한다. spec 2026-12-15 「고쳐서 실행」). 클로드가 그 고친 명령으로 다시 실행한다. 훅은 허용(allow)·확인(ask) 결정이나 바꾼 도구 입력을 내지 않으므로 다시 실행한 명령도
 사용자의 권한 설정을 그대로 거친다(Task 1 결론 방식 B). 고친 명령은 다시 판정해 통과할 때만 안내하고, 거부되면 그 이유를
@@ -120,6 +121,25 @@ GH_PR_VALUE_OPTS = {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "
                     "--match-head-commit", "-A", "--author-email"}
 
 
+# 주석을 지우고 읽는가. judge 와 rewrite 는 두 방식으로 모두 읽는다. 셸이 어디까지를 주석으로 보는지는 이스케이프한 따옴표
+# (\"·`")와 공백 때문에 이 훅이 정확히 알 수 없다. 두 판정이 다르면 거부 쪽을 따른다(spec 「판정이 모호하면 위험한 쪽으로
+# 읽는다」, 재검토 지적 2026-12-16).
+_READ_COMMENTS = [True]
+
+
+def _both_readings(function, *args):
+    """function 을 주석을 지운 읽기와 지우지 않은 읽기로 한 번씩 실행해 (지운 결과, 지우지 않은 결과) 를 돌려준다."""
+    results = []
+    for blank in (True, False):
+        before = _READ_COMMENTS[0]
+        _READ_COMMENTS[0] = blank
+        try:
+            results.append(function(*args))
+        finally:
+            _READ_COMMENTS[0] = before
+    return tuple(results)
+
+
 def _blank_comments(command):
     """셸 주석을 같은 길이의 공백으로 바꾼다. 글자 위치는 그대로다.
 
@@ -127,6 +147,8 @@ def _blank_comments(command):
     읽으면 주석 안의 --dry-run 이나 --verify 때문에 거부할 push 가 통과한다(최종 검토 Important 1). 단어 중간의 #(feat#1)과
     따옴표 안의 # 은 그대로 둔다. 따옴표가 닫히지 않으면 그 뒤는 바꾸지 않는다.
     """
+    if not _READ_COMMENTS[0]:
+        return command
     chars, index, size, word_start = list(command), 0, len(command), True
     while index < size:
         char = command[index]
@@ -1091,7 +1113,15 @@ def _quote(word):
 
 
 def rewrite(command, cwd):
-    """spec 「고쳐서 실행」 표대로 고친 명령을 만든다.
+    """주석을 지운 읽기와 지우지 않은 읽기로 고친 명령을 만든다. 두 결과가 같을 때만 그 결과를 돌려주고, 다르면
+    (None, None) 이다. 그때 _rewritten 은 judge 의 거부 이유를 낸다. 고친 명령은 _rewrite_once 안에서 judge 로
+    다시 판정하므로 두 읽기에서 모두 통과한 명령만 안내한다."""
+    blanked, raw = _both_readings(_rewrite_once, command, cwd)
+    return blanked if blanked == raw else (None, None)
+
+
+def _rewrite_once(command, cwd):
+    """spec 「고쳐서 실행」 표대로 고친 명령을 만든다. 주석은 _READ_COMMENTS 대로 읽는다.
 
     고칠 명령이면 (고친 명령 전체 글자, None), 고칠 수 없는 이은 명령·치환이 든 명령이면 (None, 고칠 방법을 적은 안내),
     고친 명령이 다시 판정에서 거부되면 (None, 그 거부 이유), 고칠 것이 없으면 (None, None) 이다. 고칠 때는 원래 명령
@@ -1203,7 +1233,16 @@ def _mark_session(payload):
 
 
 def judge(command, cwd):
-    """명령을 판정해 거부 이유를, 통과시키면 None 을 돌려준다. 판단하지 못하면 예외를 낸다(main 이 거부로 바꾼다)."""
+    """명령을 판정해 거부 이유를, 통과시키면 None 을 돌려준다. 판단하지 못하면 예외를 낸다(main 이 거부로 바꾼다).
+
+    주석을 지운 읽기와 지우지 않은 읽기 중 하나라도 거부하면 거부한다. 지운 읽기의 이유를 먼저 쓴다.
+    """
+    blanked, raw = _both_readings(_judge_once, command, cwd)
+    return blanked or raw
+
+
+def _judge_once(command, cwd):
+    """judge 의 한 읽기다. 주석은 _READ_COMMENTS 대로 읽는다."""
     anywhere = anywhere_reason(command)
     if anywhere:
         return anywhere
