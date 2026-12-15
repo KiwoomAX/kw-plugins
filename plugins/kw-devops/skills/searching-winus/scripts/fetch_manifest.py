@@ -37,7 +37,8 @@ from pathlib import Path
 
 GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "https://192.7.4.221/dbgateway")
 # DBGateway 를 받는 AX2 서버의 인증서. 사내 서버가 스스로 발급한 공개 인증서라 PC 가 기본으로 믿지 않으므로,
-# 기본 신뢰 목록에 이 인증서를 더해 https 주소를 확인한다. 코드 예시(SKILL.md)도 같은 값을 쓴다.
+# 기본 신뢰 목록에 이 인증서를 추가해 https 주소를 확인한다. 코드 예시(SKILL.md)도 같은 값을 쓴다.
+# 유효기간은 2027-12-04 까지다. 서버 인증서를 갱신하면 이 값도 교체해야 조회가 계속된다.
 AX2_CA = """\
 -----BEGIN CERTIFICATE-----
 MIIDYzCCAkugAwIBAgIUZ/qbjN7nK4EfvlHisekMd+zOnfEwDQYJKoZIhvcNAQEL
