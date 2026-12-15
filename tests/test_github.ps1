@@ -714,6 +714,48 @@ try {
     foreach ($d in $guardRepos.Values) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+Write-Host '--- pre-push hook ---'
+# 임시 bare 원격과 clone 을 만들고 훅을 설치한다. 원격에는 main, master, release_AX, feat/x, feat/y 와 태그 v1 이 있고,
+# feat/y 끝에는 다른 이메일로 만든 commit 이 하나 더 있다.
+function New-PrePushRepo {
+    $root = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-prepush-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $remote = Join-Path $root 'remote.git'; $seed = Join-Path $root 'seed'; $clone = Join-Path $root 'clone'
+    New-Item -ItemType Directory -Path $root, $seed | Out-Null
+    $null = Invoke-Git $root @('init', '-q', '--bare', '-b', 'main', $remote)
+    $null = Invoke-Git $seed @('init', '-q', '-b', 'main')
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $seed (@('config') + $kv) }
+    $null = Invoke-Git $seed @('commit', '-q', '--allow-empty', '-m', 'one')
+    $null = Invoke-Git $seed @('commit', '-q', '--allow-empty', '-m', 'two')
+    foreach ($b in 'master', 'release_AX', 'feat/x', 'feat/y') { $null = Invoke-Git $seed @('branch', $b) }
+    $null = Invoke-Git $seed @('tag', 'v1')
+    $null = Invoke-Git $seed @('switch', '-q', 'feat/y')
+    $null = Invoke-Git $seed @('-c', 'user.email=other@example.com', 'commit', '-q', '--allow-empty', '-m', 'by another person')
+    $null = Invoke-Git $seed @('push', '-q', $remote, 'main', 'master', 'release_AX', 'feat/x', 'feat/y', 'v1')
+    $null = Invoke-Git $root @('clone', '-q', $remote, $clone)
+    foreach ($kv in @(@('user.email', 't@example.com'), @('user.name', 't'), @('core.autocrlf', 'false'))) { $null = Invoke-Git $clone (@('config') + $kv) }
+    $null = Invoke-Py @('-c', "import sys; sys.path.insert(0, r'$Scripts'); import history_guard; history_guard.install(r'$clone')")
+    return @{ Root = $root; Remote = $remote; Repo = $clone }
+}
+$pp = $null
+try {
+    $pp = New-PrePushRepo
+    Assert 'pre-push: the hook is installed' ((Read-TextOrEmpty (Join-Path $pp.Repo '.git/hooks/pre-push')).Contains('kw-github pre-push'))
+    function Test-Push([string[]]$a) { git -C $pp.Repo push @a 2>&1 | Out-Null; return $LASTEXITCODE -eq 0 }
+    Assert 'pre-push: refuse deleting main'    (-not (Test-Push @('origin', '--delete', 'main')))
+    Assert 'pre-push: refuse deleting release_AX' (-not (Test-Push @('origin', '--delete', 'release_AX')))
+    Assert 'pre-push: refuse deleting a tag'   (-not (Test-Push @('origin', '--delete', 'refs/tags/v1')))
+    Assert 'pre-push: refuse overwriting a tag' (-not (Test-Push @('--force', 'origin', 'HEAD~1:refs/tags/v1')))
+    Assert 'pre-push: refuse overwriting main' (-not (Test-Push @('--force', 'origin', 'HEAD~1:main')))
+    Assert 'pre-push: refuse overwriting release_AX' (-not (Test-Push @('--force', 'origin', 'HEAD~1:release_AX')))
+    Assert 'pre-push: refuse overwriting another person''s commit' (-not (Test-Push @('--force', 'origin', 'main:feat/y')))
+    Assert 'pre-push: delete a work branch'   (Test-Push @('origin', '--delete', 'feat/x'))
+    Invoke-Py @('-c', "import sys; sys.path.insert(0, r'$Scripts'); import main_branch; main_branch._delete_old(r'$($pp.Repo)', 'master', None)") | Out-Null
+    Assert 'pre-push: save script deletes remote master' (-not (Invoke-Git $pp.Remote @('branch', '--list', 'master')).Trim())
+    Assert 'no branch-delete environment variable left' (-not (Select-String -Path (Join-Path $PluginDir 'scripts/*.py') -Pattern 'KW_GITHUB_BRANCH_DELETE|DELETE_ENV'))
+} finally {
+    if ($pp) { Remove-Item -LiteralPath $pp.Root -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 Write-Host '--- review page ---'
 # review-page 는 올릴 commit 마다 쉬운 문장을 받아 검토 화면을 코드 저장소 밖에 만든다(spec 2026-12-01).
 $work6   = Join-Path ([IO.Path]::GetTempPath()) ("kwgh-rp-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
