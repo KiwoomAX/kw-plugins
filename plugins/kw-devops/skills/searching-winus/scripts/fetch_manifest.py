@@ -23,6 +23,7 @@ import http.client
 import json
 import os
 import sqlite3
+import ssl
 import sys
 import tempfile
 import time
@@ -34,9 +35,35 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
+GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "https://192.7.4.221/dbgateway")
+# DBGateway 를 받는 AX2 서버의 인증서. 사내 서버가 스스로 발급한 공개 인증서라 PC 가 기본으로 믿지 않으므로,
+# 기본 신뢰 목록에 이 인증서를 추가해 https 주소를 확인한다. 코드 예시(SKILL.md)도 같은 값을 쓴다.
+# 유효기간은 발급 뒤 1년이다(인증서의 notAfter). 서버 인증서를 갱신하면 이 값도 교체해야 조회가 계속된다.
+AX2_CA = """\
+-----BEGIN CERTIFICATE-----
+MIIDYzCCAkugAwIBAgIUZ/qbjN7nK4EfvlHisekMd+zOnfEwDQYJKoZIhvcNAQEL
+BQAwHDEaMBgGA1UEAwwRYWkyLmt3YW0uaW50ZXJuYWwwHhcNMjYxMjA0MDUwMjAw
+WhcNMjcxMjA0MDUwMjAwWjAcMRowGAYDVQQDDBFhaTIua3dhbS5pbnRlcm5hbDCC
+ASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAPGqS9jzkCbB5rodZicBaQrB
+BI29GsKZrHoNZo2rsrE8hUFUpHalPOOKgGnq9F2HPk0p0nV091fDJoyehTVaN0eR
+ZPaSNH5knqH4CTKCjqy6NOnh0kzNt+YvhZWBwXdpqeO82wii/klv6Fd5+zDMqYOA
+L/Zc2yAVaLtqUTEZhP3vDfYQVZUZ8xI+AWHWxMQ1juQYEm1ANPMVTNSL7Cq5tMV1
+660BfqLt/1KcbgHJ4CmNPddRn7KcCdKAXbGDGmJC+dDHxzBUFrXyPo65Zu7drr+r
+iddkdwjCBJQmUpMaj3DjR8EVoBRY8p4zBwlo9DEUkW392LBqFO5nnYeNVPq8O60C
+AwEAAaOBnDCBmTAdBgNVHQ4EFgQUnt7K1CV0EOaEfszDo4vcxbfF73MwHwYDVR0j
+BBgwFoAUnt7K1CV0EOaEfszDo4vcxbfF73MwDwYDVR0TAQH/BAUwAwEB/zBGBgNV
+HREEPzA9ghFhaTIua3dhbS5pbnRlcm5hbIIVYWkyLmtpd29vbWFtLmludGVybmFs
+ggtheDItZ2F0ZXdheYcEwAcE3TANBgkqhkiG9w0BAQsFAAOCAQEAa1K7ha/fPK0v
+DYblhfgE/BxziT6eLpkMo8ITY8gzWRS2HGqvpI5A1c11EpRYyRn6IOJrcK89GvlP
++t9+gHgeouVvTYNMnGj8MK5QYfcUbWcTXqSsrmnFpAT3sYiJHWQfF0mOEgD73N5X
+H/GBSOjU69lf8uwf2KITIQ2y9xsC5mSqt6dTEMkUlH6zeHOahVNhLYU8gV+Ewfck
+9KxVF1cEQYsLM3AYRuNN6Pvfj6zHlTcTrVgHsIMENlQSUkNjbwmwIWlSocDCN5PB
+26qGMGmUl29YxPOJvS7F+3u+RGASj7/sPRZJTZO9kj5GBfuTeEQTBW2PrlBvdVhV
+QZ37VLoseg==
+-----END CERTIFICATE-----
+"""
 KEY_ENV = "KIWOOM_ACCESS_KEY"
-KEY_PAGE = "http://192.7.9.45/ax/access-key"
+KEY_PAGE = "https://115.71.30.60/ax/access-key"
 # 발급 · 등록 순서. managing-sandbox 도 이 종료 문구를 쓰므로 어느 스킬의 문서인지 경로로 알린다.
 KEY_STEPS = Path(__file__).resolve().parent.parent / "access-key.md"
 # 모든 쿼리의 상세를 한 번에 주는 전체 매니페스트다(Kiwoom-DBgateway ADR-0083).
@@ -64,7 +91,9 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-OPENER = urllib.request.build_opener(SameHostRedirect)
+TLS = ssl.create_default_context()
+TLS.load_verify_locations(cadata=AX2_CA)
+OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=TLS), SameHostRedirect)
 CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 DB = CONFIG_DIR / "cache" / "searching-winus" / "manifest.db"
 # 이전 버전이 남긴 복사본. 보이는 대로 지운다.
