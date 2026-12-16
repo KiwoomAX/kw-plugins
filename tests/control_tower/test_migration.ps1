@@ -257,6 +257,47 @@ Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-devops') -Re
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check 'kw-devops 기록은 있으나 설치 폴더가 없는 PC: kw-data 를 설치하지 않고 suggestedDone 에 적는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and -not (Has $r $data) -and ($r.SuggestedDone -contains $data) }
 
+Write-Host '(10) 비활성화 재시도(followsOff): 목록 밖 ID, 이미 비활성화, 설치 기록 판정'
+# 모든 PC 의 suggestedDone 은 kw-devops 하나이고, 상태 파일에 followsOff 줄을 덧붙여 지난 동기화가 비활성화에 실패한 PC 를 만든다.
+function Add-StateLine($Pc, [string]$Line) { [System.IO.File]::AppendAllLines((Join-Path $Pc.Config 'kw-control-tower.state'), [string[]]@($Line), $script:FakePcU8) }
+function OffList($R) { @("$($R.State['followsOff'])" -split ';' | Where-Object { $_ }) }
+$m = New-TestManifest -Suggested @($follows)
+
+$dir = Join-Path $tmp 'off-not-listed'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+Add-StateLine $pc 'followsOff=x@y'
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2'
+Check 'followsOff=x@y(권장 목록에 없음): 동기화 단계 2 뒤 followsOff 에서 x@y 가 사라진다' { (OffList $r) -notcontains 'x@y' }
+
+$dir = Join-Path $tmp 'off-update-only'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($data) -SuggestedDone @($devops)
+Add-StateLine $pc "followsOff=x@y;$data"
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3' -UpdateOnly
+Check '-UpdateOnly 동기화는 followsOff 를 줄이지 않는다(x@y 와 kw-data 가 남는다)' { ((OffList $r) -contains 'x@y') -and ((OffList $r) -contains $data) }
+
+$dir = Join-Path $tmp 'off-already-disabled'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($data) -Disabled @($data) -SuggestedDone @($devops)
+Add-StateLine $pc "followsOff=$data"
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
+Check '사용자가 이미 kw-data 를 비활성화한 PC: claude plugin disable 을 호출하지 않고 kw-data 는 비활성화(false) 그대로다' { -not (Called $r "^plugin disable ") -and ($r.Enabled.$data -eq $false) }
+Check '사용자가 이미 kw-data 를 비활성화한 PC: suggestedDone 에 kw-data 를 적고 followsOff 에서 지운다' { ($r.SuggestedDone -contains $data) -and ((OffList $r) -notcontains $data) }
+
+$dir = Join-Path $tmp 'off-no-ip-file'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+Remove-Item -LiteralPath (Join-Path $pc.Plugins 'installed_plugins.json') -Force
+Add-StateLine $pc "followsOff=$data"
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
+Check '설치 기록 파일이 없는 PC 의 followsOff=kw-data: 제거한 것으로 판정하지 않는다(suggestedDone 에 적지 않고 followsOff 에 남긴다)' { ($r.SuggestedDone -notcontains $data) -and ((OffList $r) -contains $data) }
+Check '설치 기록 파일이 없는 PC 의 followsOff=kw-data: kw-data 를 설치하지 않는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") }
+
+$dir = Join-Path $tmp 'off-folder-gone'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($data) -SuggestedDone @($devops)
+Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-data') -Recurse -Force
+Add-StateLine $pc "followsOff=$data"
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
+Check 'kw-data 설치 기록은 있으나 설치 폴더가 없는 PC: 제거한 것으로 보고 disable 을 호출하지 않는다' { -not (Called $r "^plugin disable ") }
+Check 'kw-data 설치 기록은 있으나 설치 폴더가 없는 PC: suggestedDone 에 kw-data 를 적고 followsOff 에서 지운다' { ($r.SuggestedDone -contains $data) -and ((OffList $r) -notcontains $data) }
+
 Write-Host '(9) 세션 점검 훅: 목록과 다른 곳이 없어도 followsOff 가 있으면 동기화 단계 2 를 호출한다'
 # 목록과 다른 곳이 하나도 없는 PC 를 만든다. 필수(kw-build)는 설치·활성, 폐기 없음, 사내 지침 복사본과 CLAUDE.md 블록 일치,
 # 자동 업데이트 2곳 활성, 라이브러리 목록 확인값 일치, 최근 업데이트 시각, outputStyle·model 있음, PATH 에 node 없음.
@@ -304,6 +345,14 @@ if ($null -ne $pyUtf8) {
         (-not $h1.State['followsOff']) -and ($h1.SuggestedDone -contains $data)
     }
     Check 'followsOff=kw-data 만 있는 PC: 훅이 네트워크 확인(curl·git)을 시도하지 않는다' { $h1.CurlCalls.Count -eq 0 }
+
+    # 권장 목록에 없는 ID 가 followsOff 에 남으면 훅이 세션마다 동기화를 호출하게 된다. 동기화 단계 2 가 지운 뒤에는 호출하지 않아야 한다.
+    $q = New-QuietPc 'hook-off-not-listed' @('followsOff=x@y')
+    $s = Invoke-FakePcSync -Pc $q.Pc -PluginRoot $q.Ct -Steps '2'
+    $h2 = Invoke-FakePcSessionCheck -Pc $q.Pc -PluginRoot $q.Ct
+    Check 'followsOff=x@y(목록 밖)인 PC: 동기화 단계 2 뒤 followsOff 가 비고, 다음 세션 점검 훅이 동기화를 호출하지 않는다(가짜 claude 호출·동기화 기록 없음)' {
+        (-not $s.State['followsOff']) -and ($h2.ExitCode -eq 0) -and -not $h2.Error -and ($h2.Calls.Count -eq 0) -and -not $h2.SyncLog
+    }
     # 실행 시간은 이 단위의 완료 기준이 아니다(단위 7a 에서 측정한다). 기록만 남긴다.
     Write-Host "  참고 훅 프로그램 전체 실행 시간: followsOff 없음 $($h0.ElapsedMs)ms, followsOff 있음 $($h1.ElapsedMs)ms. 훅 자체 시간 기록(200ms 초과 때만): [$("$($h0.Slow)".Trim())] / [$("$($h1.Slow)".Trim())]"
 }

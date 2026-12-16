@@ -286,11 +286,13 @@ function Invoke-FakePcSessionCheck {
 function Invoke-FakePcSync {
     # 가짜 PC 환경으로 동기화를 별도 프로그램에서 실행하고 결과를 돌려준다. 이 검사 프로그램의 환경 변수는 바꾸지 않는다.
     # 세션 점검 훅이 넘기는 KWCT_REMOTE_HEAD 는 비워 GitHub 확인을 하지 않게 한다.
-    param([Parameter(Mandatory)]$Pc, [Parameter(Mandatory)][string]$PluginRoot, [string]$Steps = '2,3', [switch]$Brief, [string]$Fail = '', [int]$TimeoutSeconds = 120)
+    # -UpdateOnly 는 세션 점검 훅이 백그라운드에서 업데이트만 확인할 때 동기화에 넘기는 값과 같다.
+    param([Parameter(Mandatory)]$Pc, [Parameter(Mandatory)][string]$PluginRoot, [string]$Steps = '2,3', [switch]$Brief, [switch]$UpdateOnly, [string]$Fail = '', [int]$TimeoutSeconds = 120)
     if (Test-Path -LiteralPath $Pc.CallLog) { Remove-Item -LiteralPath $Pc.CallLog }
     $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
     foreach ($a in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PluginRoot 'scripts\sync.ps1'), '-Steps', $Steps)) { $psi.ArgumentList.Add($a) }
     if ($Brief) { $psi.ArgumentList.Add('-Brief') }
+    if ($UpdateOnly) { $psi.ArgumentList.Add('-UpdateOnly') }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = $script:FakePcU8; $psi.StandardErrorEncoding = $script:FakePcU8
