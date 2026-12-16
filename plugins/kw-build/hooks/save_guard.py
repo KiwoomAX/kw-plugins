@@ -203,20 +203,79 @@ def _heredoc_word(command, index):
     return "".join(value), quoted, index
 
 
+# heredoc 본문을 명령으로 실행하는 셸이다. 경로와 .exe 를 뗀 이름으로 비교한다.
+HEREDOC_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell"}
+# 뒤의 명령을 실행하거나 표준 입력을 명령으로 읽을 수 있는 앞 명령이다. 받는 명령을 확정할 수 없어 본문을 명령으로 읽는다.
+HEREDOC_WRAPPERS = {"env", "sudo", "doas", "exec", "command", "builtin", "time", "nohup", "nice", "timeout", "stdbuf",
+                    "xargs", "eval", "source", "."}
+REDIRECTION = re.compile(r"^\d*(<<<|<<-?|<>|>>|>\||<&|>&|&>>|&>|<|>)")
+
+
+def _runs_input(text):
+    """파이프 한 칸의 명령 글자가 표준 입력을 명령으로 실행할 수 있는가. 받는 명령을 확정할 수 없으면 참이다."""
+    try:
+        words = shlex.split(text, posix=True)
+    except ValueError:
+        return True
+    index = 0
+    while index < len(words):
+        word = words[index]
+        match = REDIRECTION.match(word)
+        if match:
+            index += 1 if match.end() < len(word) else 2
+            continue
+        if ASSIGNMENT.match(word):
+            index += 1
+            continue
+        break
+    if index >= len(words):
+        return True
+    program = words[index]
+    if "$" in program or "`" in program:
+        return True
+    name = re.split(r"[\\/]", program.lstrip("({!"))[-1].lower()
+    name = name[:-4] if name.endswith(".exe") else name
+    return name in HEREDOC_SHELLS or name in HEREDOC_WRAPPERS
+
+
+def _heredoc_runs(command, pieces, number):
+    """number 번째 명령 칸이 연 heredoc 의 본문을 셸이 실행할 수 있는가.
+
+    받는 명령과, 그 뒤로 파이프(|·|&)로 이어진 명령을 본다. 그 중 하나라도 셸이거나 확정할 수 없으면 참이다. 줄 끝이 파이프나
+    && 로 끝나 다음 명령이 본문 뒤에 오면 확정할 수 없어 참이다.
+    """
+    while number < len(pieces):
+        start, end, separator = pieces[number]
+        if _runs_input(command[start:end]):
+            return True
+        if separator not in ("|", "|&"):
+            return False
+        number += 1
+    return True
+
+
 def _blank_heredocs(command):
     """Bash heredoc(<<EOF, <<'EOF', <<-EOF) 본문과 끝 표시 줄을 같은 길이의 공백으로 바꾼다. 줄바꿈과 글자 위치는 그대로다.
 
     본문은 명령의 입력 글자라 실행되지 않는다. heredoc 을 여는 줄과 끝 표시 줄 뒤의 명령은 그대로 판정한다. 따옴표·주석 안의
     << 는 heredoc 으로 읽지 않는다. 끝 표시 줄이 없거나, 따옴표 없는 끝 표시의 본문에 $( 나 ` 가 있으면(터미널이 그 안의 명령을
-    실행한다) 본문을 바꾸지 않고 명령으로 읽는다(판정이 모호하면 위험한 쪽으로 읽는다).
+    실행한다) 본문을 바꾸지 않고 명령으로 읽는다(판정이 모호하면 위험한 쪽으로 읽는다). 받는 명령이 셸(bash -s, pwsh -Command -
+    포함)이거나 파이프 뒤에 셸이 오거나(cat <<EOF | bash), 받는 명령을 확정할 수 없거나, 여는 줄이 \\ 로 이어지면 본문을
+    명령으로 읽는다.
     """
     chars, index, size = list(command), 0, len(command)
     pending, word_start = [], True
+    # 이 줄의 명령 칸 (시작, 끝, 뒤의 구분 글자) 이다. heredoc 은 자기를 연 칸의 번호를 기억한다.
+    pieces, piece_start = [], 0
     while index < size:
         char = command[index]
         if char == "\n":
+            pieces.append((piece_start, index, None))
+            continued = command[:index].rstrip("\r").endswith("\\")
             index += 1
-            for delimiter, strip_tabs, quoted in pending:
+            for delimiter, strip_tabs, quoted, number in pending:
+                if continued or _heredoc_runs(command, pieces, number):
+                    break
                 end = _heredoc_end(command, index, delimiter, strip_tabs)
                 if end is None:
                     break
@@ -228,8 +287,21 @@ def _blank_heredocs(command):
                         chars[position] = " "
                 index = end
             pending, word_start = [], True
+            pieces, piece_start = [], index
             continue
-        if char.isspace() or char in SEPARATOR_CHARS:
+        if char in SEPARATOR_CHARS:
+            run_end = index
+            while run_end < size and command[run_end] in SEPARATOR_CHARS:
+                run_end += 1
+            # 2>&1, >&2, &>, >| 의 & 와 | 는 명령을 나누지 않는 넘겨주기 글자다.
+            redirect = (index > 0 and command[index - 1] in "<>") or command.startswith("&>", index)
+            if not redirect:
+                pieces.append((piece_start, index, command[index:run_end]))
+                piece_start = run_end
+            word_start = True
+            index = run_end
+            continue
+        if char.isspace():
             word_start = True
             index += 1
             continue
@@ -250,7 +322,7 @@ def _blank_heredocs(command):
             index += 1 if strip_tabs else 0
             delimiter, quoted, index = _heredoc_word(command, index)
             if delimiter:
-                pending.append((delimiter, strip_tabs, quoted))
+                pending.append((delimiter, strip_tabs, quoted, len(pieces)))
             word_start = True
             continue
         index += 1
