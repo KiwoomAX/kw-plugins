@@ -351,6 +351,49 @@ try {
         Assert "안내 「$sp」 를 샌드박스 인자 해석기에 넣으면 create 로 해석되고 --purpose 가 채워짐" ($pj -and $pj.parsed -and $pj.args.cmd -eq 'create' -and $pj.args.purpose) "결과: $($pj | ConvertTo-Json -Compress -Depth 4)"
     }
 
+    # ══ 5b. 엑셀 스킬 5·8단계가 kw-data 없이 실행됨(2026-12-17 단위 6b 판정 불합격 1회 처리) ══
+    # 설계 5.4 「kw-data 없이도 모든 단계」: 5·8단계는 searching-winus 스킬이 아니라 엑셀 스킬 안의 fetch_manifest.py 복사본으로 실행한다.
+    Write-Host '--- 엑셀 스킬 5·8단계 → fetch_manifest.py 복사본 ---'
+    $fmRel = 'copies/skills/searching-winus/scripts/fetch_manifest.py'
+    $fmPy = Join-Path $bxSkill $fmRel
+    Assert "엑셀 스킬 안에 fetch_manifest.py 복사본이 있음($fmRel)" (Test-Path -LiteralPath $fmPy)
+    Write-Host "    인자 해석기: $fmPy"
+    foreach ($st in @(@{ n = '5'; t = (Get-Section $bxText '5\.') }, @{ n = '8'; t = (Get-Section $bxText '8\.') })) {
+        $secT = Get-Lf $st.t
+        Assert "엑셀 스킬 $($st.n)단계가 복사본을 `${CLAUDE_SKILL_DIR}/$fmRel 로 실행함" ($secT.Contains('${CLAUDE_SKILL_DIR}/' + $fmRel))
+        # 명령은 줄 안 코드(`...`)나 코드 블록의 한 줄에 있다. 경로 뒤의 인자만 꺼내고 <...> 자리는 1 로 채운다(id·글자 인자 모두 받는 값).
+        $cmds = @(@([regex]::Matches($secT, '`([^`\n]*fetch_manifest\.py[^`\n]*)`') | ForEach-Object { $_.Groups[1].Value }) +
+                  @(Get-Fences $secT | ForEach-Object { $_ -split "`n" } | Where-Object { $_ -match 'fetch_manifest\.py' }) | Sort-Object -Unique)
+        Assert "엑셀 스킬 $($st.n)단계에 fetch_manifest.py 를 실행하는 명령이 있음($($cmds.Count)곳)" ($cmds.Count -gt 0)
+        foreach ($cmd in $(if (Test-Path -LiteralPath $fmPy) { $cmds } else { @() })) {
+            $tail = ([regex]::Match($cmd, 'fetch_manifest\.py"?\s*(.*)$')).Groups[1].Value
+            $tail = [regex]::Replace($tail, '<[^>]*>', '1')
+            $argv = @([regex]::Matches($tail, '"([^"]*)"|''([^'']*)''|(\S+)') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } elseif ($_.Groups[2].Success) { $_.Groups[2].Value } else { $_.Groups[3].Value } })
+            $d = New-RunDir 'manifest-parse'
+            $null = Invoke-Py (@((Join-Path $Helpers 'probe_misc.py'), 'manifest-parse', $fmPy, (Join-Path $d 'r.json')) + $argv)
+            $pj = Read-Json (Join-Path $d 'r.json')
+            Assert "$($st.n)단계 명령 「$cmd」 를 fetch_manifest.py 복사본의 인자 해석기에 넣으면 해석되고 자체 점검(--selfcheck)이 아님" (
+                $pj -and $pj.parsed -and -not $pj.args.selfcheck) "결과: $($pj | ConvertTo-Json -Compress -Depth 4)"
+        }
+        # searching-winus 를 말하는 문장은 「kw-data 가 있으면」 같은 선택 문구일 때만 허용한다(복사본 경로 안의 이름은 세지 않는다).
+        $plain = $secT.Replace($fmRel, '').Replace('copies/skills/searching-winus', '')
+        $bad = @(($plain -split '(?<=[.?!])\s+|\n') | Where-Object { $_ -match 'searching-winus' -and $_ -notmatch '있으면' })
+        Assert "엑셀 스킬 $($st.n)단계가 searching-winus 스킬로 하라고 하지 않음(「있으면」 선택 문구만 허용)$(if ($bad) { ': ' + ($bad -join ' / ') })" ($secT -ne '' -and $bad.Count -eq 0)
+    }
+    # 복사본 위치에서 자체 점검: 레지스트리에 값을 만들었다 지우는 _selfcheck_registry 는 빼고 실행한다(실제 사용자 환경을 바꾸므로).
+    $d = New-RunDir 'manifest-selfcheck'
+    $null = Invoke-Py @((Join-Path $Helpers 'probe_misc.py'), 'manifest-selfcheck', $fmPy, (Join-Path $d 'r.json'))
+    $sj = Read-Json (Join-Path $d 'r.json')
+    $copiesRoot = [IO.Path]::GetFullPath((Join-Path $bxSkill 'copies')).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $gwFile = if ($sj -and $sj.gateway_file) { [IO.Path]::GetFullPath([string]$sj.gateway_file) } else { '' }
+    Assert "fetch_manifest.py 복사본이 엑셀 스킬 안의 gateway.py 복사본을 불러옴(불러온 파일: $gwFile)" ($gwFile -and $gwFile.StartsWith($copiesRoot, [StringComparison]::OrdinalIgnoreCase))
+    $docs = if ($sj -and $sj.docs) { @($sj.docs.GetEnumerator()) } else { @() }
+    $missing = @($docs | Where-Object { -not $_.Value.is_file } | ForEach-Object { "$($_.Key)=$($_.Value.path)" })
+    Assert "fetch_manifest.py 복사본이 경로로 가리키는 문서(access-key.md 등 $($docs.Count)개)가 모두 있음$(if ($missing) { ': ' + ($missing -join ', ') })" (
+        $docs.Count -gt 0 -and $missing.Count -eq 0)
+    Assert "fetch_manifest.py 복사본 위치에서 자체 점검(--selfcheck, 레지스트리 점검 제외)이 이 PC 안의 가짜 서버로 통과$(if ($sj -and -not $sj.ok) { ': ' + $sj.error })" (
+        $sj -and $sj.ok -and @($sj.registry_writes).Count -eq 0) "$(if ($sj) { $sj.trace })"
+
     # ══ 6. D7: intake_common 의 임시 폴더 삭제 ══
     Write-Host '--- D7 임시 폴더 삭제(파이썬 3.12 미만·이상) ---'
     $bkdScripts = Join-Path (New-Skill 'building-kiwoom-dashboard') 'scripts'
@@ -442,6 +485,21 @@ try {
     $tokSha  = if ($tokBody) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($tokBody))).Replace('-', '').ToLower() } else { '' }
     $tplSha  = ([regex]::Match($dash, 'name="kw-tokens-sha256" content="([0-9a-f]{64})"')).Groups[1].Value
     Assert 'designing-kiwoom-frontend: tokens.css 와 대시보드 목업이 같은 토큰에서 나옴(sha256)' ($tplSha -and $tokSha -eq $tplSha)
+    # 2026-12-17: tokens.css 는 dashboard-template 셸 원본의 복사본이라 고치지 않는다(주석 한 줄도). b96e54f 의 kw-design 원본과 같아야 한다.
+    $tokRel = 'templates/tokens.css'
+    $tokNew = Join-Path $dsDir $tokRel
+    $tokOld = Join-Path (Old-Skill 'designing-kiwoom-frontend') $tokRel
+    $tokBytesSame = (Test-Path -LiteralPath $tokNew) -and (Test-Path -LiteralPath $tokOld) -and
+                    ([Convert]::ToBase64String([IO.File]::ReadAllBytes($tokNew)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($tokOld)))
+    $blobNew = if (Test-Path -LiteralPath $tokNew) { (& git -C $Repo hash-object -- $tokNew) } else { '' }
+    $blobOld = & git -C $Repo rev-parse "${Base}:$($Moves['designing-kiwoom-frontend'])/$tokRel"
+    Assert "designing-kiwoom-frontend: tokens.css 가 b96e54f 의 kw-design 원본과 바이트 단위로 같음(저장 내용 $blobNew, 원본 $blobOld)" ($tokBytesSame -and $blobNew -and $blobNew -eq $blobOld)
+    $oldDash = Read-Text (Join-Path (Old-Skill 'designing-kiwoom-frontend') 'templates/dashboard-mockup.html')
+    $oldTplSha = ([regex]::Match($oldDash, 'name="kw-tokens-sha256" content="([0-9a-f]{64})"')).Groups[1].Value
+    $oldTokBody = ((Get-Lf (Read-Text $tokOld)) -split "\*/`n", 2)[1]
+    $oldTokSha = if ($oldTokBody) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($oldTokBody))).Replace('-', '').ToLower() } else { '' }
+    Assert "designing-kiwoom-frontend: 대시보드 목업의 kw-tokens-sha256($tplSha)이 원본 tokens.css 의 해시($oldTokSha)·b96e54f 목업의 값($oldTplSha)과 같음" (
+        $tplSha -and $tplSha -eq $oldTokSha -and $tplSha -eq $oldTplSha)
     $feature = Get-Lf (Read-Text (Join-Path $dsDir 'templates/feature-mockup.html'))
     $featureOutside = @([regex]::Matches($feature, '(?:src|href)="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { -not ($_ -match '^(data:|#)') })
     Assert 'designing-kiwoom-frontend: 기능 목업이 doctype 으로 시작하고 파일 밖에서 불러오지 않으며 글꼴 파일을 넣지 않음' (($feature -match '^\s*<!doctype html>') -and $featureOutside.Count -eq 0 -and -not ($feature -match 'data:font/') -and -not ($dash -match 'data:font/'))
@@ -597,11 +655,17 @@ try {
     Assert 'explaining-code-flow: 문서에 「개발자용」·「바이브 코더」·vibe coder 가 없음' ($flowMd -ne '' -and -not ($flowMd -match '개발자용|바이브 코더|vibe coder'))
 
     # 사내망 단계의 외부망 안내(설계 5.4)
-    foreach ($c in @(@{ n = '엑셀 스킬 9단계(WINUS 재조회)'; t = (Get-Section $bxText '9\.') },
+    # 2026-12-17: 5단계(매니페스트 조회)·6단계(샌드박스 스키마 조회)·8단계(응답 받기)도 사내 서버에 접속한다.
+    foreach ($c in @(@{ n = '엑셀 스킬 5단계(등록 쿼리 찾기)'; t = (Get-Section $bxText '5\.') },
+                     @{ n = '엑셀 스킬 6단계(샌드박스 스키마 조회)'; t = (Get-Section $bxText '6\.') },
+                     @{ n = '엑셀 스킬 8단계(쿼리 응답 받기)'; t = (Get-Section $bxText '8\.') },
+                     @{ n = '엑셀 스킬 9단계(WINUS 재조회)'; t = (Get-Section $bxText '9\.') },
                      @{ n = '엑셀 스킬 11단계(샌드박스 저장)'; t = (Get-Section $bxText '11\.') },
                      @{ n = '배포 스킬 5단계(배포 확인)'; t = (Get-Section $depText '5\.') })) {
         Assert "$($c.n) 가 외부망 PC 에서는 사내망 PC 로 확인하라고 안내함" ($c.t -ne '' -and $c.t.Contains('외부망') -and $c.t.Contains('사내망'))
     }
+    $offnet = @(([regex]::Matches($bxText, '[^.\n]*(외부망[^.\n]*에서도[^.\n]*(만들|실행|할) 수 있|1\s*~\s*8\s*단계[^.\n]*외부망)[^.\n]*')) | ForEach-Object { $_.Value.Trim() })
+    Assert "엑셀 스킬 SKILL.md 에 「1~8단계의 파일은 외부망 PC 에서도 만들 수 있다」 같은 문장이 없음$(if ($offnet) { ': ' + ($offnet -join ' / ') })" ($bxText -ne '' -and $offnet.Count -eq 0)
 
     # ══ 11. 이전 플러그인·사내 자원·작업 공간 ══
     Write-Host '--- 이전 플러그인 폴더·사내 자원·작업 공간 ---'

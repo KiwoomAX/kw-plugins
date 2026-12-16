@@ -6,6 +6,8 @@
     python probe_misc.py analyzer <building-dashboard-from-excel scripts 폴더> <엑셀> <결과.json>
     python probe_misc.py offline <스크립트.py> [인자...]
     python probe_misc.py imports <building-dashboard-from-excel scripts 폴더> <결과.json>
+    python probe_misc.py manifest-parse <fetch_manifest.py> <결과.json> <인자...>
+    python probe_misc.py manifest-selfcheck <fetch_manifest.py> <결과.json>
 
 - rmtree: intake_common.run_checks 가 만든 임시 폴더(읽기 전용 파일 포함)를 지우는지 실행한다. old 는 파이썬 3.12 미만을
   흉내 낸다(sys.version_info 를 3.11.9 로 두고, shutil.rmtree 가 onexc 인자를 받으면 3.11 과 같은 TypeError 를 낸다).
@@ -177,6 +179,95 @@ def cmd_imports(scripts, out):
     write(out, result)
 
 
+def load_manifest(script):
+    """fetch_manifest.py 를 그 위치에서 모듈로 불러온다. 레지스트리에 쓰는 함수는 기록하고 오류로 바꾼다."""
+    import importlib.util
+
+    writes = []
+    if sys.platform == "win32":
+        import winreg
+
+        def denied(name):
+            def call(*a, **k):
+                writes.append(name)
+                raise OSError("kw-build 검사: 레지스트리 쓰기 차단")
+            return call
+
+        for name in ("SetValueEx", "SetValue", "DeleteValue", "DeleteKey", "CreateKey", "CreateKeyEx"):
+            setattr(winreg, name, denied(name))
+    script = os.path.abspath(script)
+    spec = importlib.util.spec_from_file_location("fetch_manifest_under_test", script)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod, writes
+
+
+def cmd_manifest_parse(script, out, argv):
+    """fetch_manifest.parser() 에 인자를 넣어 해석만 한다(요청을 보내지 않는다)."""
+    import contextlib
+    import io
+
+    result = {"argv": argv}
+    err = io.StringIO()
+    try:
+        mod, _ = load_manifest(script)
+        with contextlib.redirect_stderr(err):
+            ns = mod.parser().parse_args(argv)
+        result["parsed"] = True
+        result["args"] = {k: v for k, v in vars(ns).items() if isinstance(v, (str, int, bool, type(None), list))}
+    except SystemExit as e:
+        result["parsed"] = False
+        result["exit"] = e.code
+        result["stderr"] = err.getvalue()[-500:]
+    except BaseException as e:  # noqa: BLE001
+        result["parsed"] = False
+        result["error"] = f"{type(e).__name__}: {e}"
+    write(out, result)
+
+
+def cmd_manifest_selfcheck(script, out):
+    """fetch_manifest.py 의 자체 점검(--selfcheck)을 그 위치에서 실행한다.
+
+    실제 레지스트리(HKCU\\Environment)에 값을 만들었다 지우는 _selfcheck_registry 만 빼고 실행한다.
+    나머지 점검은 스크립트의 _isolated() 가 설정 폴더·접근 키·브라우저를 임시 값으로 바꾸고 이 PC 안의 가짜 서버만 쓴다.
+    """
+    import faulthandler
+    import traceback
+
+    import gc
+    import tempfile
+
+    faulthandler.dump_traceback_later(180, exit=True)
+    # 원본 _isolated() 는 임시 폴더를 rmtree(ignore_errors=True) 로 지우는데, Windows 에서는 아직 열린 sqlite 파일 때문에
+    # manifest.db 가 남는다(원본 스크립트의 동작). 검사 임시 폴더를 어지럽히지 않게 이 실행만의 폴더를 쓰고 끝에 지운다.
+    own = tempfile.mkdtemp(prefix="manifest-selfcheck-")
+    tempfile.tempdir = own
+    result = {}
+    try:
+        mod, writes = load_manifest(script)
+        result["gateway_file"] = getattr(sys.modules.get("gateway"), "__file__", None)
+        from pathlib import Path
+
+        docs = {k: str(v) for k, v in vars(mod).items() if isinstance(v, Path) and v.suffix == ".md"}
+        result["docs"] = {k: {"path": v, "is_file": os.path.isfile(v)} for k, v in docs.items()}
+        skipped = []
+        mod._selfcheck_registry = lambda: skipped.append("_selfcheck_registry")
+        mod._selfcheck()
+        result["ok"] = True
+        result["skipped"] = skipped
+        result["registry_writes"] = writes
+    except BaseException as e:  # noqa: BLE001
+        result["ok"] = False
+        result["error"] = f"{type(e).__name__}: {e}"
+        result["trace"] = traceback.format_exc()[-1500:]
+    tempfile.tempdir = None
+    gc.collect()
+    result["left_by_selfcheck"] = sorted(os.path.relpath(os.path.join(r, f), own) for r, _, fs in os.walk(own) for f in fs)
+    shutil.rmtree(own, ignore_errors=True)
+    write(out, result)
+
+
 if __name__ == "__main__":
     cmd, *rest = sys.argv[1:]
     if cmd == "xlsx":
@@ -191,5 +282,9 @@ if __name__ == "__main__":
         cmd_offline(rest[0], rest[1:])
     elif cmd == "imports":
         cmd_imports(rest[0], rest[1])
+    elif cmd == "manifest-parse":
+        cmd_manifest_parse(rest[0], rest[1], rest[2:])
+    elif cmd == "manifest-selfcheck":
+        cmd_manifest_selfcheck(rest[0], rest[1])
     else:
         raise SystemExit(f"모르는 명령: {cmd}")
