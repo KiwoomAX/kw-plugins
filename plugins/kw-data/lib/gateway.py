@@ -1,7 +1,7 @@
 """DBGateway 에 접속할 때 쓰는 주소·접근 키·사내 인증서를 한 곳에서 정한다.
 
-searching-winus 의 fetch_manifest.py, managing-sandbox 의 sandbox.py, searching-winus SKILL.md 의 요청 코드가 이 파일을 쓴다.
-사용 방법과 이유는 ../reference/gateway.md 에 있다.
+원본은 kw-data 플러그인의 lib/gateway.py 이고, 사용 방법과 이유는 그 플러그인의 reference/gateway.md 에 있다.
+복사본은 원본과 같게 유지한다.
 
 표준 라이브러리만 불러온다. httpx 는 client() 를 실행할 때만 불러오므로, httpx 가 없는 PC 에서도 fetch_manifest.py 가 실행된다.
 """
