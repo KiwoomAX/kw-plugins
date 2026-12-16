@@ -158,7 +158,7 @@
   /* 표 칸 여백처럼 위 단계 사이의 값 */
   --sp-12: 12px; --sp-20: 20px;
 
-  /* 글자 크기. 쓰임은 designing-kiwoom-frontend 스킬의 글자 크기 표를 따른다 */
+  /* 글자 크기. 쓰임은 kw-design 스킬의 글자 크기 표를 따른다 */
   --fs-metric: 17px; --fs-body: 14px; --fs-sub: 13px; --fs-label: 12px; --fs-badge: 11px; --fs-note: 10px;
 
   --rail-w: 238px;

@@ -77,7 +77,9 @@ description: Use when someone wants to add a business Excel workbook to a Kiwoom
 
 ### 5. 쿼리 구하기와 등록 요청
 
-WINUS · WFS 원천 표마다 `searching-winus` 스킬로 등록 쿼리를 찾는다. 화면 번호만으로 고르지 않고 설명의 탭까지 맞춘다. 찾은 쿼리는 번호를 적어 두고, 인자마다 값을 고정 글자나 `{base_date}` · `{yyyymmdd}` 로 정한다. 목록 인자는 그런 값의 배열로 적는다(예: `["001", "002"]`). 펀드코드처럼 목록의 값마다 호출하는 인자는 아래 `query_each` 로 둔다. 운영 중에는 서버가 혼자 쿼리를 호출하므로 이 밖의 값(담당자가 업데이트 때마다 엑셀에 새로 적는 조회 조건, 다른 쿼리의 결과)은 만들 수 없다. `query_link.py` 는 그런 값을 거절하므로, 그런 인자가 있으면 개발자에게 알리고 그 표의 연결을 멈춘다.
+등록 쿼리 목록(매니페스트)은 사내 DBGateway 에서 받으므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다.
+
+WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` 로 등록 쿼리를 찾는다. 화면 번호로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --screen <화면 번호>` 를 실행하고, 맞는 후보가 없으면 찾는 데이터를 가리키는 말 2~5개로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --text <검색어>` 를 실행한다. 후보마다 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --detail <쿼리 번호>` 로 설명 · 인자 · 출력 열을 보고, 결과 열과 조건이 맞는지는 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --query <쿼리 번호>` 의 등록 SQL 로 확인한다. 등록 SQL 은 파일에 옮겨 적지 않는다. 스크립트가 `접근 키 없음` · `DBGateway 신원 거절(401)` · `접근 키는 설정됨` · `새 접근 키가 설정됨` 으로 멈추면 [copies/skills/searching-winus/access-key.md](copies/skills/searching-winus/access-key.md) 순서대로 한다. 화면 번호만으로 고르지 않고 설명의 탭까지 맞춘다. 찾은 쿼리는 번호를 적어 두고, 인자마다 값을 고정 글자나 `{base_date}` · `{yyyymmdd}` 로 정한다. 목록 인자는 그런 값의 배열로 적는다(예: `["001", "002"]`). 펀드코드처럼 목록의 값마다 호출하는 인자는 아래 `query_each` 로 둔다. 운영 중에는 서버가 혼자 쿼리를 호출하므로 이 밖의 값(담당자가 업데이트 때마다 엑셀에 새로 적는 조회 조건, 다른 쿼리의 결과)은 만들 수 없다. `query_link.py` 는 그런 값을 거절하므로, 그런 인자가 있으면 개발자에게 알리고 그 표의 연결을 멈춘다.
 
 맞는 쿼리가 없으면 `query_requests.md` 에 등록 요청을 적고, 사용자가 이 파일을 AX 팀에 넘긴다(전산의뢰). 요청마다 표 정의의 `id` 와 만들 표 이름, 매개변수 값이 든 셀을 함께 적는다. 등록 쿼리는 AX 팀이 승인하므로 값 대조는 하지 않는다.
 
@@ -86,6 +88,8 @@ WINUS · WFS 원천 표마다 `searching-winus` 스킬로 등록 쿼리를 찾�
 ### 6. 저장 설계
 
 엑셀 영문 이름은 Claude 가 엑셀 이름과 내용으로 먼저 제안하고, 표 이름 예시와 함께 「이렇게 저장할까요?」로 묻는다. 예: 「엑셀 영문 이름을 `stock_sample` 로 해서 표 이름을 `stock_sample__calc__daily` 처럼 저장할까요? 표 이름의 앞 글자가 되므로 샌드박스에 표를 만든 뒤에는 바꾸지 않습니다.」 영문 소문자 · 숫자 · `_` 만 쓴다. 샌드박스 표는 11단계에서 만들므로 그 전까지는 이름을 바꿔도 잃는 데이터가 없다.
+
+스키마 조회는 샌드박스에 접속하므로 사내망 PC 에서만 실행된다. 외부망 PC 이면 스키마 조회부터는 실행하지 않고, 사내망 PC 에서 이어서 실행하라고 안내한다.
 
 쓸 수 있는 스키마를 샌드박스 스크립트 복사본의 `schemas`(`python "${CLAUDE_SKILL_DIR}/copies/skills/managing-sandbox/scripts/sandbox.py" schemas`)로 조회해 BS · WS 같은 코드로 보이고 개발자에게 고르게 한다. 고르는 기준은 그 엑셀을 쓰는 본부다. 고른 스키마를 `--schema`, 영문 이름을 `--slug`, `sources.json` 을 `--sources` 로 넘겨 `table_plan.py` 로 `table_plan.json` 을 만든다. 표 이름은 `{엑셀}__{단계}__{대상}` 이고, 단계는 `raw_winus` · `raw_wfs` · `raw_manual` · `fixed` · `calc` · `stat` 이다.
 
@@ -102,7 +106,9 @@ WINUS · WFS 원천 표마다 `searching-winus` 스킬로 등록 쿼리를 찾�
 
 ### 8. 쿼리 연결
 
-새 구조 임시 실행은 실제 WINUS · WFS 응답으로 하므로, 등록 번호가 있는 원천 표를 여기서 연결한다. `searching-winus` 로 한 기준일의 응답을 받아 파일로 두고 `scripts/query_link.py` 로 연결한다. 어느 응답 열이 어느 표 열인지는 스크립트가 찾지 않고 Claude 가 정한다.
+새 구조 임시 실행은 실제 WINUS · WFS 응답으로 하므로, 등록 번호가 있는 원천 표를 여기서 연결한다. 응답은 사내 DBGateway 에서 받으므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다.
+
+먼저 이 스킬 안의 복사본으로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --detail <등록 번호>` 를 실행해 인자 이름과 형식을 확인한다. 접근 키 때문에 멈추면 [copies/skills/searching-winus/access-key.md](copies/skills/searching-winus/access-key.md) 순서대로 한다. 그다음 한 기준일의 응답을 받아 `response.json` 으로 둔다. 응답은 `templates/backend/winus.py` 의 `fetch(등록 번호, 인자)` 로 받는다. 세션 임시 폴더에 스크립트 파일을 만들어 첫머리에서 `${CLAUDE_SKILL_DIR}/templates/backend` 를 import 경로에 두고, `fetch` 가 돌려준 행 목록을 `response.json` 에 쓴 뒤 `uv run --system-certs --no-project --with httpx python <스크립트 파일>` 로 실행하고, 실행 뒤 스크립트 파일을 지운다. 인자 값은 모두 글자로 넣는다(예: `{"dt": "20261216"}`). 이 응답 파일로 `scripts/query_link.py` 를 실행해 연결한다. 어느 응답 열이 어느 표 열인지는 스크립트가 찾지 않고 Claude 가 정한다.
 
 1. 행을 짝짓는 키 열(`--key 엑셀열 응답열`, 여러 열이면 여러 번)만 주고 실행한다. 결과의 `samples` 에 키로 짝지은 행 3쌍이 나온다. 쌍마다 키 값, 대응이 빠진 표 열의 엑셀 값, 같은 키의 응답 행 전체가 있다.
 2. Claude 가 값과 열 이름을 보고 표 열마다 응답 열과 단위 변환을 제안한다. 변환은 `same`(그대로), `/1e8`(억으로 나누기), `*100`, `round(/1e6)`(백만으로 나눠 사사오입)처럼 배수로 적는다. 제안은 「표 열 · 응답 열 · 변환」 표로 보이고 개발자에게 확인받는다. 모르는 열은 짐작하지 않고 개발자나 엑셀 담당자에게 묻는다.
@@ -124,7 +130,7 @@ WINUS · WFS 원천 표마다 `searching-winus` 스킬로 등록 쿼리를 찾�
 
 ### 9. 새 구조 임시 실행
 
-업로드가 WINUS · WFS 를 사내 DBGateway 에 조회하므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다. 1~8단계의 파일은 외부망 PC 에서도 만들 수 있다.
+업로드가 WINUS · WFS 를 사내 DBGateway 에 조회하므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다. 사내 서버에 접속하지 않는 단계는 0~4단계, 6단계의 스키마 조회 전까지, 7단계뿐이다.
 
 `review_run.py run` 으로 새 구조 전체를 실행한다. 샌드박스 대신 임시 저장소(`review/store/`)에 저장하는 것만 다르고, 나머지는 운영과 같은 코드가 실행된다. 대화에서는 「새 구조를 임시로 만들어」라고 말한다.
 
