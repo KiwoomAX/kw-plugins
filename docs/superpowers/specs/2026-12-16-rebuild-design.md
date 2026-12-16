@@ -346,7 +346,9 @@ sync.ps1 389·491행). 동기화 단계 가운데 PC 설정을 바꾸는 단계(
 
 ## 13. 결함 D3~D11 의 처리
 
-D1·D2 는 재건축과 별개로 브랜치 `fix/excel-template-api-base` 에서 고쳤다(시니어 b 합격, push·PR 은 승인 대상).
+D1·D2 는 브랜치 `fix/excel-template-api-base` 에서 고쳐 합격했지만, 사용자가 따로 올리지 않기로 했다(2026-12-16 hotfix-push 거절).
+그 브랜치와 commit 은 지우지 않고 두며, 두 수정(menu.ts 의 `withBase`, `QUERY_GATEWAY_URL` 기본값)을 재건축의 `kw-build` 엑셀 템플릿에 넣는다.
+재건축 뒤 그 브랜치의 검사 `tests/hotfix/check_excel_template.py`(19건)를 새 템플릿 경로에 맞게 실행해 완료 보고에 따로 적는다(mission 「추가 완료 기준」).
 
 | 결함 | 처리 | 들어가는 플러그인 |
 |---|---|---|
