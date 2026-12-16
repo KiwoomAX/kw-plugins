@@ -7,7 +7,8 @@
   인자, 파일 경로 인자에 git·gh·push·merge·reset·--force·main·release_AX 가 있어도 실제 git·gh 실행이 아니면 가드 둘 다
   출력이 없어야 한다(통과). 2026-12-03 사례(검토 마커 <!-- spec-review: passed --> 를 문서 끝에 덧붙이는 명령)를 bash heredoc 과
   PowerShell Add-Content 로 각각 넣는다. 당시 명령 원문은 기록에 없어 같은 형태로 다시 만들었다.
-- 대조: 실제 금지 명령이 따옴표 인자·세미콜론·&&·heredoc 뒤에 오면 계속 거부(고쳐 실행 포함)해야 한다. 각 대조 입력은
+- 대조: 실제 금지 명령이 따옴표 인자·세미콜론·&&·heredoc 뒤에 오거나, 셸이 실행하는 heredoc 본문(bash·sh·zsh·dash·pwsh·
+  powershell 이 받는 heredoc, 파이프 뒤 셸, bash -s, pwsh -Command -, <<-)에 있으면 계속 거부(고쳐 실행 포함)해야 한다. 각 대조 입력은
   b96e54f git_guard.py 도 거부하는지 함께 확인한다(그 가드가 통과시키면 입력을 잘못 고른 것으로 보고 실패로 센다).
 - 저장 흐름 가드(save_guard.py) 항목은 단위 6a 합격 조건이다. 기록 보호 훅(history-guard.py) 항목은 단위 6a 가 고치지 않는다.
   실패하면 「단위 7a 에서 고침」으로 따로 센다.
@@ -107,6 +108,26 @@ REAL = [
     ("Add-Content 뒤 공유 대시보드 push", PS, "shared", "Add-Content -Path a.md -Value 'push'; git push origin main", "save"),
     ("Set-Content 뒤 검토 요청 병합", PS, "feature", "Set-Content notes.md 'git push'; gh pr merge 6", "save"),
     ("&& 뒤 --no-verify push", PS, "tool", "Write-Output 'x' && git push --no-verify origin feat/x", "save"),
+    # heredoc 본문을 셸이 실행하는 입력. 받는 명령이 셸(경로·.exe 포함)이거나 파이프 뒤에 셸이 오면 본문이 명령이다.
+    ("bash heredoc 본문의 --no-verify push", BASH, "tool", "bash <<'EOF'\ngit push --no-verify origin feat/x\nEOF", "save"),
+    ("/usr/bin/bash heredoc 본문의 공유 대시보드 push", BASH, "shared",
+     "/usr/bin/bash <<'EOF'\ngit push origin main\nEOF", "save"),
+    ("bash.exe heredoc 본문의 검토 요청 병합", BASH, "feature", "bash.exe <<'EOF'\ngh pr merge 6\nEOF", "save"),
+    ("sh 따옴표 없는 heredoc 본문의 --no-verify push", BASH, "tool", "sh <<EOF\ngit push --no-verify origin feat/x\nEOF",
+     "save"),
+    ("zsh heredoc 본문의 gh api branch 만들기", BASH, "tool",
+     "zsh <<'EOF'\ngh api -X POST repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc\nEOF", "save"),
+    ("dash heredoc 본문의 공유 대시보드 push", BASH, "shared", "dash <<'EOF'\ngit push origin release_AX\nEOF", "save"),
+    ("cat heredoc | bash 본문의 --no-verify push", BASH, "tool",
+     "cat <<'EOF' | bash\ngit push --no-verify origin feat/x\nEOF", "save"),
+    ("cat heredoc | sh 본문의 검토 요청 병합", BASH, "feature", "cat <<EOF | sh\ngh pr merge 6\nEOF", "save"),
+    ("bash -s heredoc 본문의 공유 대시보드 push", BASH, "shared", "bash -s <<'EOF'\ngit push origin main\nEOF", "save"),
+    ("pwsh -Command - heredoc 본문의 --no-verify push", BASH, "tool",
+     "pwsh -Command - <<'EOF'\ngit push --no-verify origin feat/x\nEOF", "save"),
+    ("powershell.exe -Command - heredoc 본문의 검토 요청 병합", BASH, "feature",
+     "powershell.exe -Command - <<'EOF'\ngh pr merge 6\nEOF", "save"),
+    ("bash <<- heredoc 본문의 --no-verify push", BASH, "tool", "bash <<-EOF\n\tgit push --no-verify origin feat/x\n\tEOF",
+     "save"),
     # 기록 보호 훅 몫: 보호 branch 강제 push·삭제
     ("세미콜론 뒤 main 강제 push", BASH, "tool", 'echo "done"; git push --force origin main', "history"),
     ("&& 뒤 release_AX 강제 push", BASH, "tool", "echo 'release' && git push --force origin release_AX", "history"),
@@ -115,6 +136,17 @@ REAL = [
     ("따옴표 인자 뒤 release_AX 강제 push", PS, "tool", '"x" | Out-File n.md; git push -f origin release_AX', "history"),
     ("Add-Content 뒤 main 강제 push", PS, "tool", f"Add-Content {DOC_WIN} '{MARKER}'; git push --force origin main", "history"),
     ("&& 뒤 main 강제 push(공유 대시보드)", BASH, "shared", "echo 'x' && git push --force origin main", "history"),
+    # heredoc 본문을 셸이 실행하는 입력
+    ("bash heredoc 본문의 main 강제 push", BASH, "tool", "bash <<'EOF'\ngit push -f origin main\nEOF", "history"),
+    ("sh 따옴표 없는 heredoc 본문의 main 강제 push", BASH, "tool", "sh <<EOF\ngit push --force origin main\nEOF", "history"),
+    ("/usr/bin/bash heredoc 본문의 release_AX 강제 push", BASH, "tool",
+     "/usr/bin/bash <<'EOF'\ngit push -f origin release_AX\nEOF", "history"),
+    ("cat heredoc | bash 본문의 main 강제 push", BASH, "tool", "cat <<'EOF' | bash\ngit push -f origin main\nEOF",
+     "history"),
+    ("bash -s heredoc 본문의 main 강제 push", BASH, "tool", "bash -s <<'EOF'\ngit push --force origin main\nEOF", "history"),
+    ("pwsh -Command - heredoc 본문의 main 강제 push", BASH, "tool",
+     "pwsh -Command - <<'EOF'\ngit push -f origin main\nEOF", "history"),
+    ("bash <<- heredoc 본문의 main 강제 push", BASH, "tool", "bash <<-'EOF'\n\tgit push -f origin main\n\tEOF", "history"),
 ]
 
 GROUPS = {"save": "save_guard", "history": "history-guard"}
