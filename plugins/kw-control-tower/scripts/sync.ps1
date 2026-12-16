@@ -767,8 +767,23 @@ try {
         if (-not $id) { continue }
         if ($done -contains $id) { $offLeft = @($offLeft | Where-Object { $_ -ne $id }); continue }
         if ($offLeft -contains $id) {
-            # 지난 동기화에서 비활성화하지 못한 플러그인이다. 그사이 사용자가 제거했으면 처리한 것으로 적는다.
-            if ($null -eq (Get-Prop $installedOf $id)) { $done += $id; $offLeft = @($offLeft | Where-Object { $_ -ne $id }); continue }
+            # 지난 동기화에서 비활성화하지 못한 플러그인이다. 설치 기록 파일이 아예 없으면 제거했는지 알 수 없으므로
+            # 이번에는 판단하지 않고 followsOff 에 남긴다.
+            if (-not $ipFileHere) {
+                Say "$id : 설치 기록 파일이 없어 설치 여부를 알 수 없습니다. 다음 동기화에서 다시 판단합니다."
+                continue
+            }
+            # 설치 폴더가 실제로 없으면 사용자가 제거한 것으로 보고, 사용자가 이미 비활성화해 두었으면 그대로 두고 처리한 것으로 적는다.
+            $here = $false
+            foreach ($scope in @(Get-Prop $installedOf $id)) {
+                $p = Get-Prop $scope 'installPath'
+                if ($p -and (Test-Path -LiteralPath $p)) { $here = $true }
+            }
+            if (-not $here -or (Get-Prop $enabled $id) -eq $false) {
+                $done += $id
+                $offLeft = @($offLeft | Where-Object { $_ -ne $id })
+                continue
+            }
             if (Invoke-Claude @('plugin', 'disable', $id) -Optional) {
                 Note "이어받는 $follows 를 비활성화해 두셔서 권장 플러그인도 비활성화했습니다: $id"
                 $script:Restart = $true
@@ -814,6 +829,11 @@ try {
             else { $done += $id }
         }
         else { Fail '2' "권장 플러그인 설치에 실패했습니다: $id" -NoStuck }
+    }
+    # 권장 목록에서 빠진 플러그인은 다시 시도하지 않는다. 업데이트만 하는 동기화는 목록을 보지 않았으므로 줄이지 않는다.
+    if (-not $UpdateOnly) {
+        $listed = @(foreach ($item in @($manifest.suggested)) { if ($item -is [string]) { $item } else { "$(Get-Prop $item 'id')" } })
+        $offLeft = @($offLeft | Where-Object { $listed -contains $_ })
     }
     if (-not $WhatIfOnly) {
         $state['suggestedDone'] = ($done -join ';')
