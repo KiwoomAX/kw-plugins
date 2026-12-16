@@ -548,7 +548,7 @@ if (-not $WhatIfOnly) {
 try {
 
 # 상태 파일에는 단계가 기억해야 하는 것만 적는다. 라이브러리 목록 확인값(requirements), 마켓플레이스를 업데이트한 시각
-# (refreshed), 권장 기록(suggestedDone), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
+# (refreshed), 권장 기록(suggestedDone), 비활성화를 다시 시도할 권장 플러그인(followsOff), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
 # 다른 마켓플레이스는 이름마다 업데이트를 마친 commit 번호(synced-), 하루 실패 횟수와 실패한 플러그인(fails-), 제한 시간에 걸려
 # 남은 업데이트(partial-), GitHub 를 확인하지 못한 날짜(unchecked-)를 적는다.
 # 이전 버전이 적은 ranOnce 는 권장 기록으로 전환할 때만 읽는다.
@@ -752,16 +752,44 @@ try {
     # 플러그인을 이어받는 새 플러그인에 적고, 사용자가 이전 플러그인에 내린 결정을 새 플러그인에도 그대로 적용한다.
     # 이전 플러그인을 제거했으면(suggestedDone 에 있고 설치되어 있지 않음) 새 플러그인도 설치하지 않고 처리한 것으로 적는다.
     # 이전 플러그인을 비활성화해 두었으면 새 플러그인을 설치한 뒤 비활성화한다(2026-09-29 사용자 결정: 비활성화한 권장 플러그인은 그대로 둔다).
+    #
+    # 이전 플러그인이 설치되어 있는지는 설치 기록의 설치 폴더가 실제로 있는지로 본다(필수·폐기 판정과 같은 기준).
+    # 설치 기록 파일(installed_plugins.json)이 아예 없으면 판정 근거가 없으므로 이번에는 설치하지 않고 suggestedDone 에도 적지 않는다.
+    #
+    # 새 플러그인을 설치한 뒤 비활성화에 실패하면 suggestedDone 에 적지 않고 플러그인 ID 를 followsOff 에 적는다.
+    # 이전 플러그인은 단계 3 이 곧 제거하므로, 다음 동기화는 이전 플러그인을 다시 보지 않고 이 기록만 보고 비활성화를 다시 시도한다.
     $done = @(Get-SuggestedDone $state)
+    $offLeft = @(if ($state.ContainsKey('followsOff')) { $state['followsOff'].Split(';') | Where-Object { $_ } })
+    $ipFileHere = Test-Path -LiteralPath (Join-Path $pluginsDir 'installed_plugins.json')
     foreach ($item in @(if (-not $UpdateOnly) { $manifest.suggested })) {
         if ($item -is [string]) { $id = $item; $follows = '' }
         else { $id = "$(Get-Prop $item 'id')"; $follows = "$(Get-Prop $item 'follows')" }
         if (-not $id) { continue }
-        if ($done -contains $id) { continue }
+        if ($done -contains $id) { $offLeft = @($offLeft | Where-Object { $_ -ne $id }); continue }
+        if ($offLeft -contains $id) {
+            # 지난 동기화에서 비활성화하지 못한 플러그인이다. 그사이 사용자가 제거했으면 처리한 것으로 적는다.
+            if ($null -eq (Get-Prop $installedOf $id)) { $done += $id; $offLeft = @($offLeft | Where-Object { $_ -ne $id }); continue }
+            if (Invoke-Claude @('plugin', 'disable', $id) -Optional) {
+                Note "이어받는 $follows 를 비활성화해 두셔서 권장 플러그인도 비활성화했습니다: $id"
+                $script:Restart = $true
+                $done += $id
+                $offLeft = @($offLeft | Where-Object { $_ -ne $id })
+            }
+            else { Fail '2' "권장 플러그인을 비활성화하지 못했습니다: $id. 직접 비활성화하려면 claude plugin disable $id 를 실행해 주십시오." -NoStuck }
+            continue
+        }
         if ($null -ne (Get-Prop $installedOf $id)) { $done += $id; continue }
         $keepOff = $false
         if ($follows) {
-            $prevHere = $null -ne (Get-Prop $installedOf $follows)
+            if (-not $ipFileHere) {
+                Say "$id : 설치 기록 파일이 없어 이어받는 $follows 의 설치 여부를 알 수 없습니다. 다음 동기화에서 다시 판단합니다."
+                continue
+            }
+            $prevHere = $false
+            foreach ($scope in @(Get-Prop $installedOf $follows)) {
+                $p = Get-Prop $scope 'installPath'
+                if ($p -and (Test-Path -LiteralPath $p)) { $prevHere = $true }
+            }
             if (-not $prevHere -and $done -contains $follows) {
                 Say "$id : 이어받는 $follows 를 제거해 두셔서 설치하지 않습니다."
                 $done += $id
@@ -772,18 +800,25 @@ try {
         if (Invoke-Claude @('plugin', 'install', $id) -Optional) {
             Note "권장 플러그인을 설치했습니다: $id"
             $script:Restart = $true
-            $done += $id
             if ($keepOff) {
-                # 설치에 성공했으니 비활성화에 실패해도 suggestedDone 에 적는다. 다시 설치하지 않고 실패만 알린다.
                 if (Invoke-Claude @('plugin', 'disable', $id) -Optional) {
                     Note "이어받는 $follows 를 비활성화해 두셔서 권장 플러그인도 비활성화했습니다: $id"
+                    $done += $id
                 }
-                else { Fail '2' "권장 플러그인을 비활성화하지 못했습니다: $id" -NoStuck }
+                else {
+                    # 다시 설치하지 않도록 followsOff 에 적고, 다음 동기화가 비활성화만 다시 시도한다.
+                    $offLeft += $id
+                    Fail '2' "권장 플러그인을 비활성화하지 못했습니다: $id. 직접 비활성화하려면 claude plugin disable $id 를 실행해 주십시오." -NoStuck
+                }
             }
+            else { $done += $id }
         }
         else { Fail '2' "권장 플러그인 설치에 실패했습니다: $id" -NoStuck }
     }
-    if (-not $WhatIfOnly) { $state['suggestedDone'] = ($done -join ';') }
+    if (-not $WhatIfOnly) {
+        $state['suggestedDone'] = ($done -join ';')
+        if ($offLeft.Count) { $state['followsOff'] = (@($offLeft | Select-Object -Unique) -join ';') } else { $state.Remove('followsOff') }
+    }
 
     # 우리 마켓플레이스에서 온 플러그인의 설치된 버전이 릴리즈된 버전보다 낮으면 업데이트한다. 자동 업데이트가 해 주기로 되어
     # 있는 일인데 실제로는 멈추는 것을 확인했다. install 은 이미 설치된 것에 쓰지 않는다.
