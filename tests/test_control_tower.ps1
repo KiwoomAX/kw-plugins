@@ -147,11 +147,18 @@ Check '훅을 pwsh 로 실행한다' {
     $j.hooks.SessionStart[0].hooks[0].command -eq 'pwsh'
 }
 # 한 문자열로 적으면 터미널이 그것을 다시 나누므로, 사용자 이름에 공백이 포함된 PC 에서
-# 플러그인 경로가 깨진다. 나눠 적으면 터미널을 거치지 않는다.
-Check '명령과 인자를 나눠 적는다' {
+# 플러그인 경로가 깨진다. pwsh 훅은 나눠 적어 터미널을 거치지 않는다.
+# pwsh 가 아닌 훅(기록 보호 훅)은 kw-github 가 쓰던 한 문자열 형태를 따르므로 플러그인 경로를 큰따옴표로
+# 감싼다. 공백이 든 경로에서 실제로 실행되는지는 tests/control_tower/test_history_guard.py 가 확인한다.
+Check 'pwsh 훅은 명령과 인자를 나눠 적고, 그 밖의 훅은 플러그인 경로를 큰따옴표로 감싼다' {
     $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
     $all = @($j.hooks.SessionStart[0].hooks) + @($j.hooks.PreToolUse | ForEach-Object { $_.hooks })
-    @($all | Where-Object { $_.command -ne 'pwsh' -or @($_.args).Count -lt 6 }).Count -eq 0
+    $pwshBad = @($all | Where-Object { $_.command -eq 'pwsh' -and @($_.args).Count -lt 6 })
+    # 큰따옴표 안의 글자를 지운 뒤에도 플러그인 경로가 남으면 감싸지 않은 것이다.
+    $otherBad = @($all | Where-Object { $_.command -ne 'pwsh' -and (
+        $_.command -notmatch 'CLAUDE_PLUGIN_ROOT' -or ($_.command -replace '"[^"]*"', '') -match 'CLAUDE_PLUGIN_ROOT' -or
+        $null -ne $_.args) })
+    ($pwshBad.Count -eq 0) -and ($otherBad.Count -eq 0)
 }
 # matcher 는 도구 이름만 거른다. 명령 내용을 거르는 것은 if 이고, 이것이 없으면
 # 도커도 python3 도 아닌 명령마다 프로그램이 실행된다. WebFetch 는 명령이 아니라 주소를 거르고

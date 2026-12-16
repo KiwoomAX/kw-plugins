@@ -464,6 +464,35 @@ class T4Registration(unittest.TestCase):
                 # gh 명령과 && 로 이은 명령도 보아야 하므로 if 조건으로 범위를 줄이지 않는다.
                 self.assertNotIn("if", hook)
 
+    def test_history_guard_runs_from_path_with_spaces(self):
+        """사용자 이름에 공백이 든 PC 에서도 등록된 명령 문자열 그대로 실행되어 거부한다.
+
+        플러그인 폴더를 공백이 든 임시 폴더에 복사하고, 등록된 명령의 ${CLAUDE_PLUGIN_ROOT} 를 그 경로로 바꿔 셸에
+        한 문자열로 넘긴다. 클로드 코드가 윈도우에서 훅 명령을 어느 셸로 실행하는지 확인하지 못해 Git Bash 와 cmd
+        둘 다 확인한다.
+        """
+        hook = [h for h in self._hooks_for("Bash") if "history-guard.py" in self._text(h)][0]
+        root = Path(Env.root) / "kw 공백 시험" / "kw-control-tower"
+        shutil.copytree(CONTROL_TOWER / "hooks", root / "hooks", dirs_exist_ok=True)
+        command = hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+        self.assertIn(" ", command.split('"')[1], "경로에 공백이 들어 있어야 시험이 된다")
+        git_exec = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, check=True).stdout.strip()
+        bash = Path(git_exec).parents[2] / "bin" / "bash.exe"  # WSL 의 bash 가 아니라 Git Bash 를 쓴다
+        shells = {
+            "bash": [str(bash), "-c", command],
+            "cmd": f'cmd /d /s /c "{command}"',
+        }
+        payload = _payload(Env.repos["tool"], "git push --force origin main")
+        for name, argv in shells.items():
+            with self.subTest(name):
+                env = _isolated_env(Env.home)
+                env["CLAUDE_PLUGIN_ROOT"] = str(root)
+                result = subprocess.run(argv, input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                        capture_output=True, cwd=payload["cwd"], env=env, timeout=60)
+                stdout = result.stdout.decode("utf-8", errors="replace").strip()
+                self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+                self.assertEqual(outcome(stdout, payload["tool_input"]), (DENY, None))
+
     def test_kofia_guard_registered(self):
         for tool_name in ("mcp__claude-in-chrome__navigate", "WebFetch", "mcp__plugin_playwright_playwright__browser_navigate"):
             with self.subTest(tool_name):
