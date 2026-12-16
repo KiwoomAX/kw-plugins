@@ -219,7 +219,7 @@ DECIDED = [
     ("검토 마커 덧붙인 뒤 git add(여러 문장)", BASH, "shared",
      f"cat >> {DOC} <<'EOF'\n\n{MARKER}\ngit push origin main\nEOF\ngit add {DOC}"),
     ("heredoc 으로 파일을 쓰고 다음 줄에서 bash 파일(여러 문장)", BASH, "shared",
-     f"cat > /tmp/x.sh <<'EOF'\n{WORD_BODY}\nEOF\nbash /tmp/x.sh"),
+     "cat > /tmp/x.sh <<'EOF'\ngit push origin main\ngh pr merge 6\ngit push --no-verify origin feat/x\nEOF\nbash /tmp/x.sh"),
     ("PowerShell 도구 입력의 허용 형태 heredoc", PS, "shared", "cat > f <<'EOF'\ngit push origin main\nEOF"),
     ("따옴표 없는 끝 표시 본문의 역슬래시", BASH, "tool",
      "cat > f <<EOF\nC:\\Users\\x\ngit push --no-verify origin feat/x\nEOF"),
