@@ -4,7 +4,9 @@
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File tests\build\save\save_timing.ps1 [-Count 20] [-ReportPath <md 경로>]
 #
 # - 실패 조건 5: 명령마다 기록 보호 훅(kw-control-tower/hooks/history-guard.py)과 저장 흐름 가드(kw-build/hooks/save_guard.py)
-#   중앙값의 합이 b96e54f git_guard.py 중앙값의 1.2배 이하. 셋을 같은 명령으로 번갈아 Count 회씩 실행한다.
+#   중앙값의 합이 「b96e54f git_guard.py 중앙값의 1.2배 + 같은 PC 에서 같은 방식으로 실행한 빈 파이썬 파일 중앙값」 이하
+#   (결정 기록 2026-12-16 「단위 6a 구현(059b33f) 시간 기준 처리」: 두 훅이 서로 다른 플러그인이라 파이썬 실행이 두 번이다).
+#   넷(두 훅, 이전 가드, 빈 파이썬 파일)을 같은 명령 입력으로 번갈아 Count 회씩 실행한다.
 # - 실패 조건 4: 일반 폴더(git 이 아닌 폴더, KiwoomAX 도구 코드 저장소)에서 기능 저장 훅(kw-build/hooks/session_start.py)이
 #   아무것도 출력하지 않고, 실행 시간 중앙값이 같은 폴더의 b96e54f session_start.py 중앙값 이하.
 # - 훅은 hooks.json 에 등록될 형태(python "<경로>")로 cmd 에서 실행한다(단위 2 의 hook_timing.ps1 과 같은 방식).
@@ -74,6 +76,9 @@ try {
     Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $root 'old')
     $oldGuard = Join-Path $root 'old\plugins\kw-github\hooks\git_guard.py'
     $oldStart = Join-Path $root 'old\plugins\kw-github\hooks\session_start.py'
+    # 빈 파이썬 파일. 훅과 같은 방식(python "<경로>", 표준 입력에 같은 훅 입력)으로 실행해 파이썬 실행 한 번의 시간을 본다.
+    $emptyPy = Join-Path $root 'empty.py'
+    [IO.File]::WriteAllText($emptyPy, '')
 
     $env:USERPROFILE = $home2; $env:HOME = $home2; $env:CLAUDE_CONFIG_DIR = Join-Path $home2 '.claude'
     $env:APPDATA = Join-Path $home2 'AppData\Roaming'; $env:LOCALAPPDATA = Join-Path $home2 'AppData\Local'
@@ -90,7 +95,8 @@ try {
 
     # --- 실패 조건 5: 명령마다 실행되는 가드 ---
     $commands = @('ls -la', 'git status', 'git push --force origin main', 'git push -f origin feat/x', 'git push --no-verify origin feat/x')
-    $guards = [ordered]@{ 'history-guard.py' = $historyHook; 'save_guard.py' = $saveGuard; "git_guard.py ($oldCommit)" = $oldGuard }
+    $guards = [ordered]@{ 'history-guard.py' = $historyHook; 'save_guard.py' = $saveGuard; "git_guard.py ($oldCommit)" = $oldGuard
+                          'empty.py' = $emptyPy }
     $guardRows = New-Object System.Collections.ArrayList
     foreach ($command in $commands) {
         $payload = @{ session_id = 'kwbs-timing'; cwd = $tool; hook_event_name = 'PreToolUse'; tool_name = 'Bash'
@@ -104,9 +110,12 @@ try {
             }
         }
         $h = Get-Median $times['history-guard.py']; $s = Get-Median $times['save_guard.py']; $o = Get-Median $times["git_guard.py ($oldCommit)"]
+        $e = Get-Median $times['empty.py']
+        $limit = $o * 1.2 + $e
         [void]$guardRows.Add([pscustomobject]@{ Command = $command; History = [math]::Round($h, 1); Save = [math]::Round($s, 1)
-                                                Sum = [math]::Round($h + $s, 1); Old = [math]::Round($o, 1); Limit = [math]::Round($o * 1.2, 1)
-                                                Crashed = $crashed; Pass = (-not $crashed -and ($h + $s) -le ($o * 1.2)) })
+                                                Sum = [math]::Round($h + $s, 1); Old = [math]::Round($o, 1); Empty = [math]::Round($e, 1)
+                                                Limit = [math]::Round($limit, 1)
+                                                Crashed = $crashed; Pass = (-not $crashed -and ($h + $s) -le $limit) })
     }
 
     # --- 실패 조건 4: 일반 폴더의 기능 저장 훅 ---
@@ -133,13 +142,14 @@ try {
         '',
         "측정: PC $env:COMPUTERNAME, 명령·폴더마다 $Count 회(훅을 번갈아 실행), 단위 밀리초. 작업 폴더 $repo.",
         '',
-        "실패 조건 5: 기록 보호 훅과 저장 흐름 가드 중앙값의 합이 $oldCommit git_guard.py 중앙값의 1.2배 이하인가.",
+        ("실패 조건 5: 기록 보호 훅과 저장 흐름 가드 중앙값의 합이 「$oldCommit git_guard.py 중앙값의 1.2배 + 같은 방식으로 실행한 " +
+         "빈 파이썬 파일 중앙값」 이하인가(결정 기록 2026-12-16 「단위 6a 구현(059b33f) 시간 기준 처리」)."),
         '',
-        '| 명령 | 기록 보호 훅 | 저장 흐름 가드 | 합 | git_guard.py | 1.2배 | 판정 |',
-        '|---|---|---|---|---|---|---|'
+        '| 명령 | 기록 보호 훅 | 저장 흐름 가드 | 합 | git_guard.py | 빈 파이썬 파일 | 기준(1.2배+빈 파이썬) | 판정 |',
+        '|---|---|---|---|---|---|---|---|'
     )
     foreach ($r in $guardRows) {
-        $lines += "| ``$($r.Command)`` | $($r.History) | $($r.Save) | $($r.Sum) | $($r.Old) | $($r.Limit) | $(if ($r.Pass) { '통과' } else { '실패' }) |"
+        $lines += "| ``$($r.Command)`` | $($r.History) | $($r.Save) | $($r.Sum) | $($r.Old) | $($r.Empty) | $($r.Limit) | $(if ($r.Pass) { '통과' } else { '실패' }) |"
     }
     $lines += @('', "실패 조건 4: 일반 폴더에서 기능 저장 훅이 출력하지 않고, 중앙값이 $oldCommit session_start.py 이하인가.", '',
                 '| 폴더 | session_start.py(kw-build) | session_start.py(b96e54f) | 출력 없음 | 판정 |', '|---|---|---|---|---|')
@@ -152,7 +162,7 @@ try {
     $guardRows | Format-Table -AutoSize | Out-String | Write-Host
     $startRows | Format-Table -AutoSize | Out-String | Write-Host
     foreach ($r in $guardRows) {
-        $label = "실패 조건 5 '$($r.Command)': 합 $($r.Sum) <= 1.2배 $($r.Limit)$(if ($r.Crashed) { ', 훅이 예외로 끝남' })"
+        $label = "실패 조건 5 '$($r.Command)': 합 $($r.Sum) <= 기준 $($r.Limit)(1.2배 $([math]::Round($r.Old * 1.2, 1)) + 빈 파이썬 $($r.Empty))$(if ($r.Crashed) { ', 훅이 예외로 끝남' })"
         if ($r.Pass) { Write-Host "PASS  $label" -ForegroundColor Green } else { Write-Host "FAIL  $label" -ForegroundColor Red }
     }
     foreach ($r in $startRows) {

@@ -8,6 +8,9 @@
 #   1. test_save_flow.py  저장 흐름 가드와 b96e54f git_guard.py 비교, 기록 보호 훅과 함께 실행(실패 조건 2), 전환 기간
 #                         (kw-github 설치·활성화 PC, 프로젝트 설정 상태), 기능 저장 훅(일반 폴더 출력 없음, 점검 질문 13,
 #                         git 명의 안내), D11, D4, 문구 정리, plugin.json·hooks.json·공백 경로 실행, plugins/kw-github 가 b96e54f 와 같음
+#   1-2. word_false_positive.py  heredoc 본문·commit 메시지·echo·Set-Content 인자·파일 경로 안의 git·push 같은 낱말에 가드가
+#                         반응하지 않는지, 실제 금지 명령은 계속 거부하는지(빈틈 점검표 「훅↔입력」). 저장 흐름 가드 항목만
+#                         이 단위의 합격 조건이다. 기록 보호 훅 항목은 결과 끝에 「단위 7a 에서 고침」으로 따로 적고 세지 않는다
 #   2. moved_github.ps1   tests/test_github.ps1 의 동작 검사를 새 경로(plugins/kw-build)로 옮긴 검사
 #   3. save_timing.ps1    실패 조건 4·5 시간 판정, 결과를 timing.md 끝에 덧붙임(-SkipTiming 이면 실행하지 않고 실패로 센다)
 #   4. 리더 작업 공간(D:\projects\kw-plugins\.claude\worktrees\rebuild) 의 git status 가 비어 있음
@@ -70,6 +73,18 @@ $ran = ([regex]::Match(($pyOut -join "`n"), 'Ran (\d+) tests?')).Groups[1].Value
 $bad = ([regex]::Match(($pyOut -join "`n"), 'FAILED \(([^)]*)\)')).Groups[1].Value
 Add-Result 'test_save_flow.py' ($pyCode -eq 0) "(검사 $ran 개$(if ($bad) { ", $bad" }))"
 
+Write-Host '=== 1-2. word_false_positive.py ==='
+$fpOut = & python (Join-Path $here 'word_false_positive.py') 2>&1 | ForEach-Object { "$_" }
+$fpOut | Write-Host
+$fpText = $fpOut -join "`n"
+$fpSave = [regex]::Match($fpText, 'save_guard PASS=(\d+) FAIL=(\d+)')
+$fpHistory = [regex]::Match($fpText, 'history-guard PASS=(\d+) FAIL=(\d+)')
+Add-Result 'word_false_positive.py 저장 흐름 가드 항목' ($fpSave.Success -and $fpSave.Groups[2].Value -eq '0') `
+    "($(if ($fpSave.Success) { $fpSave.Value } else { '끝까지 실행되지 않음' }))"
+# 기록 보호 훅 항목은 이 단위가 고치지 않는다. 결과만 따로 적고 이 단위의 합격 판정에 세지 않는다.
+$laterLines = @($fpOut | Where-Object { $_ -like 'FAIL  `[기록 보호 훅*' })
+$laterSummary = if ($fpHistory.Success) { $fpHistory.Value } else { '끝까지 실행되지 않음' }
+
 Write-Host '=== 2. moved_github.ps1 ==='
 $psOut = & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'moved_github.ps1') 2>&1 | ForEach-Object { "$_" }
 $psCode = $LASTEXITCODE
@@ -97,6 +112,8 @@ foreach ($d in $left) { Remove-TestDir $d.FullName }
 $failed = @($results | Where-Object { -not $_.Ok })
 Write-Host ''
 Write-Host ("결과: 통과 {0}, 실패 {1}" -f ($results.Count - $failed.Count), $failed.Count)
+Write-Host ("단위 7a 에서 고침(이 단위의 합격 판정에 세지 않음): 기록 보호 훅 낱말 오탐 검사 {0}" -f $laterSummary)
+$laterLines | Write-Host
 [Console]::OutputEncoding = $savedEncoding
 if ($failed) { exit 1 }
 exit 0
