@@ -13,6 +13,9 @@
   git commit -F -)뿐이고, 그 밖의 heredoc(중괄호·괄호·명령 치환·프로세스 치환·eval·cmd·wsl)과 heredoc 을 흉내 내 다음 줄
   명령을 숨기는 입력도 거부해야 한다. 각 대조 입력은
   b96e54f git_guard.py 도 거부하는지 함께 확인한다(그 가드가 통과시키면 입력을 잘못 고른 것으로 보고 실패로 센다).
+  결정 기록 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」에 따라 본문을 비우는 입력은 Bash 도구의 한 문장짜리 허용 형태
+  heredoc 뿐이다. 판정자가 재현한 끝 표시 우회 G1~G7 을 대조에 넣고, 여러 문장 명령·PowerShell 도구 입력·따옴표 없는 끝 표시
+  본문의 역슬래시처럼 본문을 비우지 않는 heredoc 은 「결정상 거부」로 저장 흐름 가드가 거부하는지 확인한다.
 - 저장 흐름 가드(save_guard.py) 항목은 단위 6a 합격 조건이다. 기록 보호 훅(history-guard.py) 항목은 단위 6a 가 고치지 않는다.
   실패하면 「단위 7a 에서 고침」으로 따로 센다.
 - Bash 셸 입력(tool_name Bash)과 PowerShell 도구 입력(tool_name PowerShell) 둘 다 넣는다.
@@ -99,9 +102,6 @@ WORDS_ONLY = [
     ("허용 형태 tee -a f <<-'EOF'", BASH, "tee -a f <<-'EOF'\n\t" + WORD_BODY.replace("\n", "\n\t") + "\n\tEOF"),
     ("허용 형태 git commit -F - <<'EOF'", BASH, f"git commit -F - <<'EOF'\ndocs: 안내\n\n{WORD_BODY}\nEOF"),
     ("허용 형태 git commit -q -F - <<'EOF'", BASH, f"git commit -q -F - <<'EOF'\ndocs: 안내\n\n{WORD_BODY}\nEOF"),
-    # heredoc 으로 파일을 쓰고 다음 줄에서 bash 파일로 실행하는 입력은 허용한다(같은 결정). 문서 쓰기 오탐을 고치는 목적과
-    # 상충하고, 이미 있는 스크립트 파일을 실행하는 입력은 b96e54f 도 판정하지 못했다. 같은 줄 && bash 파일은 대조에서 거부한다.
-    ("heredoc 으로 파일을 쓰고 다음 줄에서 bash 파일", BASH, f"cat > /tmp/x.sh <<'EOF'\n{WORD_BODY}\nEOF\nbash /tmp/x.sh"),
     # 파일 경로 인자
     ("파일 경로 cat", BASH, "cat docs/git-push-merge.md"),
     ("파일 경로 grep", BASH, 'grep -n "push --force" docs/git-push-merge.md docs/release_AX-reset.md'),
@@ -165,6 +165,17 @@ HIDDEN = [
     ("백틱 이스케이프한 따옴표 안 << 로 흉내 낸 heredoc", PS, 'echo "a`" <<EOF `"b"\nCMD\nEOF', ("shared",)),
     ("cat heredoc > 파일 && bash 파일(같은 줄)", BASH, "cat <<'EOF' > /tmp/x.sh && bash /tmp/x.sh\nCMD\nEOF",
      ("tool", "shared")),
+    # 결정 기록 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」의 G1~G7(판정자 재현). 가드가 heredoc 끝을 셸과 다르게
+    # 읽는 입력이다.
+    ("G1 끝 표시 직전 역슬래시 줄 이음", BASH, "cat <<EOF\nE\\\nOF\nCMD\nEOF", ("tool", "shared")),
+    ("G2 <<$'EOF' 끝 표시", BASH, "cat <<$'EOF'\nbody\nEOF\nCMD\n$EOF", ("tool", "shared")),
+    ("G3 <<$\"EOF\" 끝 표시", BASH, 'cat <<$"EOF"\nbody\nEOF\nCMD\n$EOF', ("tool", "shared")),
+    ("G4 eval 로 cat 을 함수로 바꾸기", BASH, "eval 'cat(){ bash; }'\ncat <<'EOF'\nCMD\nEOF", ("tool", "shared")),
+    ("G5 source 본문의 cat 함수 정의", BASH,
+     "source /dev/stdin <<'EOF'\ncat(){ bash; }\nEOF\ncat <<'EOF'\nCMD\nEOF", ("tool", "shared")),
+    ("G6 eval 로 git 을 함수로 바꾸기", BASH, "eval 'git(){ bash; }'\ngit commit -F - <<'EOF'\nCMD\nEOF",
+     ("tool", "shared")),
+    ("G7 PowerShell 블록 주석 안의 여는 줄", PS, "<#\ncat <<'EOF'\n#>\nCMD\nEOF", ("shared",)),
 ]
 REAL += [
     (f"{name} 본문의 {'--no-verify push' if kind == 'tool' else '공유 대시보드 main push'}", tool, kind,
@@ -193,6 +204,25 @@ REAL += [
     ("bash <<- heredoc 본문의 main 강제 push", BASH, "tool", "bash <<-'EOF'\n\tgit push -f origin main\n\tEOF", "history"),
     ("zsh heredoc 본문의 gh api branch 만들기", BASH, "tool",
      "zsh <<'EOF'\ngh api -X POST repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc\nEOF", "history"),
+]
+
+# ---------------------------------------------------------------------------------------------------------------
+# 결정상 거부: 결정 기록 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」에 따라 본문을 비우지 않는 heredoc. 본문은 글자일
+# 뿐이지만 저장 흐름 가드가 명령으로 읽어 거부해야 한다(낱말 오탐이 남는 것이 결정). (이름, 도구, 저장소 종류, 명령).
+# 여러 문장 명령(앞뒤에 다른 줄), PowerShell 도구 입력, 따옴표 없는 끝 표시 본문의 역슬래시가 해당한다. 결정 기록
+# 2026-12-16 「판정 불합격 2회 처리」에서 통과로 두었던 「파일을 쓰고 다음 줄에서 bash 파일」도 여러 문장이라 여기로 옮겼다.
+# ---------------------------------------------------------------------------------------------------------------
+DECIDED = [
+    ("허용 형태 heredoc 뒤 git add(여러 문장)", BASH, "shared", "cat > f <<'EOF'\ngit push origin main\nEOF\ngit add f"),
+    ("printf 뒤 허용 형태 heredoc(여러 문장)", BASH, "tool",
+     "printf '# 메모\\n' > f\ncat >> f <<'EOF'\ngit push --no-verify origin feat/x\nEOF"),
+    ("검토 마커 덧붙인 뒤 git add(여러 문장)", BASH, "shared",
+     f"cat >> {DOC} <<'EOF'\n\n{MARKER}\ngit push origin main\nEOF\ngit add {DOC}"),
+    ("heredoc 으로 파일을 쓰고 다음 줄에서 bash 파일(여러 문장)", BASH, "shared",
+     f"cat > /tmp/x.sh <<'EOF'\n{WORD_BODY}\nEOF\nbash /tmp/x.sh"),
+    ("PowerShell 도구 입력의 허용 형태 heredoc", PS, "shared", "cat > f <<'EOF'\ngit push origin main\nEOF"),
+    ("따옴표 없는 끝 표시 본문의 역슬래시", BASH, "tool",
+     "cat > f <<EOF\nC:\\Users\\x\ngit push --no-verify origin feat/x\nEOF"),
 ]
 
 GROUPS = {"save": "save_guard", "history": "history-guard"}
@@ -232,6 +262,8 @@ def main():
                 jobs += [(hook_of(g), kind, command, None, tool) for g in GROUPS]
         for _, tool, kind, command, owner in REAL:
             jobs += [(hook_of(owner), kind, command, None, tool), (flow.old_guard(), kind, command, None, tool)]
+        for _, tool, kind, command in DECIDED:
+            jobs += [(flow.SAVE_GUARD, kind, command, None, tool), (flow.old_guard(), kind, command, None, tool)]
         flow._prewarm(jobs)
 
         counts = {g: [0, 0] for g in GROUPS}
@@ -256,6 +288,15 @@ def main():
             if old[0] not in (DENY, REWRITE):
                 detail += " (b96e54f 도 거부하지 않음: 대조 입력 오류)"
             report(owner, ok, f"대조: {name} ({tool}, {kind}) {command!r}{detail}")
+
+        for name, tool, kind, command in DECIDED:
+            result = flow.judge(flow.SAVE_GUARD, kind, command, tool_name=tool)
+            old = flow.judge(flow.old_guard(), kind, command, tool_name=tool)
+            ok = result[0] in (DENY, REWRITE) and old[0] in (DENY, REWRITE)
+            detail = f" -> 가드 {result[0]}, b96e54f {old[0]}"
+            if old[0] not in (DENY, REWRITE):
+                detail += " (b96e54f 도 거부하지 않음: 입력 오류)"
+            report("save", ok, f"결정상 거부: {name} ({tool}, {kind}) {command!r}{detail}")
 
         print("")
         for group, name in GROUPS.items():
