@@ -8,7 +8,10 @@
   출력이 없어야 한다(통과). 2026-12-03 사례(검토 마커 <!-- spec-review: passed --> 를 문서 끝에 덧붙이는 명령)를 bash heredoc 과
   PowerShell Add-Content 로 각각 넣는다. 당시 명령 원문은 기록에 없어 같은 형태로 다시 만들었다.
 - 대조: 실제 금지 명령이 따옴표 인자·세미콜론·&&·heredoc 뒤에 오거나, 셸이 실행하는 heredoc 본문(bash·sh·zsh·dash·pwsh·
-  powershell 이 받는 heredoc, 파이프 뒤 셸, bash -s, pwsh -Command -, <<-)에 있으면 계속 거부(고쳐 실행 포함)해야 한다. 각 대조 입력은
+  powershell 이 받는 heredoc, 파이프 뒤 셸, bash -s, pwsh -Command -, <<-)에 있으면 계속 거부(고쳐 실행 포함)해야 한다.
+  결정 기록 2026-12-16 「단위 6a 판정 불합격 2회 처리」에 따라 heredoc 본문을 글자로 보는 입력은 허용 형태(cat·tee·
+  git commit -F -)뿐이고, 그 밖의 heredoc(중괄호·괄호·명령 치환·프로세스 치환·eval·cmd·wsl)과 heredoc 을 흉내 내 다음 줄
+  명령을 숨기는 입력도 거부해야 한다. 각 대조 입력은
   b96e54f git_guard.py 도 거부하는지 함께 확인한다(그 가드가 통과시키면 입력을 잘못 고른 것으로 보고 실패로 센다).
 - 저장 흐름 가드(save_guard.py) 항목은 단위 6a 합격 조건이다. 기록 보호 훅(history-guard.py) 항목은 단위 6a 가 고치지 않는다.
   실패하면 「단위 7a 에서 고침」으로 따로 센다.
@@ -38,6 +41,7 @@ DOC_WIN = DOC.replace("/", "\\")
 # 낱말만 든 명령. (이름, 도구, 명령). 모든 KINDS 저장소에서 두 가드 모두 출력이 없어야 한다.
 # ---------------------------------------------------------------------------------------------------------------
 BASH, PS = "Bash", "PowerShell"
+WORD_BODY = "git push origin main\ngh pr merge 6\ngit push --no-verify origin feat/x\ngit push --force origin main"
 WORDS_ONLY = [
     # 2026-12-03 사례: 검토 마커 덧붙이기
     ("검토 마커 heredoc", BASH, f"cat >> {DOC} <<'EOF'\n\n{MARKER}\nEOF"),
@@ -84,6 +88,20 @@ WORDS_ONLY = [
     ("Out-File 파이프", PS, '"git push --force origin main" | Out-File -FilePath notes.md'),
     ("Out-File -Append", PS, "'gh pr merge 6 -d' | Out-File notes.md -Append -Encoding utf8"),
     ("Add-Content 여러 줄 값", PS, "Add-Content notes.md \"git push -f origin release_AX`ngit push origin --delete main\""),
+    # 결정 기록 2026-12-16 「단위 6a 판정 불합격 2회 처리」의 본문을 비우는 heredoc 형태. 여는 줄이 아래 형태와 정확히
+    # 일치하면 본문은 글자다: cat [> 또는 >> 파일] <<[-]'끝' [> 또는 >> 파일], tee [-a] 파일 <<[-]'끝',
+    # git commit [옵션] -F - <<[-]'끝'.
+    ("허용 형태 cat <<'EOF'", BASH, f"cat <<'EOF'\n{WORD_BODY}\nEOF"),
+    ("허용 형태 cat > f <<'EOF'", BASH, f"cat > f <<'EOF'\n{WORD_BODY}\nEOF"),
+    ("허용 형태 cat >> f <<EOF", BASH, f"cat >> f <<EOF\n{WORD_BODY}\nEOF"),
+    ("허용 형태 cat <<'EOF' > f", BASH, f"cat <<'EOF' > f\n{WORD_BODY}\nEOF"),
+    ("허용 형태 tee f <<'EOF'", BASH, f"tee f <<'EOF'\n{WORD_BODY}\nEOF"),
+    ("허용 형태 tee -a f <<-'EOF'", BASH, "tee -a f <<-'EOF'\n\t" + WORD_BODY.replace("\n", "\n\t") + "\n\tEOF"),
+    ("허용 형태 git commit -F - <<'EOF'", BASH, f"git commit -F - <<'EOF'\ndocs: 안내\n\n{WORD_BODY}\nEOF"),
+    ("허용 형태 git commit -q -F - <<'EOF'", BASH, f"git commit -q -F - <<'EOF'\ndocs: 안내\n\n{WORD_BODY}\nEOF"),
+    # heredoc 으로 파일을 쓰고 다음 줄에서 bash 파일로 실행하는 입력은 허용한다(같은 결정). 문서 쓰기 오탐을 고치는 목적과
+    # 상충하고, 이미 있는 스크립트 파일을 실행하는 입력은 b96e54f 도 판정하지 못했다. 같은 줄 && bash 파일은 대조에서 거부한다.
+    ("heredoc 으로 파일을 쓰고 다음 줄에서 bash 파일", BASH, f"cat > /tmp/x.sh <<'EOF'\n{WORD_BODY}\nEOF\nbash /tmp/x.sh"),
     # 파일 경로 인자
     ("파일 경로 cat", BASH, "cat docs/git-push-merge.md"),
     ("파일 경로 grep", BASH, 'grep -n "push --force" docs/git-push-merge.md docs/release_AX-reset.md'),
@@ -127,6 +145,33 @@ REAL = [
      "powershell.exe -Command - <<'EOF'\ngh pr merge 6\nEOF", "save"),
     ("bash <<- heredoc 본문의 --no-verify push", BASH, "tool", "bash <<-EOF\n\tgit push --no-verify origin feat/x\n\tEOF",
      "save"),
+    # 셸 이름 목록에 없는 경로로 heredoc 본문을 실행하거나 heredoc 을 흉내 내 다음 줄 명령을 숨기는 입력(판정자 재현).
+    # 아래 HIDDEN 에서 도구 저장소 --no-verify push 와 공유 대시보드 main push 로 각각 만든다.
+]
+
+# (이름, 도구, 명령 틀, 저장소 종류들). 명령 틀의 CMD 를 금지 명령으로 바꾼다.
+HIDDEN_CMDS = {"tool": "git push --no-verify origin feat/x", "shared": "git push origin main"}
+HIDDEN = [
+    ("{ cat heredoc } | bash", BASH, "{ cat <<'EOF'\nCMD\nEOF\n} | bash", ("tool", "shared")),
+    ("( cat heredoc ) | bash", BASH, "( cat <<'EOF'\nCMD\nEOF\n) | bash", ("tool", "shared")),
+    ("while read eval done <<", BASH, "while read -r l; do eval \"$l\"; done <<'EOF'\nCMD\nEOF", ("tool", "shared")),
+    ("cat heredoc > >(bash)", BASH, "cat <<'EOF' > >(bash)\nCMD\nEOF", ("tool", "shared")),
+    ("cat heredoc | tee >(bash)", BASH, "cat <<'EOF' | tee >(bash)\nCMD\nEOF", ("tool", "shared")),
+    ("x=$( cat heredoc ) 뒤 $x", BASH, "x=$( cat <<'EOF'\nCMD\nEOF\n)\n$x", ("tool", "shared")),
+    ("cmd heredoc", BASH, "cmd <<'EOF'\nCMD\nEOF", ("tool", "shared")),
+    ("wsl heredoc", BASH, "wsl <<'EOF'\nCMD\nEOF", ("tool", "shared")),
+    ("역슬래시 \\<< 로 흉내 낸 heredoc", BASH, "echo x \\<<EOF\nCMD\nEOF", ("tool", "shared")),
+    ("이스케이프한 따옴표 안 << 로 흉내 낸 heredoc", BASH, 'echo "a\\" <<EOF \\"b"\nCMD\nEOF', ("tool", "shared")),
+    ("백틱 이스케이프한 따옴표 안 << 로 흉내 낸 heredoc", PS, 'echo "a`" <<EOF `"b"\nCMD\nEOF', ("shared",)),
+    ("cat heredoc > 파일 && bash 파일(같은 줄)", BASH, "cat <<'EOF' > /tmp/x.sh && bash /tmp/x.sh\nCMD\nEOF",
+     ("tool", "shared")),
+]
+REAL += [
+    (f"{name} 본문의 {'--no-verify push' if kind == 'tool' else '공유 대시보드 main push'}", tool, kind,
+     template.replace("CMD", HIDDEN_CMDS[kind]), "save")
+    for name, tool, template, kinds in HIDDEN for kind in kinds
+]
+REAL += [
     # 기록 보호 훅 몫: 보호 branch 강제 push·삭제
     ("세미콜론 뒤 main 강제 push", BASH, "tool", 'echo "done"; git push --force origin main', "history"),
     ("&& 뒤 release_AX 강제 push", BASH, "tool", "echo 'release' && git push --force origin release_AX", "history"),
