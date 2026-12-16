@@ -32,7 +32,6 @@ $Helpers   = Join-Path $PSScriptRoot 'build/screens'
 $NetGuard  = Join-Path $Helpers 'netguard'
 $OfficeDir = Join-Path $Repo 'plugins/kw-office'
 $KwDataLib = Join-Path $Repo 'plugins/kw-data/lib'
-$KwDataSandbox = Join-Path $Repo 'plugins/kw-data/skills/managing-sandbox/scripts/sandbox.py'
 $Base      = 'b96e54f'   # 이전 플러그인 폴더가 그대로여야 하는 commit
 $Python    = (Get-Command python -ErrorAction Stop).Source
 
@@ -179,6 +178,32 @@ try {
     Assert 'MissingKeyError 문구가 kw-data gateway.access_key() 의 발급 안내와 같음' ($nk -and $nkMsg -and $nk.error.message -eq $nkMsg) "받은 문구: $($nk.error.message)"
     Assert '접근 키가 없으면 요청을 보내지 않음' ($nk -and @($nk.requests).Count -eq 0)
 
+    # 화면 업로드 흐름의 키 없음(2026-12-16 결정: upload.fetch_winus 가 MissingKeyError 를 잡아 발급 안내를 화면에 보인다).
+    # 응답 모양: fetch_winus 는 다른 조회 실패(권한 없음·응답 이상)와 같이 (None, {"status": "failed", "message": ...}) 를 돌려주므로
+    # 화면 API 는 200 과 그 실패 응답을 돌려준다. 화면(ExcelFeaturePage.tsx)은 200 의 message 와 200 이 아닌 응답의 detail(글자)을
+    # 같은 자리에 보이므로, 4xx 와 detail 로 돌려줘도 통과로 본다. 500 은 화면에 「요청 실패(500)」만 보인다.
+    $ud = New-RunDir 'upload-nokey'
+    $null = Invoke-Py @((Join-Path $Helpers 'probe_upload.py'), $Back, (Join-Path $ud 'r.json'), (Join-Path $ud 'state'), '--kwdata-lib', $KwDataLib)
+    $uj = Read-Json (Join-Path $ud 'r.json')
+    $keyMsg = if ($uj -and $uj.kwdata.key_error) { [string]$uj.kwdata.key_error.message } else { '' }
+    $keyPage = if ($uj) { [string]$uj.kwdata.key_page } else { '' }
+    $hasGuide = { param($t) $keyMsg -and $keyPage -and ($t -is [string]) -and $t.Contains($keyMsg) -and $t.Contains($keyPage) }
+    $dr = if ($uj) { $uj.runs.direct } else { $null }
+    Assert '접근 키가 없으면 upload.fetch_winus 가 오류를 내지 않고 실패 응답(status failed)에 kw-data 의 발급 안내 문구(발급 화면 주소 포함)를 넣어 돌려줌' (
+        $dr -and -not $dr.exception -and $null -eq $dr.rows -and $dr.failed -and $dr.failed.status -eq 'failed' -and (& $hasGuide $dr.failed.message)) "결과: $($dr | ConvertTo-Json -Compress -Depth 4) 오류: $($uj.error.message)"
+    Assert '접근 키가 없으면 upload.fetch_winus 가 요청을 보내지 않음' ($dr -and @($dr.requests).Count -eq 0)
+    foreach ($c in @(@{ n = '업로드(POST /upload)'; k = 'upload' }, @{ n = 'WINUS 다시 받기(POST /refetch)'; k = 'refetch' })) {
+        $r = if ($uj) { $uj.runs[$c.k] } else { $null }
+        $sc = if ($r) { $r.status_code } else { $null }
+        $shown = $r -and $r.body -and (($sc -eq 200 -and ($r.body.status -in @('failed', 'rejected')) -and (& $hasGuide $r.body.message)) -or
+                                       ($sc -ge 400 -and $sc -lt 500 -and (& $hasGuide $r.body.detail)))
+        Assert "접근 키가 없으면 화면 API $($c.n)이 500 이 아니라 발급 안내(kw-data 문구·발급 화면 주소)를 화면에 보일 응답으로 돌려줌(상태 코드 $sc)" $shown "응답: $($r | ConvertTo-Json -Compress -Depth 4)"
+        Assert "접근 키가 없으면 화면 API $($c.n)이 요청을 보내지 않음" ($r -and $null -ne $r.requests -and @($r.requests).Count -eq 0)
+        $rk = if ($uj) { $uj.runs["$($c.k)_key"] } else { $null }
+        Assert "대조: 접근 키가 있으면 같은 $($c.n) 흐름이 WINUS 조회 1건을 보내고 저장함(키 없음 실행이 조회 단계까지 가는 흐름임)" (
+            $rk -and $rk.status_code -eq 200 -and $rk.body.status -eq 'saved' -and @($rk.requests).Count -eq 1) "응답: $($rk | ConvertTo-Json -Compress -Depth 4)"
+    }
+
     # 주소·키를 gateway_url()·access_key() 로 얻는지(복사본의 두 함수를 표시 값으로 바꿔 실행)
     $sw = Invoke-Probe $Back 'winus' $key @('--sentinel')
     $ss = Invoke-Probe $Back 'store' @{} @('--sentinel')
@@ -303,13 +328,20 @@ try {
 
     # ══ 5. D6: 샌드박스 create 안내를 인자 해석기에 넣기 ══
     Write-Host '--- D6 샌드박스 create 안내 ---'
-    $bxText = Read-Text (Join-Path (New-Skill 'building-dashboard-from-excel') 'SKILL.md')
-    $copySandbox = @(Get-ChildItem (New-Skill 'building-dashboard-from-excel') -Recurse -File -Filter 'sandbox.py' -ErrorAction SilentlyContinue)
-    $sandboxPy = if ($copySandbox.Count) { $copySandbox[0].FullName } else { $KwDataSandbox }
-    Write-Host "    인자 해석기: $sandboxPy"
-    $spans = @([regex]::Matches((Get-Section $bxText '11\.'), '`([^`]*\bcreate\s+--spec\b[^`]*)`') | ForEach-Object { $_.Groups[1].Value })
+    # 2026-12-16 결정: kw-data 는 꺼질 수 있으므로 엑셀 스킬 안에 sandbox.py 복사본을 두고 11단계는 그 복사본을 쓴다.
+    # 복사본과 kw-data 원본의 일치 검사는 단위 7b 소관이라 여기서 하지 않는다.
+    $bxSkill = New-Skill 'building-dashboard-from-excel'
+    $bxText = Read-Text (Join-Path $bxSkill 'SKILL.md')
+    $copySandbox = @(Get-ChildItem $bxSkill -Recurse -File -Filter 'sandbox.py' -ErrorAction SilentlyContinue)
+    Assert "엑셀 스킬 안에 sandbox.py 복사본이 하나 있음($(@($copySandbox | ForEach-Object { $_.FullName.Substring($bxSkill.Length + 1) }) -join ', '))" ($copySandbox.Count -eq 1)
+    $sandboxPy = if ($copySandbox.Count -eq 1) { $copySandbox[0].FullName } else { $null }
+    Write-Host "    인자 해석기: $(if ($sandboxPy) { $sandboxPy } else { '<복사본 없음>' })"
+    $sec11 = Get-Section $bxText '11\.'
+    $copyRel = if ($sandboxPy) { $sandboxPy.Substring($bxSkill.Length + 1).Replace('\', '/') } else { '<복사본 없음>' }
+    Assert "엑셀 스킬 11단계가 복사본을 `${CLAUDE_SKILL_DIR}/$copyRel 로 실행함" ($sandboxPy -and $sec11.Contains('${CLAUDE_SKILL_DIR}/' + $copyRel))
+    $spans = @([regex]::Matches($sec11, '`([^`]*\bcreate\s+--spec\b[^`]*)`') | ForEach-Object { $_.Groups[1].Value })
     Assert "엑셀 스킬 11단계에 샌드박스 create --spec 안내가 있음($($spans.Count)곳)" ($spans.Count -gt 0)
-    foreach ($sp in $spans) {
+    foreach ($sp in $(if ($sandboxPy) { $spans } else { @() })) {
         $cmdText = [regex]::Replace($sp, '<[^>]*>', 'X')
         $cmdText = $cmdText -replace '^.*?\bcreate\b', 'create'
         $argv = @([regex]::Matches($cmdText, '"([^"]*)"|''([^'']*)''|(\S+)') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } elseif ($_.Groups[2].Success) { $_.Groups[2].Value } else { $_.Groups[3].Value } })
@@ -337,8 +369,8 @@ try {
             -not $n.error -and $n.code -eq 0 -and (@($n.used) -join ',') -eq 'onexc' -and $n.base -and -not $n.base_left)
     } else { Note "3.12 이상 분기: 이 PC 파이썬이 3.12 미만이라 실행하지 못함" }
 
-    # ══ 7. 엑셀 스킬이 엑셀 분석기를 찾는다(분석기는 kw-office 로 옮겨짐) ══
-    Write-Host '--- 엑셀 스킬 → 엑셀 분석기(kw-office) ---'
+    # ══ 7. 엑셀 스킬이 엑셀 분석기를 찾는다(원본은 kw-office 로 옮겨지고, 엑셀 스킬은 안에 둔 복사본을 쓴다) ══
+    Write-Host '--- 엑셀 스킬 → 엑셀 분석기(스킬 안 복사본) ---'
     $xlsx = Join-Path $Work 'book.xlsx'
     $null = Invoke-Py @((Join-Path $Helpers 'probe_misc.py'), 'xlsx', $xlsx)
     $resultsJson = Join-Path $Work 'results.json'
@@ -351,6 +383,10 @@ try {
         $null = Invoke-Py @((Join-Path $Helpers 'probe_misc.py'), 'analyzer', $scripts, $xlsx, (Join-Path $d 'r.json')) $Vars
         $aj = Read-Json (Join-Path $d 'r.json')
         Assert "${label}: initial_load.open_book 이 분석기로 엑셀을 엶" ($aj -and -not $aj.error -and $aj.book -eq 'Book') "결과: $($aj | ConvertTo-Json -Compress)"
+        # 2026-12-16 결정: 분석기는 엑셀 스킬 안의 복사본을 쓴다(다른 플러그인 폴더의 버전 경로를 찾지 않음). 원본과의 일치 검사는 단위 7b 소관.
+        $ec = if ($aj -and $aj.explain_cell) { [IO.Path]::GetFullPath([string]$aj.explain_cell) } else { '' }
+        $root = [IO.Path]::GetFullPath($excelSkill).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        Assert "${label}: 분석기(explain_cell)를 엑셀 스킬 안의 복사본에서 불러옴(불러온 파일: $ec)" ($ec -and $ec.StartsWith($root, [StringComparison]::OrdinalIgnoreCase))
         $tp = Invoke-Py @((Join-Path $Helpers 'probe_misc.py'), 'offline', (Join-Path $scripts 'table_plan.py'), 'check', $xlsx, '--results', $resultsJson, '--facts', $factsJson) $Vars
         Assert "${label}: table_plan.py check 가 분석기를 불러 끝남(종료 코드 0)" ($tp.Exit -eq 0) (($tp.Out.Trim() -split "`n" | Select-Object -Last 3) -join ' / ')
     }
