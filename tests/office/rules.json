@@ -1,0 +1,6 @@
+{
+  "servers": {"TESTSRV": "WINUS"},
+  "schemas": {"SCHEMA_A": "WINUS"},
+  "links": {"TESTLINK": "WFS"},
+  "paths": {}
+}
