@@ -176,45 +176,21 @@ def _blank_comments(command):
     return "".join(chars)
 
 
-HEREDOC_STOP = set(" \t\r\n;&|<>()")
-
-
-def _heredoc_word(command, index):
-    """<< 뒤의 끝 표시 단어를 읽어 (끝 표시, 따옴표로 감쌌는가, 단어 끝 위치) 를 돌려준다. 단어가 없으면 끝 표시는 "" 다."""
-    size = len(command)
-    while index < size and command[index] in " \t":
-        index += 1
-    value, quoted = [], False
-    while index < size and command[index] not in HEREDOC_STOP:
-        char = command[index]
-        if char in "'\"":
-            close = command.find(char, index + 1)
-            if close < 0:
-                return "", False, size
-            value.append(command[index + 1:close])
-            quoted, index = True, close + 1
-        elif char == "\\":
-            quoted = True
-            value.append(command[index + 1:index + 2])
-            index += 2
-        else:
-            value.append(char)
-            index += 1
-    return "".join(value), quoted, index
-
+# Bash 도구 입력인가. main 이 훅 입력의 tool_name 으로 정한다. heredoc 본문은 Bash 도구 입력에서만 비운다(결정 기록
+# 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」). PowerShell 도구 입력이나 tool_name 이 없는 입력은 비우지 않는다.
+_BASH_INPUT = [False]
 
 # 본문을 비우는 heredoc 의 여는 줄에 들어가면 안 되는 글자다. 파이프·명령 나누기·백그라운드 실행·묶음·명령 치환·프로세스
 # 치환($(·<(·>( 는 괄호로 잡는다)·역슬래시·백틱이 있으면 본문이 셸에 넘어갈 수 있다(결정 기록 2026-12-16 「단위 6a 판정
 # 불합격 2회 처리」).
 HEREDOC_LINE_FORBIDDEN = set("|&;{}()`\\")
-# 앞 줄에 나오면 그 뒤 heredoc 본문을 비우지 않는 낱말이다. 뒤의 줄이 묶음·반복 안에 있거나, cat·tee·git 이 다른 명령으로
-# 바뀌었거나, 쓴 파일을 다른 명령이 읽고 있을 수 있다.
-HEREDOC_UNSAFE_WORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac",
-                        "select", "function", "coproc", "alias", "enable", "hash", "shopt", "mkfifo", "mknod"}
-HEREDOC_UNSAFE_ASSIGNMENT = re.compile(r"^(PATH|BASH_ENV|ENV)=")
 HEREDOC_OPS = ("<<<", "<<-", "<<", ">>", ">")
 HEREDOC_OPEN = ("<<", "<<-")
 HEREDOC_WRITE = (">", ">>")
+# 본문을 비우는 heredoc 의 끝 표시다. 따옴표를 뺀 글자가 이 형태여야 한다.
+HEREDOC_DELIMITER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# 따옴표 없는 끝 표시의 본문에 있으면 본문을 비우지 않는 글자다. 터미널이 줄 이음·명령 치환으로 읽는다.
+HEREDOC_LIVE_MARKS = ("\\", "$(", "`")
 
 
 def _heredoc_line_tokens(line):
@@ -253,17 +229,18 @@ def _heredoc_line_tokens(line):
     return tokens
 
 
-def _heredoc_line_allowed(line):
-    """여는 줄 전체가 본문을 비우는 형태 중 하나와 정확히 일치하는가.
+def _heredoc_open(line):
+    """여는 줄 전체가 본문을 비우는 형태 중 하나와 정확히 일치하면 (<< 또는 <<-, 끝 표시 단어) 를, 아니면 None 을 돌려준다.
 
-    cat [> 또는 >> 파일] <<[-]끝 [> 또는 >> 파일], tee [-a] 파일 <<[-]끝, git commit [옵션] -F - <<[-]끝. 끝 표시는 따옴표가
-    있어도 없어도 된다. 명령 이름과 -a·-F·- 는 따옴표 없는 글자 그대로여야 한다.
+    cat [> 또는 >> 파일] <<[-]끝 [> 또는 >> 파일], tee [-a] 파일 <<[-]끝, git commit [옵션] -F - <<[-]끝. 명령 이름과
+    -a·-F·- 는 따옴표 없는 글자 그대로여야 한다. 끝 표시 단어의 형태는 부르는 쪽이 본다.
     """
-    tokens = _heredoc_line_tokens(line.rstrip("\r"))
+    tokens = _heredoc_line_tokens(line)
     if not tokens or [kind for kind, _ in tokens].count("op") > 3:
-        return False
-    if sum(1 for kind, text in tokens if kind == "op" and text in HEREDOC_OPEN) != 1:
-        return False
+        return None
+    opens = [position for position, (kind, text) in enumerate(tokens) if kind == "op" and text in HEREDOC_OPEN]
+    if len(opens) != 1:
+        return None
 
     def heredoc_at(position):
         return (position + 1 < len(tokens) and tokens[position][0] == "op" and tokens[position][1] in HEREDOC_OPEN
@@ -273,144 +250,76 @@ def _heredoc_line_allowed(line):
         return (position + 1 < len(tokens) and tokens[position][0] == "op" and tokens[position][1] in HEREDOC_WRITE
                 and tokens[position + 1][0] == "word")
 
-    first = tokens[0]
+    first, allowed = tokens[0], False
     if first == ("word", "cat"):
         position = 1
         if write_at(position):
             position += 2
-        if not heredoc_at(position):
-            return False
-        position += 2
-        if write_at(position):
+        if heredoc_at(position):
             position += 2
-        return position == len(tokens)
-    if first == ("word", "tee"):
+            if write_at(position):
+                position += 2
+            allowed = position == len(tokens)
+    elif first == ("word", "tee"):
         position = 1
         if tokens[position:position + 1] == [("word", "-a")]:
             position += 1
-        if position >= len(tokens) or tokens[position][0] != "word" or tokens[position][1].startswith("-"):
-            return False
-        return heredoc_at(position + 1) and position + 3 == len(tokens)
-    if tokens[:2] == [("word", "git"), ("word", "commit")]:
-        if len(tokens) < 6 or not heredoc_at(len(tokens) - 2):
-            return False
-        if tokens[-4:-2] != [("word", "-F"), ("word", "-")]:
-            return False
-        return all(kind == "word" and text.startswith("-") for kind, text in tokens[2:-4])
-    return False
+        allowed = (position < len(tokens) and tokens[position][0] == "word" and not tokens[position][1].startswith("-")
+                   and heredoc_at(position + 1) and position + 3 == len(tokens))
+    elif tokens[:2] == [("word", "git"), ("word", "commit")]:
+        allowed = (len(tokens) >= 6 and heredoc_at(len(tokens) - 2) and tokens[-4:-2] == [("word", "-F"), ("word", "-")]
+                   and all(kind == "word" and text.startswith("-") for kind, text in tokens[2:-4]))
+    if not allowed:
+        return None
+    return tokens[opens[0]][1], tokens[opens[0] + 1][1]
 
 
 def _blank_heredocs(command):
-    """본문을 실행하지 않는 형태의 Bash heredoc 본문과 끝 표시 줄만 같은 길이의 공백으로 바꾼다. 줄바꿈과 글자 위치는 그대로다.
+    """명령 전체가 본문을 실행하지 않는 한 문장짜리 Bash heredoc 이면 본문과 끝 표시 줄을 같은 길이의 공백으로 바꾼다.
 
-    결정 기록 2026-12-16 「단위 6a 판정 불합격 2회 처리」에 따라 본문을 비우는 조건은 다음을 모두 만족할 때뿐이다.
-    - 여는 줄 전체가 _heredoc_line_allowed 의 형태(cat·tee·git commit -F -)와 정확히 일치한다. 그 줄에는 파이프·&&·||·;·&·
-      중괄호·괄호·$(·<(·>(·역슬래시·백틱이 없다.
-    - heredoc 이 중괄호·괄호·명령 치환·여러 줄 따옴표 안에 있지 않다. 앞 줄에 묶음 글자({ } ( ) 백틱 역슬래시), 따옴표 안의
-      $( ·백틱·역슬래시, 백그라운드 실행 &, 묶음·반복·별칭 낱말(HEREDOC_UNSAFE_WORDS), PATH 바꾸기가 나오면 그 뒤의 heredoc
-      은 하나도 비우지 않는다.
-    - 끝 표시 줄이 있고, 따옴표 없는 끝 표시이면 본문에 $( 나 백틱이 없다(터미널이 그 안의 명령을 실행한다).
-    그 밖의 모든 heredoc 은 b96e54f 처럼 본문을 명령으로 읽는다. 판정이 모호하면 명령으로 읽는다.
+    줄바꿈과 글자 위치는 그대로다. 결정 기록 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」에 따라 본문을 비우는 조건은
+    다음을 모두 만족할 때뿐이다.
+    - Bash 도구 입력이다(_BASH_INPUT). PowerShell 도구 입력은 비우지 않는다.
+    - 명령 전체가 여는 줄 한 줄, 본문, 끝 표시 줄로만 이루어진다. 앞뒤에 다른 줄이 없다. 맨 끝 줄바꿈 하나는 뒤에 아무 명령도
+      없으므로 허용한다. 줄바꿈 앞 \\r 이 있으면 터미널이 끝 표시 줄을 어떻게 읽는지 모호하므로 비우지 않는다.
+    - 여는 줄 전체가 _heredoc_open 의 형태(cat·tee·git commit -F -)와 정확히 일치한다.
+    - 끝 표시가 HEREDOC_DELIMITER 형태이고, 따옴표가 없거나 작은따옴표·큰따옴표 한 쌍으로 전체를 감쌌다($'…'·$"…" 는 아님).
+      <<- 는 끝 표시 줄 앞의 탭만 뗀다. 끝 표시 줄은 명령의 마지막 줄 하나뿐이다.
+    - 따옴표 없는 끝 표시이면 본문에 역슬래시·$(·백틱이 없다(터미널이 줄 이음·명령 치환으로 읽는다).
+    그 밖에는 b96e54f 처럼 명령 전체를 그대로 읽는다. 판정이 모호하면 비우지 않는다.
     """
-    chars, index, size = list(command), 0, len(command)
-    quote, word, pending, line_start = None, [], [], 0
+    if not _BASH_INPUT[0] or "\r" in command:
+        return command
+    lines = command.split("\n")
+    if len(lines) > 2 and lines[-1] == "":
+        lines.pop()  # 맨 끝 줄바꿈 하나
+    if len(lines) < 2:
+        return command
+    opened = _heredoc_open(lines[0])
+    if opened is None:
+        return command
+    op, word = opened
+    quoted = word[:1] in ("'", '"')
+    if quoted and (len(word) < 2 or word[-1] != word[0]):
+        return command
+    delimiter = word[1:-1] if quoted else word
+    if not HEREDOC_DELIMITER.fullmatch(delimiter):
+        return command
+    strip_tabs = op == "<<-"
 
-    def unsafe_word():
-        text = "".join(word)
-        word.clear()
-        return text in HEREDOC_UNSAFE_WORDS or bool(HEREDOC_UNSAFE_ASSIGNMENT.match(text))
+    def is_end(line):
+        return (line.lstrip("\t") if strip_tabs else line) == delimiter
 
-    while index < size:
-        char = command[index]
-        if quote:
-            if char == quote:
-                quote = None
-            elif char == "\n" or (quote == '"' and (char in "\\`" or command.startswith("$(", index))):
-                return "".join(chars)
-            word.append(char)
-            index += 1
-            continue
-        if char == "\n":
-            if unsafe_word():
-                return "".join(chars)
-            allowed = len(pending) == 1 and _heredoc_line_allowed(command[line_start:index])
-            index += 1
-            for delimiter, strip_tabs, quoted in pending:
-                end = _heredoc_end(command, index, delimiter, strip_tabs)
-                if end is None:
-                    return "".join(chars)
-                body = command[index:end]
-                if allowed and (quoted or ("$(" not in body and "`" not in body)):
-                    for position in range(index, end):
-                        if command[position] != "\n":
-                            chars[position] = " "
-                index = end
-            pending, line_start = [], index
-            continue
-        if char in "{}()`\\":
-            return "".join(chars)
-        if char == "&":
-            lone = not (command.startswith("&&", index) or command.startswith("&>", index)
-                        or (index > 0 and command[index - 1] in "&<>"))
-            if lone:
-                return "".join(chars)
-        if char.isspace() or char in SEPARATOR_CHARS:
-            if unsafe_word():
-                return "".join(chars)
-            index += 1
-            continue
-        if char == "#" and not word:
-            end = command.find("\n", index)
-            index = size if end < 0 else end
-            continue
-        if char in "'\"":
-            quote = char
-            word.append(char)
-            index += 1
-            continue
-        if command.startswith("<<<", index):
-            if unsafe_word():
-                return "".join(chars)
-            index += 3
-            continue
-        if command.startswith("<<", index):
-            if unsafe_word():
-                return "".join(chars)
-            index += 2
-            strip_tabs = command.startswith("-", index)
-            index += 1 if strip_tabs else 0
-            delimiter, quoted, index = _heredoc_word(command, index)
-            if not delimiter:
-                return "".join(chars)
-            pending.append((delimiter, strip_tabs, quoted))
-            continue
-        if char in "<>":
-            if unsafe_word():
-                return "".join(chars)
-            index += 1
-            continue
-        word.append(char)
-        index += 1
-    return "".join(chars)
-
-
-def _heredoc_end(command, start, delimiter, strip_tabs):
-    """start 부터 끝 표시 줄까지(그 줄의 줄바꿈 포함) 의 끝 위치를 돌려준다. 끝 표시 줄이 없으면 None 이다."""
-    index = start
-    while index < len(command):
-        newline = command.find("\n", index)
-        line_end = len(command) if newline < 0 else newline
-        line = command[index:line_end].rstrip("\r")
-        if (line.lstrip("\t") if strip_tabs else line) == delimiter:
-            return line_end if newline < 0 else newline + 1
-        if newline < 0:
-            return None
-        index = newline + 1
-    return None
+    if not is_end(lines[-1]) or any(is_end(line) for line in lines[1:-1]):
+        return command
+    if not quoted and any(mark in "\n".join(lines[1:-1]) for mark in HEREDOC_LIVE_MARKS):
+        return command
+    start = len(lines[0]) + 1
+    return command[:start] + re.sub(r"[^\n]", " ", command[start:])
 
 
 def segments(command):
-    """명령을 조각으로 나눈다. 따옴표 안의 ; 는 나누지 않고, 터미널 주석과 heredoc 본문은 읽지 않는다."""
+    """명령을 조각으로 나눈다. 따옴표 안의 ; 는 나누지 않고, 터미널 주석과 _blank_heredocs 가 비운 heredoc 본문은 읽지 않는다."""
     text = _blank_comments(_blank_heredocs(command)).replace("\r\n", "\n").replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=SEPARATOR_CHARS)
     lexer.whitespace_split = True
@@ -1643,6 +1552,7 @@ def main():
     try:
         payload = json.loads(_RAW.decode("utf-8") or "{}")
         command = (payload.get("tool_input") or {}).get("command") or ""
+        _BASH_INPUT[0] = payload.get("tool_name") == "Bash"
         if not MAY_CONCERN.search(command):
             return 0
         import transition
