@@ -220,6 +220,43 @@ $x = Start-Migration 'mig-dash-off' @{ Disabled = @($dash) }
 $s2 = $x.S2
 Check 'kw-dashboard(권장) 비활성화: kw-office·kw-build 활성화를 "다시 활성화한 것" 에 따로 적는다' { ($s2.Output -match "$([regex]::Escape($office)) \(이전 이름일 때") -and ($s2.Output -match "$([regex]::Escape($build)) \(이전 이름일 때") }
 
+Write-Host '(7) 권장 따라가기: kw-data 설치 뒤 비활성화에 실패하면 다음 동기화가 다시 시도한다'
+# kw-devops 를 비활성화한 PC 에서 두 번째 세션의 disable kw-data 만 실패시킨다. 두 번째 세션의 단계 3 이 kw-devops 를 제거하므로
+# 세 번째 세션은 kw-devops 가 없는 PC 에서 재시도해야 한다. 이전 플러그인이 비활성화였다는 사실을 어디에 남길지는 구현에 맡긴다.
+$x = Start-Migration 'mig-devops-off-disable-fail' @{ Disabled = @($devops) } -Fail2 "disable $data"
+$s2 = $x.S2
+Check '비활성화 실패: kw-data 는 설치되어 있고 실패를 보고한다(종료 코드 1, "비활성화하지 못했습니다: kw-data")' { (Has $s2 $data) -and ($s2.ExitCode -eq 1) -and ($s2.Output -match "비활성화하지 못했습니다: $([regex]::Escape($data))") }
+Check '비활성화 실패: 사용자가 직접 비활성화하는 명령 "claude plugin disable kw-data@kiwoom-ax" 를 안내한다' { $s2.Output -match "claude plugin disable $([regex]::Escape($data))" }
+Check '비활성화 실패: suggestedDone 에 kw-data 를 적지 않는다' { $s2.SuggestedDone -notcontains $data }
+Check '비활성화 실패: 같은 세션의 단계 3 이 kw-devops 를 제거한다(다음 세션은 kw-devops 없이 재시도한다)' { -not (Has $s2 $devops) }
+$s3 = Invoke-FakePcSync -Pc $x.S2.Pc -PluginRoot (Get-FakeInstallPath $x.S2.Pc $ctId) -Steps '2,3'
+Check '다음 동기화: claude plugin disable kw-data 를 다시 호출하고 kw-data 가 비활성화(false)된다' { (Called $s3 "^plugin disable $([regex]::Escape($data))( |$)") -and ($s3.Enabled.$data -eq $false) }
+Check '다음 동기화: 비활성화에 성공하면 suggestedDone 에 kw-data 를 적는다' { $s3.SuggestedDone -contains $data }
+Check '다음 동기화: kw-data 를 다시 설치하거나 활성화하지 않고 실패 없이 끝난다(종료 코드 0)' { -not (Called $s3 "^plugin (install|enable) $([regex]::Escape($data))") -and ($s3.ExitCode -eq 0) }
+
+Write-Host '(8) 권장 따라가기의 이전 플러그인 판정은 설치 폴더가 실제로 있는지로 한다(필수·폐기 판정과 같은 기준)'
+# 세 PC 모두 suggestedDone 에 kw-devops 가 있다. 설치 폴더가 없으면 사용자가 제거한 것으로 본다.
+# 다만 설치 기록 파일(installed_plugins.json) 자체가 없으면 판정 근거가 없으므로 이번에는 설치하지 않고 suggestedDone 에도 적지 않는다.
+$m = New-TestManifest -Suggested @($follows)
+$dir = Join-Path $tmp 'follows-no-ip-file'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+Remove-Item -LiteralPath (Join-Path $pc.Plugins 'installed_plugins.json') -Force
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
+Check '설치 기록 파일이 없는 PC: kw-data 를 설치하지 않는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and -not (Has $r $data) }
+Check '설치 기록 파일이 없는 PC: suggestedDone 에 kw-data 를 적지 않는다(다음에 다시 판정한다)' { ($r.SuggestedDone -notcontains $data) -and ($r.SuggestedDone -contains $devops) }
+
+$dir = Join-Path $tmp 'follows-no-plugins-key'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+Write-FakePcJson (Join-Path $pc.Plugins 'installed_plugins.json') ([ordered]@{ version = 2 })
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
+Check '설치 기록에 plugins 항목이 없는 PC: kw-devops 를 제거한 것으로 보고 kw-data 를 설치하지 않고 suggestedDone 에 적는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and ($r.SuggestedDone -contains $data) }
+
+$dir = Join-Path $tmp 'follows-folder-gone'
+$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($devops) -SuggestedDone @($devops)
+Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-devops') -Recurse -Force
+$r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
+Check 'kw-devops 기록은 있으나 설치 폴더가 없는 PC: kw-data 를 설치하지 않고 suggestedDone 에 적는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and -not (Has $r $data) -and ($r.SuggestedDone -contains $data) }
+
 Write-Host '(6) 설치기와 닿는 통로: param 블록과 경로'
 function Get-ParamText([string]$Text) {
     $tokens = $null; $errs = $null

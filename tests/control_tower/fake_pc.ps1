@@ -244,7 +244,10 @@ function Invoke-FakePcSync {
     $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSeconds * 1000)) { try { $p.Kill($true) } catch { }; throw "동기화가 $TimeoutSeconds 초 안에 끝나지 않았습니다." }
     $p.WaitForExit()
-    $ip = Get-Content -LiteralPath (Join-Path $Pc.Plugins 'installed_plugins.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    # 설치 기록이 없거나 plugins 항목이 없는 PC 도 시험한다. 그때 Installed 는 빈 값이다.
+    $ipFile = Join-Path $Pc.Plugins 'installed_plugins.json'
+    $ip = if (Test-Path -LiteralPath $ipFile) { Get-Content -LiteralPath $ipFile -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $ipOf = if ($null -ne $ip -and $null -ne $ip.PSObject.Properties['plugins']) { $ip.plugins } else { [pscustomobject]@{} }
     $set = Get-Content -LiteralPath (Join-Path $Pc.Config 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $state = @{}
     foreach ($l in @(Get-Content -LiteralPath (Join-Path $Pc.Config 'kw-control-tower.state') -Encoding UTF8 -ErrorAction SilentlyContinue)) {
@@ -254,7 +257,7 @@ function Invoke-FakePcSync {
         ExitCode = $p.ExitCode
         Output = ($o.Result + "`n" + $e.Result)
         Calls = @(if (Test-Path -LiteralPath $Pc.CallLog) { Get-Content -LiteralPath $Pc.CallLog -Encoding UTF8 })
-        Installed = $ip.plugins
+        Installed = $ipOf
         Enabled = $set.enabledPlugins
         State = $state
         SuggestedDone = @("$($state['suggestedDone'])" -split ';' | Where-Object { $_ })
