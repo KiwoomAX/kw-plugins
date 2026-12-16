@@ -389,6 +389,11 @@ try {
     if ($disabled.Count -gt 0) {
         Add-Note 2 "필수 플러그인이 비활성화되어 있습니다: $($disabled -join ', ')"
     }
+    # 지난 동기화가 권장 플러그인을 설치한 뒤 비활성화에 실패하면 상태 파일의 followsOff 에 적는다. 동기화 단계 2 가 다시 시도한다.
+    $offLeft = @("$($kwState['followsOff'])" -split ';' | Where-Object { $_ })
+    if ($offLeft.Count -gt 0) {
+        Add-Note 2 "권장 플러그인 비활성화를 다시 시도합니다: $($offLeft -join ', ')"
+    }
 
     # --- 질문 3. 폐기한 플러그인이 남았나 ----------------------------------
     $staleP = [System.Collections.ArrayList]::new()
