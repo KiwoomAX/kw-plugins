@@ -719,9 +719,10 @@ try {
             # 판정되기 때문이다. 그때 사용자가 이전 플러그인 ID 를 비활성화해 두었다면 install 이 그 뜻을 조용히
             # 뒤집는다. 활성화 자체는 회사가 필수로 정했으니 맞지만, 알리지 않고 지나가면 아래
             # '다시 활성화한 것' 이 비어 사용자가 자기 결정이 뒤집힌 줄 모른다.
+            # replacedBy 는 플러그인 ID 하나이거나 여러 개(배열)다. 여러 개면 그 가운데 이 플러그인이 있는지 본다.
             $wasOff = $false
             foreach ($rp in @($manifest.retiredPlugins)) {
-                if ((Get-Prop $rp 'replacedBy') -ne $id) { continue }
+                if (@(Get-Prop $rp 'replacedBy') -notcontains $id) { continue }
                 $oldId = Get-Prop $rp 'id'
                 if ($oldId -and (Get-Prop $enabled $oldId) -eq $false) { $wasOff = $true }
             }
@@ -746,14 +747,39 @@ try {
     # 권장은 플러그인마다 한 번만 설치한다. 설치했거나 이미 있던 것은 suggestedDone 에 적고, 사용자가
     # 나중에 제거해도 다시 설치하지 않는다. uninstall 은 흔적을 모두 삭제해 제거한 것과 처음 보는 것이
     # 구별되지 않으므로 이 기록이 유일한 근거다. 설치에 실패한 것만 다음에 다시 시도한다.
+    #
+    # 권장 항목은 플러그인 ID 이거나 { "id": <플러그인 ID>, "follows": <이전 플러그인 ID> } 다. follows 는 이전 권장
+    # 플러그인을 이어받는 새 플러그인에 적고, 사용자가 이전 플러그인에 내린 결정을 새 플러그인에도 그대로 적용한다.
+    # 이전 플러그인을 제거했으면(suggestedDone 에 있고 설치되어 있지 않음) 새 플러그인도 설치하지 않고 처리한 것으로 적는다.
+    # 이전 플러그인을 비활성화해 두었으면 새 플러그인을 설치한 뒤 비활성화한다(2026-09-29 사용자 결정: 비활성화한 권장 플러그인은 그대로 둔다).
     $done = @(Get-SuggestedDone $state)
-    foreach ($id in @(if (-not $UpdateOnly) { $manifest.suggested })) {
+    foreach ($item in @(if (-not $UpdateOnly) { $manifest.suggested })) {
+        if ($item -is [string]) { $id = $item; $follows = '' }
+        else { $id = "$(Get-Prop $item 'id')"; $follows = "$(Get-Prop $item 'follows')" }
+        if (-not $id) { continue }
         if ($done -contains $id) { continue }
         if ($null -ne (Get-Prop $installedOf $id)) { $done += $id; continue }
+        $keepOff = $false
+        if ($follows) {
+            $prevHere = $null -ne (Get-Prop $installedOf $follows)
+            if (-not $prevHere -and $done -contains $follows) {
+                Say "$id : 이어받는 $follows 를 제거해 두셔서 설치하지 않습니다."
+                $done += $id
+                continue
+            }
+            $keepOff = $prevHere -and ((Get-Prop $enabled $follows) -eq $false)
+        }
         if (Invoke-Claude @('plugin', 'install', $id) -Optional) {
             Note "권장 플러그인을 설치했습니다: $id"
             $script:Restart = $true
             $done += $id
+            if ($keepOff) {
+                # 설치에 성공했으니 비활성화에 실패해도 suggestedDone 에 적는다. 다시 설치하지 않고 실패만 알린다.
+                if (Invoke-Claude @('plugin', 'disable', $id) -Optional) {
+                    Note "이어받는 $follows 를 비활성화해 두셔서 권장 플러그인도 비활성화했습니다: $id"
+                }
+                else { Fail '2' "권장 플러그인을 비활성화하지 못했습니다: $id" -NoStuck }
+            }
         }
         else { Fail '2' "권장 플러그인 설치에 실패했습니다: $id" -NoStuck }
     }
@@ -845,17 +871,21 @@ try {
 
         # 대체가 확인된 뒤에만 제거한다. 먼저 제거하고 설치가 실패하면 그 플러그인이 아예
         # 없는 PC 가 된다(2026-09-06 이 PC 에서 문서 스킬이 그렇게 사라졌다).
-        $by = Get-Prop $p 'replacedBy'
-        if ($by) {
-            $ipNow = Read-Json (Join-Path $pluginsDir 'installed_plugins.json')
-            $entryNow = Get-Prop (Get-Prop $ipNow 'plugins') $by
-            $replacedOnDisk = $false
-            foreach ($scope in @($entryNow)) {
-                $pth = Get-Prop $scope 'installPath'
-                if ($pth -and (Test-Path -LiteralPath $pth)) { $replacedOnDisk = $true }
-            }
-            if (-not $replacedOnDisk) {
-                Say "$id : 대체할 $by 가 아직 설치되지 않아 그대로 둡니다."
+        # replacedBy 는 플러그인 ID 하나이거나 여러 개(배열)다. 기능이 둘로 나뉜 플러그인은 여러 개를 적고,
+        # 그 플러그인이 모두 설치 폴더에 있을 때만 제거한다. 하나라도 없으면 그 기능이 빠진 PC 가 된다.
+        $by = @(Get-Prop $p 'replacedBy' | Where-Object { $_ })
+        if ($by.Count -gt 0) {
+            $ipNowOf = Get-Prop (Read-Json (Join-Path $pluginsDir 'installed_plugins.json')) 'plugins'
+            $notYet = @($by | Where-Object {
+                $onDisk = $false
+                foreach ($scope in @(Get-Prop $ipNowOf $_)) {
+                    $pth = Get-Prop $scope 'installPath'
+                    if ($pth -and (Test-Path -LiteralPath $pth)) { $onDisk = $true }
+                }
+                -not $onDisk
+            })
+            if ($notYet.Count -gt 0) {
+                Say "$id : 대체할 $($notYet -join ', ') 가 아직 설치되지 않아 그대로 둡니다."
                 continue
             }
         }
