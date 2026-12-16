@@ -257,6 +257,57 @@ Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-devops') -Re
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check 'kw-devops 기록은 있으나 설치 폴더가 없는 PC: kw-data 를 설치하지 않고 suggestedDone 에 적는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and -not (Has $r $data) -and ($r.SuggestedDone -contains $data) }
 
+Write-Host '(9) 세션 점검 훅: 목록과 다른 곳이 없어도 followsOff 가 있으면 동기화 단계 2 를 호출한다'
+# 목록과 다른 곳이 하나도 없는 PC 를 만든다. 필수(kw-build)는 설치·활성, 폐기 없음, 사내 지침 복사본과 CLAUDE.md 블록 일치,
+# 자동 업데이트 2곳 활성, 라이브러리 목록 확인값 일치, 최근 업데이트 시각, outputStyle·model 있음, PATH 에 node 없음.
+# 차이는 상태 파일의 followsOff 하나다(지난 동기화가 kw-data 설치 뒤 비활성화에 실패한 PC).
+# 훅의 질문 7 은 실제 사용자 환경 변수 PYTHONUTF8 을 읽는다. 없으면 훅이 동기화 단계 5 를 호출해 실제 사용자 환경 변수를 바꾸므로
+# 그때는 훅을 실행하지 않고 실패로 적는다.
+function New-QuietPc([string]$Name, [string[]]$StateLines) {
+    $dir = Join-Path $tmp $Name
+    $ct = New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest (New-TestManifest -Required @($build) -Suggested @([ordered]@{ id = $data; follows = $devops }))
+    $pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($ctId, $build, $data) -SuggestedDone @($devops)
+    $sp = Join-Path $pc.Config 'settings.json'
+    $s = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json
+    $s.extraKnownMarketplaces.'kiwoom-ax' | Add-Member autoUpdate $true -Force
+    $s | Add-Member outputStyle 'Concise' -Force
+    Write-FakePcJson $sp $s
+    [System.IO.File]::WriteAllText((Join-Path $pc.Config 'CLAUDE.md'),
+        "# BEGIN AX 설치 (자동 생성 블록이므로 직접 고치지 마십시오)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# BEGIN global-memory (자동 생성 블록이므로 직접 고치지 마십시오)`n@global-memory/MEMORY.md`n# END global-memory`n",
+        [System.Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Force -Path (Join-Path $pc.Config 'global-memory') | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $pc.Config 'global-memory\MEMORY.md'), "# 전역 메모리 목차`n", [System.Text.UTF8Encoding]::new($false))
+    $md5 = [System.Security.Cryptography.MD5]::Create()
+    $req = [System.BitConverter]::ToString($md5.ComputeHash([System.IO.File]::ReadAllBytes((Join-Path $ct 'requirements.txt')))).Replace('-', '')
+    $md5.Dispose()
+    $lines = @("suggestedDone=$devops", "requirements=$req", "refreshed=$([datetime]::Now.ToString('o'))") + $StateLines
+    [System.IO.File]::WriteAllLines((Join-Path $pc.Config 'kw-control-tower.state'), [string[]]$lines, [System.Text.UTF8Encoding]::new($false))
+    return @{ Pc = $pc; Ct = $ct }
+}
+$pyUtf8 = [Environment]::GetEnvironmentVariable('PYTHONUTF8', 'User')
+Check '전제: 실제 사용자 환경 변수 PYTHONUTF8 이 있다(없으면 훅이 단계 5 로 실제 환경 변수를 바꾸므로 아래를 실행하지 않는다)' { $null -ne $pyUtf8 }
+if ($null -ne $pyUtf8) {
+    $q = New-QuietPc 'hook-quiet' @()
+    $h0 = Invoke-FakePcSessionCheck -Pc $q.Pc -PluginRoot $q.Ct
+    Check 'followsOff 없는 같은 PC: 훅이 오류 기록 없이 끝나고 동기화를 호출하지 않는다(가짜 claude 호출·동기화 기록 없음)' {
+        ($h0.ExitCode -eq 0) -and -not $h0.Error -and ($h0.Calls.Count -eq 0) -and -not $h0.SyncLog -and ($h0.Output -notmatch 'systemMessage')
+    }
+    Check 'followsOff 없는 같은 PC: 훅이 네트워크 확인(curl·git)을 시도하지 않는다' { $h0.CurlCalls.Count -eq 0 }
+
+    $q = New-QuietPc 'hook-follows-off' @("followsOff=$data")
+    $h1 = Invoke-FakePcSessionCheck -Pc $q.Pc -PluginRoot $q.Ct
+    Check 'followsOff=kw-data 만 있는 PC: 훅이 오류 기록 없이 끝난다' { ($h1.ExitCode -eq 0) -and -not $h1.Error }
+    Check 'followsOff=kw-data 만 있는 PC: 훅이 동기화를 호출해 claude plugin disable kw-data 가 실행되고 kw-data 가 비활성화(false)된다' {
+        (Called $h1 "^plugin disable $([regex]::Escape($data))( |$)") -and ($h1.Enabled.$data -eq $false)
+    }
+    Check 'followsOff=kw-data 만 있는 PC: 성공 뒤 상태 파일의 followsOff 가 비고 suggestedDone 에 kw-data 가 적힌다' {
+        (-not $h1.State['followsOff']) -and ($h1.SuggestedDone -contains $data)
+    }
+    Check 'followsOff=kw-data 만 있는 PC: 훅이 네트워크 확인(curl·git)을 시도하지 않는다' { $h1.CurlCalls.Count -eq 0 }
+    # 실행 시간은 이 단위의 완료 기준이 아니다(단위 7a 에서 측정한다). 기록만 남긴다.
+    Write-Host "  참고 훅 프로그램 전체 실행 시간: followsOff 없음 $($h0.ElapsedMs)ms, followsOff 있음 $($h1.ElapsedMs)ms. 훅 자체 시간 기록(200ms 초과 때만): [$("$($h0.Slow)".Trim())] / [$("$($h1.Slow)".Trim())]"
+}
+
 Write-Host '(6) 설치기와 닿는 통로: param 블록과 경로'
 function Get-ParamText([string]$Text) {
     $tokens = $null; $errs = $null

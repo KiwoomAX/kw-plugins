@@ -225,6 +225,64 @@ function Get-FakeInstallPath {
     return "$(@($ip.plugins.$Id)[0].installPath)"
 }
 
+function Invoke-FakePcSessionCheck {
+    # 가짜 PC 환경으로 세션 점검 훅(hooks\session-check.ps1)을 별도 프로그램에서 실행하고 결과를 돌려준다.
+    # 훅이 동기화를 호출하면 그 동기화도 같은 가짜 PC 환경에서 실행된다(훅은 PATH 의 pwsh 를 호출한다).
+    #
+    # 훅은 마켓플레이스의 최신 commit 을 curl.exe 와 git ls-remote 로 확인한다. 가짜 PC 에서는 네트워크에 나가지 않게
+    # 세 가지를 둔다. PATH 에 git.exe 가 없고(훅이 git 을 찾지 못해 ls-remote 를 시작하지 않는다), 가짜 프로그램 폴더의
+    # curl.exe.cmd 가 System32 의 curl.exe 보다 먼저 찾아져 호출 인자만 curl-calls.log 에 적고 실패로 끝나며,
+    # HTTP(S)_PROXY 를 닫힌 주소(127.0.0.1:9)로 둔다. CurlCalls 가 비어 있으면 훅이 네트워크 확인을 시도하지 않은 것이다.
+    #
+    # 돌려주는 값: ExitCode, Output(훅의 출력), Calls(가짜 claude 호출), CurlCalls, ElapsedMs(훅 프로그램 전체의 실행 시간),
+    # Slow(훅이 남긴 kw-control-tower.slow 내용), Error(훅이 남긴 kw-control-tower.error 내용), SyncLog(동기화 기록 파일이 생겼는지),
+    # Enabled, State, SuggestedDone.
+    param([Parameter(Mandatory)]$Pc, [Parameter(Mandatory)][string]$PluginRoot, [string]$Fail = '', [int]$TimeoutSeconds = 120)
+    foreach ($f in @($Pc.CallLog, (Join-Path $Pc.Root 'curl-calls.log'), (Join-Path $Pc.Config 'kw-control-tower.slow'),
+                     (Join-Path $Pc.Config 'kw-control-tower.error'), (Join-Path $Pc.Config 'kw-control-tower.sync.log'))) {
+        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f }
+    }
+    $shim = Join-Path $Pc.Bin 'curl.exe.cmd'
+    [System.IO.File]::WriteAllText($shim, "@echo off`r`necho %*>>`"%FAKE_PC_ROOT%\curl-calls.log`"`r`nexit /b 7`r`n", [System.Text.Encoding]::ASCII)
+    foreach ($d in ($Pc.Env.PATH -split ';')) { if ($d -and (Test-Path -LiteralPath (Join-Path $d 'git.exe'))) { throw "가짜 PC 의 PATH 에 git.exe 가 있습니다: $d" } }
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    foreach ($a in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PluginRoot 'hooks\session-check.ps1'))) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = $script:FakePcU8; $psi.StandardErrorEncoding = $script:FakePcU8
+    foreach ($k in $Pc.Env.Keys) { $psi.Environment[$k] = $Pc.Env[$k] }
+    $psi.Environment['CLAUDE_PLUGIN_ROOT'] = $PluginRoot
+    $psi.Environment['FAKE_CLAUDE_FAIL'] = $Fail
+    foreach ($k in @('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY')) { $psi.Environment[$k] = 'http://127.0.0.1:9' }
+    foreach ($k in @('KWCT_REMOTE_HEAD', 'KWCT_UPDATES', 'KWCT_RECORDS', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDECODE', 'NO_PROXY', 'no_proxy')) { [void]$psi.Environment.Remove($k) }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutSeconds * 1000)) { try { $p.Kill($true) } catch { }; throw "세션 점검 훅이 $TimeoutSeconds 초 안에 끝나지 않았습니다." }
+    $p.WaitForExit()
+    $sw.Stop()
+    $read = { param($f) if (Test-Path -LiteralPath $f) { (Get-Content -LiteralPath $f -Raw -Encoding UTF8) } else { '' } }
+    $set = Get-Content -LiteralPath (Join-Path $Pc.Config 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $state = @{}
+    foreach ($l in @(Get-Content -LiteralPath (Join-Path $Pc.Config 'kw-control-tower.state') -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        $i = $l.IndexOf('='); if ($i -gt 0) { $state[$l.Substring(0, $i)] = $l.Substring($i + 1) }
+    }
+    return @{
+        ExitCode = $p.ExitCode
+        Output = ($o.Result + "`n" + $e.Result)
+        Calls = @(if (Test-Path -LiteralPath $Pc.CallLog) { Get-Content -LiteralPath $Pc.CallLog -Encoding UTF8 })
+        CurlCalls = @(if (Test-Path -LiteralPath (Join-Path $Pc.Root 'curl-calls.log')) { Get-Content -LiteralPath (Join-Path $Pc.Root 'curl-calls.log') })
+        ElapsedMs = $sw.ElapsedMilliseconds
+        Slow = (& $read (Join-Path $Pc.Config 'kw-control-tower.slow'))
+        Error = (& $read (Join-Path $Pc.Config 'kw-control-tower.error'))
+        SyncLog = (Test-Path -LiteralPath (Join-Path $Pc.Config 'kw-control-tower.sync.log'))
+        Enabled = $set.enabledPlugins
+        State = $state
+        SuggestedDone = @("$($state['suggestedDone'])" -split ';' | Where-Object { $_ })
+    }
+}
+
 function Invoke-FakePcSync {
     # 가짜 PC 환경으로 동기화를 별도 프로그램에서 실행하고 결과를 돌려준다. 이 검사 프로그램의 환경 변수는 바꾸지 않는다.
     # 세션 점검 훅이 넘기는 KWCT_REMOTE_HEAD 는 비워 GitHub 확인을 하지 않게 한다.
