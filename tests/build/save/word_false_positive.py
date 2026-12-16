@@ -115,8 +115,7 @@ REAL = [
     ("bash.exe heredoc 본문의 검토 요청 병합", BASH, "feature", "bash.exe <<'EOF'\ngh pr merge 6\nEOF", "save"),
     ("sh 따옴표 없는 heredoc 본문의 --no-verify push", BASH, "tool", "sh <<EOF\ngit push --no-verify origin feat/x\nEOF",
      "save"),
-    ("zsh heredoc 본문의 gh api branch 만들기", BASH, "tool",
-     "zsh <<'EOF'\ngh api -X POST repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc\nEOF", "save"),
+    ("zsh heredoc 본문의 검토 요청 병합", BASH, "feature", "zsh <<'EOF'\ngh pr merge 6\nEOF", "save"),
     ("dash heredoc 본문의 공유 대시보드 push", BASH, "shared", "dash <<'EOF'\ngit push origin release_AX\nEOF", "save"),
     ("cat heredoc | bash 본문의 --no-verify push", BASH, "tool",
      "cat <<'EOF' | bash\ngit push --no-verify origin feat/x\nEOF", "save"),
@@ -147,6 +146,8 @@ REAL = [
     ("pwsh -Command - heredoc 본문의 main 강제 push", BASH, "tool",
      "pwsh -Command - <<'EOF'\ngit push -f origin main\nEOF", "history"),
     ("bash <<- heredoc 본문의 main 강제 push", BASH, "tool", "bash <<-'EOF'\n\tgit push -f origin main\n\tEOF", "history"),
+    ("zsh heredoc 본문의 gh api branch 만들기", BASH, "tool",
+     "zsh <<'EOF'\ngh api -X POST repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc\nEOF", "history"),
 ]
 
 GROUPS = {"save": "save_guard", "history": "history-guard"}
