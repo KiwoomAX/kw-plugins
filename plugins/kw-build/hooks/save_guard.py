@@ -176,9 +176,105 @@ def _blank_comments(command):
     return "".join(chars)
 
 
+HEREDOC_STOP = set(" \t\r\n;&|<>()")
+
+
+def _heredoc_word(command, index):
+    """<< 뒤의 끝 표시 단어를 읽어 (끝 표시, 따옴표로 감쌌는가, 단어 끝 위치) 를 돌려준다. 단어가 없으면 끝 표시는 "" 다."""
+    size = len(command)
+    while index < size and command[index] in " \t":
+        index += 1
+    value, quoted = [], False
+    while index < size and command[index] not in HEREDOC_STOP:
+        char = command[index]
+        if char in "'\"":
+            close = command.find(char, index + 1)
+            if close < 0:
+                return "", False, size
+            value.append(command[index + 1:close])
+            quoted, index = True, close + 1
+        elif char == "\\":
+            quoted = True
+            value.append(command[index + 1:index + 2])
+            index += 2
+        else:
+            value.append(char)
+            index += 1
+    return "".join(value), quoted, index
+
+
+def _blank_heredocs(command):
+    """Bash heredoc(<<EOF, <<'EOF', <<-EOF) 본문과 끝 표시 줄을 같은 길이의 공백으로 바꾼다. 줄바꿈과 글자 위치는 그대로다.
+
+    본문은 명령의 입력 글자라 실행되지 않는다. heredoc 을 여는 줄과 끝 표시 줄 뒤의 명령은 그대로 판정한다. 따옴표·주석 안의
+    << 는 heredoc 으로 읽지 않는다. 끝 표시 줄이 없거나, 따옴표 없는 끝 표시의 본문에 $( 나 ` 가 있으면(터미널이 그 안의 명령을
+    실행한다) 본문을 바꾸지 않고 명령으로 읽는다(판정이 모호하면 위험한 쪽으로 읽는다).
+    """
+    chars, index, size = list(command), 0, len(command)
+    pending, word_start = [], True
+    while index < size:
+        char = command[index]
+        if char == "\n":
+            index += 1
+            for delimiter, strip_tabs, quoted in pending:
+                end = _heredoc_end(command, index, delimiter, strip_tabs)
+                if end is None:
+                    break
+                body = command[index:end]
+                if not quoted and ("$(" in body or "`" in body):
+                    break
+                for position in range(index, end):
+                    if command[position] != "\n":
+                        chars[position] = " "
+                index = end
+            pending, word_start = [], True
+            continue
+        if char.isspace() or char in SEPARATOR_CHARS:
+            word_start = True
+            index += 1
+            continue
+        if char == "#" and word_start:
+            end = command.find("\n", index)
+            index = size if end < 0 else end
+            continue
+        word_start = False
+        if char in "'\"":
+            close = command.find(char, index + 1)
+            if close < 0:
+                break
+            index = close + 1
+            continue
+        if command.startswith("<<", index) and not command.startswith("<<<", index):
+            index += 2
+            strip_tabs = command.startswith("-", index)
+            index += 1 if strip_tabs else 0
+            delimiter, quoted, index = _heredoc_word(command, index)
+            if delimiter:
+                pending.append((delimiter, strip_tabs, quoted))
+            word_start = True
+            continue
+        index += 1
+    return "".join(chars)
+
+
+def _heredoc_end(command, start, delimiter, strip_tabs):
+    """start 부터 끝 표시 줄까지(그 줄의 줄바꿈 포함) 의 끝 위치를 돌려준다. 끝 표시 줄이 없으면 None 이다."""
+    index = start
+    while index < len(command):
+        newline = command.find("\n", index)
+        line_end = len(command) if newline < 0 else newline
+        line = command[index:line_end].rstrip("\r")
+        if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+            return line_end if newline < 0 else newline + 1
+        if newline < 0:
+            return None
+        index = newline + 1
+    return None
+
+
 def segments(command):
-    """명령을 조각으로 나눈다. 따옴표 안의 ; 는 나누지 않고, 터미널 주석은 읽지 않는다."""
-    text = _blank_comments(command).replace("\r\n", "\n").replace("\n", " ; ")
+    """명령을 조각으로 나눈다. 따옴표 안의 ; 는 나누지 않고, 터미널 주석과 heredoc 본문은 읽지 않는다."""
+    text = _blank_comments(_blank_heredocs(command)).replace("\r\n", "\n").replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=SEPARATOR_CHARS)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -907,9 +1003,9 @@ def _spans(command):
     """segments 와 같은 규칙으로 명령을 조각과 단어로 나누고, 단어마다 (시작, 끝, 따옴표를 푼 글자) 를 기록한다.
 
     따옴표가 닫히지 않으면 None 이다. 부르는 쪽은 결과가 segments 와 글자 그대로 같을 때만 위치를 쓴다.
-    터미널 주석은 segments 와 같이 공백으로 바꿔 읽는다. 글자 위치는 바뀌지 않는다.
+    터미널 주석과 heredoc 본문은 segments 와 같이 공백으로 바꿔 읽는다. 글자 위치는 바뀌지 않는다.
     """
-    command = _blank_comments(command)
+    command = _blank_comments(_blank_heredocs(command))
     parts, current, index, size = [], [], 0, len(command)
     while index < size:
         char = command[index]
