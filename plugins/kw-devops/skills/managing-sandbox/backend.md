@@ -37,7 +37,7 @@ from fastapi import APIRouter, Header, HTTPException
 # 서버에 배포하면 배포 설정이 QUERY_GATEWAY_URL 을 넣어 준다. 기본값은 PC 에서 개발할 때 쓰는 주소(AX1 서버)다.
 GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "https://115.71.30.60/dbgateway")
 # 임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 인증서를 확인할 수 없다.
-# 검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지만 인증서 확인을 끈다. 등록이 끝나면 이 줄을 지우고 확인을 켠다.
+# 검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지만 인증서 확인을 끈다. 등록이 끝나면 TLS = True 로 바꿔 확인을 켠다.
 TLS = False
 
 router = APIRouter()

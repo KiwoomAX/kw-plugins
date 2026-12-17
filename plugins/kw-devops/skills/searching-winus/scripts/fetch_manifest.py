@@ -35,9 +35,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "https://115.71.30.60/dbgateway")
-# 임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 인증서를 확인할 수 없다.
-# 검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지만 인증서 확인을 끈다(아래 TLS). 등록이 끝나면 기본 확인으로 되돌린다.
+AX1_HOST = "115.71.30.60"
+GATEWAY = os.environ.get("QUERY_GATEWAY_URL", f"https://{AX1_HOST}/dbgateway")
 KEY_ENV = "KIWOOM_ACCESS_KEY"
 KEY_PAGE = "https://115.71.30.60/ax/access-key"
 # 발급 · 등록 순서. managing-sandbox 도 이 종료 문구를 쓰므로 어느 스킬의 문서인지 경로로 알린다.
@@ -67,9 +66,20 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-TLS = ssl.create_default_context()
-TLS.check_hostname = False
-TLS.verify_mode = ssl.CERT_NONE
+def tls_for(url: str) -> ssl.SSLContext:
+    """주소에 쓸 인증서 확인 설정.
+
+    임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 확인할 수 없다.
+    검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지 AX1 주소에서만 확인을 끈다. 등록이 끝나면 AX1 분기를 지운다.
+    """
+    ctx = ssl.create_default_context()
+    if urllib.parse.urlsplit(url).hostname == AX1_HOST:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+TLS = tls_for(GATEWAY)
 OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=TLS), SameHostRedirect)
 CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 DB = CONFIG_DIR / "cache" / "searching-winus" / "manifest.db"
@@ -750,6 +760,10 @@ def _isolated():
 
 
 def _selfcheck() -> None:
+    # 인증서 확인은 기본 AX1 주소에서만 끈다(임시). 다른 https 주소는 기본 확인을 쓴다
+    assert tls_for("https://115.71.30.60/dbgateway").verify_mode == ssl.CERT_NONE
+    assert tls_for("https://192.7.4.221/dbgateway").verify_mode == ssl.CERT_REQUIRED
+    assert tls_for("https://192.7.4.221/dbgateway").check_hostname
     _selfcheck_registry()
     for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge, _selfcheck_search,
                   _selfcheck_main):
