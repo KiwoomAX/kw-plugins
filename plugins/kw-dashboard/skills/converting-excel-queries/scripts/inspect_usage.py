@@ -18,6 +18,8 @@ from _workbook import M, MAX_ROW, Workbook, bounds, col_letters, split_sheet  # 
 CONVERTIBLE = "ODBC 쿼리 테이블"
 # 참조하는 칸을 글자로 만들어 내는 함수. 이 함수가 조회 결과를 쓰는지는 수식만 보고 알 수 없다
 DYNAMIC = re.compile(r"\b(INDIRECT|OFFSET)\(", re.I)
+# 다른 엑셀 파일을 읽는 수식. 엑셀은 그 파일을 [1] 같은 번호나 파일 이름으로 적는다
+OTHER_FILE = re.compile(r"\[\d+\]|\.xl\w*\]", re.I)
 
 
 def overlaps(a, b):
@@ -129,6 +131,7 @@ class Matcher:
 def read_cells(p, matcher, results, wanted):
     """모든 칸을 한 번 읽어 결과를 쓰는 수식, 기존 오류, 필요한 칸의 저장된 값을 함께 모은다."""
     usage = [defaultdict(lambda: {"count": 0, "example_cell": "", "example": ""}) for _ in results]
+    beside = [defaultdict(dict) for _ in results]
     others, dynamic, errors, saved = [[] for _ in results], Counter(), defaultdict(list), {}
     for sheet, part in p.sheets:
         if not part.startswith("xl/worksheets/"):
@@ -143,6 +146,9 @@ def read_cells(p, matcher, results, wanted):
                 errors[(sheet, col_letters(c.col), c.value)].append(at)
             if not c.formula:
                 continue
+            for i, b in inside:
+                if b and c.row in (b[1] + 1, b[3]) and not b[0] <= c.col <= b[2]:
+                    beside[i][c.col][c.row] = c.formula
             if DYNAMIC.search(c.formula):
                 dynamic[sheet] += 1
             if not matcher.maybe(c.formula, sheet):
@@ -171,7 +177,24 @@ def read_cells(p, matcher, results, wanted):
         r["used_by_formulas"] = [{"sheet": s, "column": c, **u} for (s, c), u in usage[i].items()]
         r["used_by_others"] = sorted(set(others[i]))
         r["in_use"] = bool(r["used_by_formulas"] or r["used_by_others"])
+        r["formulas_beside"] = formulas_beside(beside[i], bounds(r["range"])) if r["range"] else []
     return dynamic, errors, saved
+
+
+def formulas_beside(found, b):
+    """표에 바로 붙어 있고 첫 행과 마지막 행에 모두 수식이 있는 열. 원본 연결이 새 행까지 채워 주던 열이다."""
+    rows = {b[1] + 1, b[3]}
+    full = {col for col, f in found.items() if rows <= f.keys()}
+    cols, col = [], b[0] - 1
+    while col in full:
+        cols.insert(0, col)
+        col -= 1
+    col = b[2] + 1
+    while col in full:
+        cols.append(col)
+        col += 1
+    return [{"column": col_letters(c), "formula": found[c][b[1] + 1][:200], "other_file": bool(OTHER_FILE.search(found[c][b[1] + 1]))}
+            for c in cols]
 
 
 def pivot_places(p, cache):
@@ -268,7 +291,8 @@ def main(argv):
     if result["blocked"]:
         print("전환할 수 없음: " + ", ".join(result["blocked"]))
     for q in result["queries"]:
-        where = "; ".join(f"{r['sheet']} {r['table'] or ''} {r.get('saved_rows', 0)}행 {'사용 중' if r['in_use'] else '참조 없음'}" for r in q["results"])
+        where = "; ".join(f"{r['sheet']} {r['table'] or ''} {r.get('saved_rows', 0)}행 {'사용 중' if r['in_use'] else '참조 없음'}"
+                          + (f" 표 옆 수식 {len(r['formulas_beside'])}열" if r.get("formulas_beside") else "") for r in q["results"])
         print(f"{q['name']}\t조건 {len(q['parameters'])}개\t{where or '결과 시트 없음'}")
     print(f"전환하지 않는 연결 {len(result['not_converted'])}개, 기존 오류 {sum(e['count'] for e in result['existing_errors'])}칸")
     print(f"결과: {args.out}")
