@@ -35,33 +35,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GATEWAY = os.environ.get("QUERY_GATEWAY_URL", "https://192.7.4.221/dbgateway")
-# DBGateway 를 받는 AX2 서버의 인증서. 사내 서버가 스스로 발급한 공개 인증서라 PC 가 기본으로 믿지 않으므로,
-# 기본 신뢰 목록에 이 인증서를 추가해 https 주소를 확인한다. 코드 예시(SKILL.md)도 같은 값을 쓴다.
-# 유효기간은 발급 뒤 1년이다(인증서의 notAfter). 서버 인증서를 갱신하면 이 값도 교체해야 조회가 계속된다.
-AX2_CA = """\
------BEGIN CERTIFICATE-----
-MIIDYzCCAkugAwIBAgIUZ/qbjN7nK4EfvlHisekMd+zOnfEwDQYJKoZIhvcNAQEL
-BQAwHDEaMBgGA1UEAwwRYWkyLmt3YW0uaW50ZXJuYWwwHhcNMjYxMjA0MDUwMjAw
-WhcNMjcxMjA0MDUwMjAwWjAcMRowGAYDVQQDDBFhaTIua3dhbS5pbnRlcm5hbDCC
-ASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAPGqS9jzkCbB5rodZicBaQrB
-BI29GsKZrHoNZo2rsrE8hUFUpHalPOOKgGnq9F2HPk0p0nV091fDJoyehTVaN0eR
-ZPaSNH5knqH4CTKCjqy6NOnh0kzNt+YvhZWBwXdpqeO82wii/klv6Fd5+zDMqYOA
-L/Zc2yAVaLtqUTEZhP3vDfYQVZUZ8xI+AWHWxMQ1juQYEm1ANPMVTNSL7Cq5tMV1
-660BfqLt/1KcbgHJ4CmNPddRn7KcCdKAXbGDGmJC+dDHxzBUFrXyPo65Zu7drr+r
-iddkdwjCBJQmUpMaj3DjR8EVoBRY8p4zBwlo9DEUkW392LBqFO5nnYeNVPq8O60C
-AwEAAaOBnDCBmTAdBgNVHQ4EFgQUnt7K1CV0EOaEfszDo4vcxbfF73MwHwYDVR0j
-BBgwFoAUnt7K1CV0EOaEfszDo4vcxbfF73MwDwYDVR0TAQH/BAUwAwEB/zBGBgNV
-HREEPzA9ghFhaTIua3dhbS5pbnRlcm5hbIIVYWkyLmtpd29vbWFtLmludGVybmFs
-ggtheDItZ2F0ZXdheYcEwAcE3TANBgkqhkiG9w0BAQsFAAOCAQEAa1K7ha/fPK0v
-DYblhfgE/BxziT6eLpkMo8ITY8gzWRS2HGqvpI5A1c11EpRYyRn6IOJrcK89GvlP
-+t9+gHgeouVvTYNMnGj8MK5QYfcUbWcTXqSsrmnFpAT3sYiJHWQfF0mOEgD73N5X
-H/GBSOjU69lf8uwf2KITIQ2y9xsC5mSqt6dTEMkUlH6zeHOahVNhLYU8gV+Ewfck
-9KxVF1cEQYsLM3AYRuNN6Pvfj6zHlTcTrVgHsIMENlQSUkNjbwmwIWlSocDCN5PB
-26qGMGmUl29YxPOJvS7F+3u+RGASj7/sPRZJTZO9kj5GBfuTeEQTBW2PrlBvdVhV
-QZ37VLoseg==
------END CERTIFICATE-----
-"""
+AX1_HOST = "115.71.30.60"
+GATEWAY = os.environ.get("QUERY_GATEWAY_URL", f"https://{AX1_HOST}/dbgateway")
 KEY_ENV = "KIWOOM_ACCESS_KEY"
 KEY_PAGE = "https://115.71.30.60/ax/access-key"
 # 발급 · 등록 순서. managing-sandbox 도 이 종료 문구를 쓰므로 어느 스킬의 문서인지 경로로 알린다.
@@ -91,8 +66,20 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-TLS = ssl.create_default_context()
-TLS.load_verify_locations(cadata=AX2_CA)
+def tls_for(url: str) -> ssl.SSLContext:
+    """주소에 쓸 인증서 확인 설정.
+
+    임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 확인할 수 없다.
+    검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지 AX1 주소에서만 확인을 끈다. 등록이 끝나면 AX1 분기를 지운다.
+    """
+    ctx = ssl.create_default_context()
+    if urllib.parse.urlsplit(url).hostname == AX1_HOST:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+TLS = tls_for(GATEWAY)
 OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=TLS), SameHostRedirect)
 CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 DB = CONFIG_DIR / "cache" / "searching-winus" / "manifest.db"
@@ -773,6 +760,10 @@ def _isolated():
 
 
 def _selfcheck() -> None:
+    # 인증서 확인은 기본 AX1 주소에서만 끈다(임시). 다른 https 주소는 기본 확인을 쓴다
+    assert tls_for("https://115.71.30.60/dbgateway").verify_mode == ssl.CERT_NONE
+    assert tls_for("https://192.7.4.221/dbgateway").verify_mode == ssl.CERT_REQUIRED
+    assert tls_for("https://192.7.4.221/dbgateway").check_hostname
     _selfcheck_registry()
     for check in (_selfcheck_detail, _selfcheck_key_and_http, _selfcheck_store, _selfcheck_judge, _selfcheck_search,
                   _selfcheck_main):
