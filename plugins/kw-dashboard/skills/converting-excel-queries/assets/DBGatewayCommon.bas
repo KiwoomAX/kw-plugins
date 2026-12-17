@@ -13,7 +13,9 @@ Option Explicit
 ' 실패하면 오류를 일으키고 다시 요청하지 않는다. 호출하는 쪽은 값을 모두 받은 뒤에만 시트를 바꾼다.
 
 ' 환경 변수 QUERY_GATEWAY_URL 이 있으면 그 주소를 쓴다.
-Private Const DEFAULT_URL As String = "http://192.7.9.45:9101"
+Private Const DEFAULT_URL As String = "https://115.71.30.60/dbgateway"
+' DBGateway 인증서는 회사 PC가 신뢰하는 기관에서 발급한 것이 아니라 확인하면 연결이 실패한다. 인증서 오류를 모두 무시한다.
+Private Const IGNORE_CERT_ERRORS As Long = 13056
 Private Const KEY_PAGE As String = "https://115.71.30.60/ax/access-key"
 
 ' 환경 변수는 Windows 에서 직접 읽는다. VBA 의 Environ 은 엑셀을 켤 때의 값만 보여 주어,
@@ -68,6 +70,7 @@ Private Function RequestReply(ByVal queryId As Long, ByVal body As String) As St
     http.Option(6) = False ' 다른 주소로 넘기는 응답을 따라가지 않는다. 접근 키가 그 주소로 가지 않게 한다.
     http.SetTimeouts 5000, 5000, 30000, 90000
     http.Open "POST", url & "/winus/query/" & queryId, False
+    http.Option(4) = IGNORE_CERT_ERRORS
     http.SetRequestHeader "Authorization", "Bearer " & accessKey
     http.SetRequestHeader "Content-Type", "application/json"
     http.Send body
