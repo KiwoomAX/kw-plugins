@@ -16,6 +16,10 @@ Option Explicit
 Private Const DEFAULT_URL As String = "http://192.7.9.45:9101"
 Private Const KEY_PAGE As String = "https://115.71.30.60/ax/access-key"
 
+' 환경 변수는 Windows 에서 직접 읽는다. VBA 의 Environ 은 엑셀을 켤 때의 값만 보여 주어,
+' 시험할 때 엑셀 안에서 바꾼 주소와 키를 읽지 못한다.
+Private Declare PtrSafe Function GetEnvironmentVariableW Lib "kernel32" (ByVal lpName As LongPtr, ByVal lpBuffer As LongPtr, ByVal nSize As Long) As Long
+
 ' columnNames 는 받을 열 이름을 쉼표로 이은 글자이고, 결과 배열의 열 순서가 된다.
 ' selectColumns 는 테이블 쿼리일 때만 True 로 한다. 필요한 열만 보내 달라고 요청한다.
 Public Function DBGatewayRows(ByVal queryId As Long, ByVal argsJson As String, ByVal columnNames As String, ByVal selectColumns As Boolean) As Variant
@@ -51,11 +55,11 @@ Private Function RequestReply(ByVal queryId As Long, ByVal body As String) As St
     Dim stream As Object
     Dim reply As String
 
-    accessKey = Trim(Environ("KIWOOM_ACCESS_KEY"))
+    accessKey = Trim(EnvValue("KIWOOM_ACCESS_KEY"))
     If Len(accessKey) = 0 Then
         Err.Raise 1001, , "이 PC에 DBGateway 접근 키가 없습니다." & vbLf & KEY_PAGE & " 에서 키를 발급해 Windows 환경 변수 KIWOOM_ACCESS_KEY 로 등록한 뒤 엑셀을 다시 켜 주세요."
     End If
-    url = Trim(Environ("QUERY_GATEWAY_URL"))
+    url = Trim(EnvValue("QUERY_GATEWAY_URL"))
     If Len(url) = 0 Then url = DEFAULT_URL
     If Right(url, 1) = "/" Then url = Left(url, Len(url) - 1)
 
@@ -87,6 +91,17 @@ Private Function RequestReply(ByVal queryId As Long, ByVal body As String) As St
         Err.Raise 1003, , "DBGateway가 조회 id " & queryId & " 요청을 거절했습니다(" & http.Status & ")." & vbLf & Left(reply, 500)
     End If
     RequestReply = reply
+End Function
+
+' 이 엑셀의 환경 변수 값. 없으면 빈 글자다.
+Private Function EnvValue(ByVal varName As String) As String
+    Dim n As Long
+    Dim buf As String
+    n = GetEnvironmentVariableW(StrPtr(varName), 0, 0)
+    If n = 0 Then Exit Function
+    buf = String$(n, vbNullChar)
+    n = GetEnvironmentVariableW(StrPtr(varName), StrPtr(buf), n)
+    EnvValue = Left$(buf, n)
 End Function
 
 ' 글자를 JSON 문자열로 바꾼다. 한글은 \uXXXX 로 적어 보낼 때의 글자 변환 문제를 피한다.

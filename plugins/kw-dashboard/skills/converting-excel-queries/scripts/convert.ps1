@@ -5,18 +5,21 @@
 #
 #   convert.ps1 -Action check                                      보안 설정의 지금 값을 보인다
 #   convert.ps1 -Action install -Plan plan.json [-AllowVbaAccess]  전환본에 매크로 · 자동 조회 · 버튼을 넣는다
-#   convert.ps1 -Action test    -Plan plan.json -TestCopy <경로> [-Tests 'a|b']
+#   convert.ps1 -Action test    -Plan plan.json -TestCopy <경로> [-Tests 'a|b'] [-TestSeconds 300]
 #                                                                  전환본의 사본에서 조건을 바꾸고 매크로를 실행한다. 이름을 적으면 그 시험만 한다
+#                                                                  시험 하나가 TestSeconds 초를 넘기면 작업용 엑셀을 끝내고, 시험이 하나라도 실패하면 남은 시험은 하지 않는다
 #   convert.ps1 -Action unlink  -Plan plan.json -Connections 'a|b' 전환본에서 이름으로 고른 연결을 삭제한다. 값은 남는다. 이름은 | 로 구분한다
 #
 # 종료 코드: 0 성공 · 2 시작하기 전에 멈춤 · 3 작업 중 실패(전환본은 그대로) · 4 시험 매크로에 오류 있음 · 5 보안 설정을 켜도 되는지 승인 필요
+#            6 보안 설정을 원래 값으로 되돌리지 못함
 param(
     [Parameter(Mandatory)] [ValidateSet('check', 'install', 'test', 'unlink')] [string]$Action,
     [string]$Plan,
     [string]$TestCopy,
     [string]$Tests,
     [string]$Connections,
-    [switch]$AllowVbaAccess
+    [switch]$AllowVbaAccess,
+    [ValidateRange(10, 3600)] [int]$TestSeconds = 300
 )
 
 $ErrorActionPreference = 'Stop'
@@ -134,9 +137,14 @@ function Set-Module($project, [string]$name, [string]$text) {
     $c.CodeModule.AddFromString(($text -replace '(?m)^Attribute .*\r\n', ''))
 }
 
-function Set-SheetEvent($project, [string]$sheet, [string]$text) {
-    $c = @($project.VBComponents | Where-Object { $_.Type -eq 100 -and $_.Properties.Item('Name').Value -eq $sheet })[0]
-    if (-not $c) { throw "시트 없음: $sheet" }
+function Set-SheetEvent($wb, $project, [string]$sheet, [string]$text) {
+    $ws = @($wb.Worksheets | Where-Object { $_.Name -eq $sheet })[0]
+    if (-not $ws) { throw "시트 없음: $sheet" }
+    # 매크로가 이미 든 파일을 다시 열면 시트 코드 영역의 Properties 가 비어 있을 수 있어 코드 이름으로 찾는다.
+    $c = $null
+    if ($ws.CodeName) { $c = @($project.VBComponents | Where-Object { $_.Name -eq $ws.CodeName })[0] }
+    if (-not $c) { $c = @($project.VBComponents | Where-Object { $_.Type -eq 100 -and $_.Properties -and $_.Properties.Item('Name').Value -eq $sheet })[0] }
+    if (-not $c) { throw "시트 $sheet 의 코드 영역을 찾지 못함" }
     $code = $c.CodeModule
     $old = if ($code.CountOfLines) { $code.Lines(1, $code.CountOfLines) } else { '' }
     $kept = [regex]::Replace($old, "(?s)$([regex]::Escape($BlockStart)).*?$([regex]::Escape($BlockEnd))(\r\n)?", '')
@@ -158,10 +166,64 @@ function Set-Button($wb, $b) {
     $button.Name = $b.name; $button.Caption = $b.caption; $button.OnAction = $b.macro
 }
 
-function Invoke-Tests($excel, $wb, $tests) {
-    foreach ($t in $tests) {
+# 작업용 엑셀이 끝나면 $true 를 돌려준다.
+function Wait-ExcelExit([int]$id, [int]$seconds) {
+    try { Wait-Process -Id $id -Timeout $seconds -ErrorAction Stop; return $true } catch { return -not (Get-Process -Id $id -ErrorAction SilentlyContinue) }
+}
+
+# 시험 매크로에 처리하지 않은 오류가 있으면 보이지 않는 엑셀에 오류 창이 떠서 Run 이 돌아오지 않는다.
+# 그래서 시험마다 감시 프로그램을 따로 띄워, 시간이 지나면 그 창의 글자를 남기고 작업용 엑셀을 끝낸다.
+$WatchdogScript = @'
+param([int]$Id, [int]$Seconds, [string]$Out)
+Start-Sleep -Seconds $Seconds
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices; using System.Collections.Generic;
+public static class ExcelDialog {
+    public delegate bool Walk(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Walk w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Walk w, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    public static List<string> Read(uint target) {
+        var found = new List<string>();
+        EnumWindows((h, l) => {
+            uint id; GetWindowThreadProcessId(h, out id);
+            var c = new StringBuilder(64); GetClassName(h, c, 64);
+            if (id == target && c.ToString() == "#32770") {
+                EnumChildWindows(h, (k, l2) => {
+                    var kc = new StringBuilder(64); GetClassName(k, kc, 64);
+                    var t = new StringBuilder(2048); GetWindowText(k, t, 2048);
+                    if (kc.ToString() == "Static" && t.Length > 0) found.Add(t.ToString().Replace("\r", " ").Replace("\n", " "));
+                    return true;
+                }, IntPtr.Zero);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+}
+"@
+$text = ([ExcelDialog]::Read([uint32]$Id) -join ' / ')
+if (-not $text) { $text = '뜬 창 없음' }
+Set-Content -Encoding UTF8 -LiteralPath $Out -Value $text
+Stop-Process -Id $Id -Force -ErrorAction SilentlyContinue
+'@
+
+function Start-Watchdog([int]$excelId, [string]$out) {
+    $path = Join-Path $work 'watchdog.ps1'
+    if (-not (Test-Path -LiteralPath $path)) { Set-Content -Encoding UTF8 -LiteralPath $path -Value $WatchdogScript }
+    Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$path`"", '-Id', $excelId, '-Seconds', $TestSeconds, '-Out', "`"$out`"")
+}
+
+function Invoke-Tests($excel, $wb, $tests, [int]$excelId) {
+    $all = @($tests)
+    for ($i = 0; $i -lt $all.Count; $i++) {
+        $t = $all[$i]
         $entry = [ordered]@{ name = $t.name; ok = $true; error = $null; seconds = $null; status = $null }
+        $timedOut = Join-Path $work "timeout-$i.txt"
         $watch = [Diagnostics.Stopwatch]::StartNew()
+        $dog = Start-Watchdog $excelId $timedOut
         try {
             $excel.StatusBar = $false
             foreach ($s in @($t.set)) {
@@ -173,14 +235,28 @@ function Invoke-Tests($excel, $wb, $tests) {
             if ($t.run) { [void]$excel.Run("'$($wb.Name)'!$($t.run)") }
             $excel.CalculateUntilAsyncQueriesDone()
         } catch { $entry.ok = $false; $entry.error = $_.Exception.Message }
+        finally { if (-not $dog.HasExited) { Stop-Process -Id $dog.Id -Force -ErrorAction SilentlyContinue } }
         $entry.seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 1)
-        $status = if ($excel.StatusBar -is [string] -and $excel.StatusBar -ne 'FALSE') { $excel.StatusBar } else { '' }
-        $entry.status = $status
-        # 자동 조회와 버튼 매크로는 실패를 상태 표시줄에 '조회 실패' 로 적는다. 잘못된 조건을 넣은 시험은 실패해야 통과다.
-        $failed = $status -like '조회 실패*'
-        if ($entry.ok -and $failed -ne [bool]$t.expect_failure) { $entry.ok = $false; $entry.error = if ($failed) { $status } else { '실패해야 하는 조건인데 조회됨' } }
+        if (Test-Path -LiteralPath $timedOut) {
+            $script:excelGone = $true
+            $entry.ok = $false
+            $entry.error = "${TestSeconds}초 안에 끝나지 않아 작업용 엑셀을 끝냄. 엑셀에 뜬 창: $((Get-Content -Raw -Encoding UTF8 -LiteralPath $timedOut).Trim())"
+        } else {
+            $status = if ($excel.StatusBar -is [string] -and $excel.StatusBar -ne 'FALSE') { $excel.StatusBar } else { '' }
+            $entry.status = $status
+            # 자동 조회와 버튼 매크로는 실패를 상태 표시줄에 '조회 실패' 로 적는다. 잘못된 조건을 넣은 시험은 실패해야 통과다.
+            $failed = $status -like '조회 실패*'
+            if ($entry.ok -and $failed -ne [bool]$t.expect_failure) { $entry.ok = $false; $entry.error = if ($failed) { $status } else { '실패해야 하는 조건인데 조회됨' } }
+        }
         $result.tests += $entry
         Write-Output "시험 $($t.name): $(if ($entry.ok) { '통과' } else { '실패. ' + $entry.error }) $($entry.seconds)초 $($entry.status)"
+        # 시험은 같은 파일에서 이어지므로 앞 시험이 실패하면 뒤 시험의 결과를 믿을 수 없다.
+        # 시험용 주소로 바꾸는 시험이 실패한 채 계속하면 실제 DBGateway 로 요청이 갈 수도 있다.
+        if (-not $entry.ok) {
+            $rest = @($all | Select-Object -Skip ($i + 1) | ForEach-Object { $_.name })
+            if ($rest.Count) { $result.notes += "앞 시험이 실패해 남은 시험을 하지 않음: $($rest -join ', ')" }
+            break
+        }
     }
 }
 
@@ -257,7 +333,7 @@ try {
         if ($locked) { throw '매크로 프로젝트가 암호로 잠겨 있음' }
         Set-Module $project 'DBGatewayCommon' (Read-Text $CommonModule)
         foreach ($m in $p.modules) { Set-Module $project $m.name $m.code; $result.done += "모듈 $($m.name)" }
-        foreach ($e in $p.sheet_events) { Set-SheetEvent $project $e.sheet $e.code; $result.done += "자동 조회 $($e.sheet)" }
+        foreach ($e in $p.sheet_events) { Set-SheetEvent $wb $project $e.sheet $e.code; $result.done += "자동 조회 $($e.sheet)" }
         foreach ($b in $p.buttons) { Set-Button $wb $b; $result.done += "버튼 $($b.caption)" }
     } elseif ($Action -eq 'unlink') {
         $have = @(Get-OdbcConnections $wb | ForEach-Object Name)
@@ -268,39 +344,63 @@ try {
         # 조건 칸을 바꾸면 남은 연결이 DB 를 조회하므로 시험 사본에서는 모두 삭제한다.
         foreach ($n in @(Get-OdbcConnections $wb | ForEach-Object Name)) { Remove-DbConnection $wb $n }
         $excel.EnableEvents = $true
-        Invoke-Tests $excel $wb $p.tests
+        Invoke-Tests $excel $wb $p.tests $ours[0]
         if (@($result.tests | Where-Object { -not $_.ok }).Count) { $code = 4 }
     }
 
-    # 4. 아직 남은 연결은 원래대로 켤 때 새로 고치게 되돌린다.
-    $result.connections_left = @(Get-OdbcConnections $wb | ForEach-Object Name)
-    foreach ($c in Get-OdbcConnections $wb) { if ($onOpen -contains $c.Name) { $c.ODBCConnection.RefreshOnFileOpen = $true } }
-    $wb.Save()
-    $file = $wb.FullName
-    $wb.Close($false); $wb = $null
-    $target = if ($Action -eq 'test') { $TestCopy } else { $p.output }
-    Copy-Item -LiteralPath $file -Destination $target -Force
+    if ($script:excelGone) {
+        # 감시 프로그램이 작업용 엑셀을 끝냈다. 시험 사본은 만들지 않는다.
+        $wb = $null
+        $result.notes += '작업용 엑셀을 끝내서 시험 사본을 만들지 않음'
+    } else {
+        # 4. 아직 남은 연결은 원래대로 켤 때 새로 고치게 되돌린다.
+        $result.connections_left = @(Get-OdbcConnections $wb | ForEach-Object Name)
+        foreach ($c in Get-OdbcConnections $wb) { if ($onOpen -contains $c.Name) { $c.ODBCConnection.RefreshOnFileOpen = $true } }
+        $wb.Save()
+        $file = $wb.FullName
+        $wb.Close($false); $wb = $null
+        $target = if ($Action -eq 'test') { $TestCopy } else { $p.output }
+        Copy-Item -LiteralPath $file -Destination $target -Force
+    }
     $result.ok = ($code -eq 0)
 } catch {
-    $result.error = $_.Exception.Message
+    $result.error = "$($_.Exception.Message) (convert.ps1 $($_.InvocationInfo.ScriptLineNumber)행)"
     $code = 3
 } finally {
     if ($wb) { try { $wb.Close($false) } catch { $result.notes += "작업 파일 닫기 실패: $($_.Exception.Message)" } }
     $quit = $false
     if ($excel) {
-        if ($excel.Workbooks.Count -eq 0) { $excel.Quit(); $quit = $true }
-        else { $excel.Visible = $true; $result.notes += '작업 중 다른 문서가 이 엑셀에 켜져 종료하지 않고 화면에 남김' }
-        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
+        try {
+            if ($excel.Workbooks.Count -eq 0) { $excel.Quit(); $quit = $true }
+            else { $excel.Visible = $true; $result.notes += '작업 중 다른 문서가 이 엑셀에 켜져 종료하지 않고 화면에 남김' }
+        } catch { $quit = $true }   # 작업용 엑셀이 이미 끝났다
+        try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel) } catch { }
     }
     $project = $null; $excel = $null; [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    # 5. 엑셀이 끝난 뒤에 설정을 되돌린다. 켜진 동안 되돌리면 엑셀이 끝나면서 켠 값을 다시 쓸 수 있다.
-    if ($quit -and $ours.Count) { try { Wait-Process -Id $ours[0] -Timeout 30 -ErrorAction Stop } catch { if (Get-Process -Id $ours[0] -ErrorAction SilentlyContinue) { $result.notes += "작업용 엑셀(프로그램 번호 $($ours[0]))이 아직 끝나지 않음" } } }
+    # 5. 엑셀이 완전히 끝난 뒤에 설정을 되돌린다. 켜진 동안 되돌리면 엑셀이 끝나면서 켠 값을 다시 쓴다.
+    #    매크로 프로젝트를 다룬 엑셀은 이 스크립트가 끝날 때까지 스스로 끝나지 않는 일이 흔하다(2분 기다려도 끝나지 않았다).
+    #    작업 파일은 이미 저장해 닫았거나 버릴 임시 사본이므로, 잠시 기다린 뒤 이 스크립트가 켠 엑셀만 끝낸다.
+    $exited = $ours.Count -eq 0
+    if ($quit -and $ours.Count) {
+        $exited = Wait-ExcelExit $ours[0] 15
+        if (-not $exited) {
+            Stop-Process -Id $ours[0] -Force -ErrorAction SilentlyContinue
+            $exited = Wait-ExcelExit $ours[0] 10
+        }
+        if (-not $exited) { $result.notes += "작업용 엑셀(프로그램 번호 $($ours[0]))을 끝내지 못함" }
+    }
     if ($needAccess) {
         if ($null -eq $oldAccess) { Remove-ItemProperty -LiteralPath $SecurityKey AccessVBOM -ErrorAction SilentlyContinue } else { Set-ItemProperty -LiteralPath $SecurityKey AccessVBOM $oldAccess }
         if (-not $hadKey) { Remove-Item -LiteralPath $SecurityKey -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
     }
     $result.vba_access_after = Get-VbaAccess
-    if ($result.vba_access_after -ne $oldAccess) { $result.notes += "보안 설정이 원래 값과 다름. 전: [$oldAccess] 후: [$($result.vba_access_after)]" }
+    if ($result.vba_access_after -ne $oldAccess -or ($needAccess -and -not $exited)) {
+        $restoreError = "보안 설정 'VBA 프로젝트 개체 모델에 안전하게 액세스'를 원래 값으로 되돌리지 못했을 수 있음. 전: [$oldAccess] 지금: [$($result.vba_access_after)]. 작업용 엑셀 종료: $exited"
+        $result.error = (@($result.error, $restoreError) | Where-Object { $_ }) -join ' / '
+        $result.ok = $false
+        $code = 6
+    }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Result $code

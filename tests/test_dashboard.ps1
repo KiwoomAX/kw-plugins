@@ -235,7 +235,9 @@ foreach ($f in @('macro-guide.md', 'assets/DBGatewayCommon.bas', 'scripts/_workb
     Assert "converter ships $f" (Test-Path (Join-Path $CxDir $f))
 }
 $cxMacro = Read-TextOrEmpty (Join-Path $CxDir 'assets/DBGatewayCommon.bas')
-Assert 'converter macro reads the key from the environment only' (($cxMacro -match 'Environ\("KIWOOM_ACCESS_KEY"\)') -and -not ($cxMacro -match 'kwam_'))
+Assert 'converter macro reads the key from the environment only' (($cxMacro -match 'EnvValue\("KIWOOM_ACCESS_KEY"\)') -and -not ($cxMacro -match 'kwam_'))
+# Environ only sees values from when Excel started, so a test cannot point the macro at a fake gateway.
+Assert 'converter macro reads the environment through Windows, not Environ' (($cxMacro -match 'GetEnvironmentVariableW') -and -not ($cxMacro -match '(?m)^[^'']*\bEnviron\$?\('))
 Assert 'converter macro does not follow redirects with the key' ($cxMacro -match 'Option\(6\) = False')
 $cxPs = [IO.File]::ReadAllBytes((Join-Path $CxDir 'scripts/convert.ps1'))
 Assert 'convert.ps1 keeps its BOM for Windows PowerShell 5' ($cxPs[0] -eq 0xEF -and $cxPs[1] -eq 0xBB -and $cxPs[2] -eq 0xBF)

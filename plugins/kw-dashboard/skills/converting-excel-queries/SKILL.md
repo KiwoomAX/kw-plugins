@@ -43,6 +43,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\convert.ps
 | 3 | `convert.ps1`이면 작업이 실패했고 전환본은 그대로다. `inspect_usage.py`면 전환할 수 없는 파일이다. `compare.py`면 다른 값이 있다 |
 | 4 | 시험한 매크로가 실패했다. `result-test.json`을 보고 매크로를 고친다 |
 | 5 | 보안 설정을 켜도 되는지 사용자에게 승인받아야 한다(7단계) |
+| 6 | 보안 설정을 원래 값으로 되돌리지 못했다. 켜진 엑셀을 모두 닫게 한 뒤 `check`로 확인하고, 아직 켜져 있으면 사용자에게 알린다 |
 
 ## 1. 시작
 
