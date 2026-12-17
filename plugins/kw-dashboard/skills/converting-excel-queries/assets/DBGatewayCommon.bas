@@ -45,7 +45,8 @@ Public Function DBGatewayListArg(ByVal argName As String, ByVal commaValues As S
 End Function
 
 Public Function DBGatewayDate(ByVal d As Date) As String
-    DBGatewayDate = CStr(Year(d) * 10000 + Month(d) * 100 + Day(d))
+    ' 엑셀의 다른 모듈에 Public Year 같은 변수가 있으면 그 변수가 먼저 쓰이므로 VBA 함수임을 밝혀 부른다.
+    DBGatewayDate = CStr(VBA.Year(d) * 10000 + VBA.Month(d) * 100 + VBA.Day(d))
 End Function
 
 Private Function RequestReply(ByVal queryId As Long, ByVal body As String) As String
