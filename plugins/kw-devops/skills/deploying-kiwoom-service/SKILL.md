@@ -147,7 +147,8 @@ Get-ChildItem -Recurse -File -Filter '*compose*.y*ml' | Where-Object FullName -n
 1. `main` 에 push 한다.
 2. `https://115.71.30.60/jenkins/` 에 GitHub 으로 로그인해 `Kiwoom-AX` » `<저장소>` » `main` 잡을 열고 「지금 빌드」를
    누른다. 잡은 배포 설정 파일을 올린 뒤 15분 안에 생긴다. 보이지 않으면 GitHub 저장소 쓰기 권한이 있는지 본다.
-   권한은 5분마다 Jenkins 에 옮겨진다. KiwoomAM 저장소는 이 단계 대신 「AX 팀에 요청하기」의 배포 요청으로 빌드를 요청한다.
+   권한은 5분마다 Jenkins 에 옮겨진다. **처음 배포하는 저장소는 AX 팀이 새 AX 서버 Jenkins 의 조회 대상에 저장소를
+   추가해야 잡이 생긴다.** 첫 push 전에 「AX 팀에 요청하기」의 배포 요청으로 저장소 등록을 요청한다. KiwoomAM 저장소는 이 단계 대신 「AX 팀에 요청하기」의 배포 요청으로 빌드를 요청한다.
 3. **빌드의 콘솔 출력 끝을 읽는다.** `Finished: SUCCESS` 가 아니면 실패한 줄을 [jenkins-logs.md](jenkins-logs.md) 에서
    찾아 고치고, 다시 push 한 뒤 다시 빌드한다.
 4. 게이트웨이 경로(대시보드, 사용자 PC 에서 부를 API)가 필요하면 빌드가 성공한 뒤 「AX 팀에 요청하기」의 배포 요청을

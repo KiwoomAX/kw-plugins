@@ -50,7 +50,7 @@ Build → Record → Deploy → Health check → Rollback(실패했을 때만) �
 | Build 는 통과했는데 Health check 에서 실패한다 | 그 서비스가 쓰는 키가 자격증명에 없다. 파이프라인은 파일이 비었는지만 본다 | 3단계로 돌아가 그 키를 `${VAR:?}` 로 적는다. 그러면 다음 빌드가 이름을 대며 멈춘다 |
 | 빌드는 `FAILURE` 인데 서비스는 잘 돈다 | 새 버전이 헬스에 실패해 직전 버전으로 되돌아갔다 | 로그의 `Rollback:` 줄과 빌드 설명을 확인하고 `=== 실패 로그 ===` 로 원인을 고친다 |
 | push 했는데 몇 시간째 배포가 안 된다 | 정상이다. push 한 변경은 그날 자정 정기 빌드가 배포한다 | 바로 반영하려면 Jenkins 에서 직접 빌드한다(KiwoomAM 은 AX 팀에 요청) |
-| Jenkins 에 잡이 보이지 않는다 | `main` 에 배포 설정 파일(KiwoomAX 는 `kiwoom-deploy.yml`, KiwoomAM 은 `Jenkinsfile`)이 없거나, GitHub 저장소 쓰기 권한이 없다 | 파일 이름과 브랜치를 본다. 권한은 저장소 관리자에게 받고 5분 뒤 다시 본다 |
+| Jenkins 에 잡이 보이지 않는다 | `main` 에 배포 설정 파일(KiwoomAX 는 `kiwoom-deploy.yml`, KiwoomAM 은 `Jenkinsfile`)이 없거나, GitHub 저장소 쓰기 권한이 없거나, 처음 배포하는 저장소가 Jenkins 조회 대상에 아직 없다 | 파일 이름과 브랜치를 본다. 권한은 저장소 관리자에게 받고 5분 뒤 다시 본다. 처음 배포하는 저장소면 AX 팀에 저장소 등록을 요청한다 |
 | Health check 가 기다리지 않고 바로 실패한다 | 빌드하는 서비스 어디에도 healthcheck 가 없다 | compose 나 Dockerfile 에 넣는다 |
 | 컨테이너는 뜨는데 앱이 import 에 실패한다 | DooD 에서 상대경로 마운트가 빈 디렉터리로 덮였다 | override 에 `volumes: !reset []` |
 | 배포는 성공했는데 기능 하나가 조용히 빠졌다 | `!reset []` 이 살려야 할 절대경로 마운트까지 지웠다 | `!override` 로 그것만 다시 적는다 |
