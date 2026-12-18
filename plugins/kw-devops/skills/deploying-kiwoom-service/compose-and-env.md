@@ -211,13 +211,17 @@ services:
     command: ["sleep", "infinity"]
     init: true
     restart: unless-stopped
+    healthcheck: { disable: true }
     env_file: .env
     volumes: !override
       - data:/app/data
 ```
 
-배포가 다시 실행되면 대기 컨테이너도 새로 뜬다. 예약 작업이 실행 중일 때 배포하면 그 실행이 끊기므로, 담당자에게
-예약 작업 시각에는 병합을 피하라고 알린다.
+**대기 서비스는 healthcheck 를 끈다.** 대기 컨테이너는 포트를 듣지 않으므로, 같은 Dockerfile 의 `HEALTHCHECK` 를 물려받거나
+HTTP healthcheck 를 적으면 배포가 헬스 실패로 되돌아간다. 배포 성공 판정은 화면·백엔드 서비스의 healthcheck 가 맡는다.
+
+배포가 다시 실행되면 대기 컨테이너도 새로 뜨고, 실행 중이던 예약 작업은 끊긴다. 배포는 자정 정기 빌드와 Jenkins 수동
+빌드 때만 일어나므로, 예약 작업을 자정 시간대에 두지 말고 예약 작업 시각에는 수동 빌드를 피하라고 담당자에게 알린다.
 
 ## 이미 도는 서비스를 넘겨받을 때
 
