@@ -29,7 +29,7 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" open-pr --repo "<작업 폴�
 python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" pr-merge --repo "<작업 폴더>" --number <번호> --task <작업 이슈 번호>
 ```
 
-`--task` 는 「작업 이슈」 절에 따라 정한 작업 이슈 번호이고, 닫을 이슈가 더 있으면 번호마다 `--close <번호>` 를 넘긴다. 저장 스크립트는 검토 요청이 열려 있는지, 작성자가 지금 GitHub 계정이거나 지금 계정이 AX팀(`ax` 팀) 구성원인지, PC 에 올리지 않은 commit 이 없는지, 최신 GitHub main 을 포함하는지, 공유 레포이면 import 가 깨지지 않았는지를 차례로 확인한 뒤 GitHub 에서 merge 한다. `gh pr merge` 는 저장 가드가 거부하므로 쓰지 않는다. 결과의 `status` 에 따라 아래처럼 한다.
+`--task` 는 「작업 이슈」 절에 따라 정한 작업 이슈 번호이고, 닫을 이슈가 더 있으면 번호마다 `--close <번호>` 를 넘긴다. 저장 스크립트는 검토 요청이 열려 있는지, 작성자가 지금 GitHub 계정이거나 지금 계정이 AX팀(`ax` 팀) 구성원인지, PC 에 올리지 않은 commit 이 없는지, 최신 GitHub main 을 포함하는지, 공유 레포이면 import 가 깨지지 않았는지를 차례로 확인한 뒤 GitHub 에서 merge 한다. 이 코드 저장소에서는 `gh pr merge` 를 저장 가드가 거부하므로 쓰지 않는다. 결과의 `status` 에 따라 아래처럼 한다.
 
 - `merged`: `message` 를 전한다. 공유 레포의 작업 branch 에서 올렸으면 `references/shared-dashboard.md` 의 「공용 파일 안내」대로 알린다. 리뷰 branch 에서 반영했으면 `check-boundary` 결과가 없으므로 「공용 파일 안내」는 하지 않는다.
 - `not-allowed`: 다른 사람이 연 검토 요청이다. 고친 것이 있으면 「업로드 전 검토」를 한 뒤 `pr-push --reviewed <확인값>` 으로 올리고 `message` 를 전한다.
@@ -45,4 +45,4 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/save_work.py" pr-merge --repo "<작업 폴
 
 개발자가 검토 요청의 번호나 주소를 주며 수정이나 반영을 요청할 때와, 「검토 요청 반영」이 `pr-start` 로 옮기라고 할 때 `${CLAUDE_PLUGIN_ROOT}/skills/saving-work/references/pr-edit.md` 를 Read 해 따른다. 명령은 `pr-start`(검토 요청을 PC 의 리뷰 branch 로 가져오기), `pr-push`(고친 것을 검토 요청에 올리기), `pr-leave`(리뷰 branch 에서 나오기)다. `pr-push` 도 GitHub 에 올리므로 그 앞에 언제나 「업로드 전 검토」를 하고 `--reviewed <확인값>` 을 넘긴다. 올리지 못한 수정을 지우는 `pr-leave --discard` 는 개발자가 지우기를 고른 때만 실행한다.
 
-push 결과에 "이전 기록을 지우는 push(업로드)는 차단됩니다." 가 나오면 다시 시도하지 말고 그 문장을 전한다.
+push 결과에 "main·release_AX 의 기록을 지우거나 덮어쓰는 push(업로드)는 차단됩니다. AX팀에 문의해 주세요." 나 "GitHub 의 태그 삭제와 덮어쓰기는 차단됩니다. 태그는 지우지 않고 새 이름으로 만들어 주세요." 가 나오면 다시 시도하지 말고 그 문장을 전한다.

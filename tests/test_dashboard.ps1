@@ -221,6 +221,32 @@ Assert 'extractor does not ship the macro rebuild tool' (-not (Test-Path (Join-P
 Assert 'extractor runs scripts through uv, not python3' (($qxText -match 'uv run') -and -not ($qxText -match '\bpython3\b'))
 Assert 'the plugin description names the extractor' ($pluginJson.description -match 'extracting-excel-queries')
 
+Write-Host '--- converting-excel-queries ---'
+# The converter ships every script SKILL.md runs, and the shared macro never stores a key.
+$CxDir  = Join-Path $PluginDir 'skills/converting-excel-queries'
+$cxText = Read-TextOrEmpty (Join-Path $CxDir 'SKILL.md')
+Assert 'converter SKILL.md ships' ($cxText -ne '')
+Assert 'converter frontmatter name matches the folder' (([regex]::Match($cxText, '(?m)^name:\s*(\S+)\s*$')).Groups[1].Value -eq 'converting-excel-queries')
+$cxDesc = ([regex]::Match($cxText, '(?m)^description:\s*(.+)$')).Groups[1].Value
+Assert 'converter description says when to open the skill' ($cxDesc -match '^Use when ')
+Assert 'converter description is a safe plain scalar' (-not ($cxDesc -match ': | #'))
+Assert 'converter opens only as a slash command' ($cxText -match '(?m)^disable-model-invocation:\s*true\s*$')
+foreach ($f in @('macro-guide.md', 'assets/DBGatewayCommon.bas', 'scripts/_workbook.py', 'scripts/inspect_usage.py', 'scripts/compare.py', 'scripts/convert.ps1')) {
+    Assert "converter ships $f" (Test-Path (Join-Path $CxDir $f))
+}
+$cxMacro = Read-TextOrEmpty (Join-Path $CxDir 'assets/DBGatewayCommon.bas')
+Assert 'converter macro reads the key from the environment only' (($cxMacro -match 'EnvValue\("KIWOOM_ACCESS_KEY"\)') -and -not ($cxMacro -match 'kwam_'))
+# Environ only sees values from when Excel started, so a test cannot point the macro at a fake gateway.
+Assert 'converter macro reads the environment through Windows, not Environ' (($cxMacro -match 'GetEnvironmentVariableW') -and -not ($cxMacro -match '(?m)^[^'']*\bEnviron\$?\('))
+# A workbook module may declare Public Year or Month, which would shadow the VBA function.
+Assert 'converter macro calls date functions through VBA' (($cxMacro -match 'VBA\.Year\(') -and -not ($cxMacro -match '(?m)^[^'']*(?<![\w.])(Year|Month|Day)\('))
+# The AX gateway certificate is not trusted by company PCs, so the macro skips the check for that address.
+Assert 'converter macro calls the AX gateway and skips its untrusted certificate' (($cxMacro -match 'DEFAULT_URL As String = "https://115\.71\.30\.60/dbgateway"') -and ($cxMacro -match 'IGNORE_CERT_ERRORS As Long = 13056') -and ($cxMacro -match 'http\.Option\(4\) = IGNORE_CERT_ERRORS'))
+Assert 'converter macro does not follow redirects with the key' ($cxMacro -match 'Option\(6\) = False')
+$cxPs = [IO.File]::ReadAllBytes((Join-Path $CxDir 'scripts/convert.ps1'))
+Assert 'convert.ps1 keeps its BOM for Windows PowerShell 5' ($cxPs[0] -eq 0xEF -and $cxPs[1] -eq 0xBB -and $cxPs[2] -eq 0xBF)
+Assert 'the plugin description names the converter' ($pluginJson.description -match 'converting-excel-queries')
+
 # 마켓플레이스 전체 검증은 tests/test_control_tower.ps1 이 한 번 실행한다.
 
 Write-Host ''

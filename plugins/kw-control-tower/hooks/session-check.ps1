@@ -186,31 +186,6 @@ function Read-KwState([string]$Path) {
     return $s
 }
 
-function Read-GitIdentity([string]$Path) {
-    # ~/.gitconfig 에서 git 명의와, 그 메일을 사용자가 승인한 기록을 읽는다. git 을 실행하지
-    # 않고 파일을 직접 읽는다. 점검이 외부 프로그램을 늘리지 않는다는 지킬 조건 때문이다.
-    # git 처럼 섹션과 항목 이름의 대소문자를 구분하지 않고, 따옴표와 줄 끝 주석을 값에서 뺀다.
-    # include 로 다른 파일에 둔 값은 읽을 수 없다. 그런 PC 는 명의 스크립트가 승인한 값을 이
-    # 파일에 다시 적으므로 한 번 확인하면 안내가 멈춘다.
-    $id = @{ Name = $null; Email = $null; Approved = $null }
-    $script:Budget.Files++
-    if (-not (Test-Exists $Path)) { return $id }
-    $section = ''
-    foreach ($line in [System.IO.File]::ReadAllLines($Path, $script:U8)) {
-        $t = $line.Trim()
-        if ($t -match '^\[\s*([^\]\s"]+)') { $section = $Matches[1].ToLowerInvariant(); continue }
-        if ($t -notmatch '^([A-Za-z][\w-]*)\s*=\s*(.*)$') { continue }
-        $key = "$section.$($Matches[1].ToLowerInvariant())"
-        $val = ($Matches[2] -replace '\s+[#;].*$', '').Trim().Trim('"')
-        switch ($key) {
-            'user.name'                      { $id.Name = $val }
-            'user.email'                     { $id.Email = $val }
-            'kw-control-tower.approvedemail' { $id.Approved = $val }
-        }
-    }
-    return $id
-}
-
 function Get-MarketplaceHead {
     # 내려받은 마켓플레이스의 commit 번호를 디스크에서 읽는다.
     # git 으로 내려받은 마켓플레이스는 HEAD 가 가리키는 ref 파일에 commit 번호가 있고,
@@ -377,7 +352,7 @@ try {
     $enabled     = Get-Prop $settings  'enabledPlugins'
     $installedOf = Get-Prop $installed 'plugins'
 
-    # 질문 19 의 GitHub 확인을 먼저 시작만 해 둔다. 아래 점검을 하는 동안 모든 저장소를 동시에 확인한다.
+    # 질문 18 의 GitHub 확인을 먼저 시작만 해 둔다. 아래 점검을 하는 동안 모든 저장소를 동시에 확인한다.
     $knownRoot = Get-Prop $known 'marketplaces'; if ($null -eq $knownRoot) { $knownRoot = $known }
     $script:Budget.Files++
     . (Join-PathText $root 'scripts\plugin-updates.ps1')
@@ -697,54 +672,18 @@ try {
     }
     # 클로드가 대신 실행하면 gh 가 브라우저를 열지 않으므로 코드 입력 페이지를 start 로 먼저
     # 연다. 두 명령을 ; 로 이었으므로 cmd 에서는 동작하지 않는다. 근거는 설계 문서의 「로그인
-    # 명령은 코드 입력 페이지를 먼저 연다」에 있다. user:email 은 git 명의를 GitHub 계정의
-    # 메일로 맞추는 데 쓰며 기본 로그인에는 없다.
-    # 명의 스크립트(git-identity.ps1)에도 같은 명령이 있다. 글자 그대로 같아야 한다.
-    $loginCommand = 'start https://github.com/login/device; gh auth login --web --git-protocol https --skip-ssh-key --clipboard --scopes user:email'
+    # 명령은 코드 입력 페이지를 먼저 연다」에 있다.
+    $loginCommand = 'start https://github.com/login/device; gh auth login --web --git-protocol https --skip-ssh-key --clipboard'
 
-    # --- 질문 14. git 명의를 사용자가 확인했나 -----------------------------
-    # 명의가 비어 있으면 클로드가 대화 맥락에 있는 클로드 계정 메일로 채워, 직원의 체크포인트가
-    # 다른 사람의 이름으로 올라간다(이슈 #28). 비어 있는지만 보면 이미 다른 사람의 메일이 적힌
-    # PC 를 정상으로 보므로, 지금 메일이 사용자가 승인한 메일과 같은지를 본다. 승인은 명의
-    # 스크립트가 같은 파일에 적는다.
-    #
-    # 이것도 $asks 로 간다. 무엇이 본인 메일인지는 사용자가 승인해야 하므로 동기화가 대신할 수
-    # 없다. 로그인 전에는 GitHub 에서 메일을 읽을 수 없으므로 화면 안내를 내지 않고,
-    # 로그인이 필요한 작업을 할 때 클로드가 로그인 뒤에 이어 간다. ~/.gitconfig 를 읽는 것은 2026-10-02 사용자 승인이다.
-    $gitId = Read-GitIdentity (Join-PathText $userHome '.gitconfig')
-    $idOk = $gitId.Name -and $gitId.Email -and ($gitId.Approved -eq $gitId.Email)
-    # 로그인과 메일 읽기 권한 추가는 사람이 브라우저에서 승인할 때까지 끝나지 않아, 도구의 기본
-    # 제한 시간 2분으로는 끊긴다. 이미 로그인한 직원은 모두 처음 한 번 권한을 추가하므로 명의 안내에도
-    # 같은 지시를 붙인다(PR #42 리뷰).
+    # 로그인은 사람이 브라우저에서 승인할 때까지 끝나지 않아, 도구의 기본 제한 시간 2분으로는 끊긴다(PR #42 리뷰).
     $browserHint = "먼저 '열리는 브라우저 페이지에 Ctrl+V 로 코드를 붙여 넣고 승인하십시오'라고 본문에 알리고, 제한 시간을 10분으로 두고 실행하라."
-    # 훅은 모두 -ExecutionPolicy Bypass 로 실행된다. 명의 스크립트는 클로드의 터미널에서 따로 실행되어
-    # 그것을 물려받지 않으므로 같은 옵션을 적는다(PR #42 리뷰).
-    $idScript = Join-PathText ([System.IO.Path]::GetDirectoryName($PSScriptRoot)) 'scripts\git-identity.ps1'
-    $idHint = "git 명의는 pwsh -NoProfile -ExecutionPolicy Bypass -File `"$idScript`" 로 제안을 받아 지금 값과 제안 값을 본문에 보이고, " +
-              '사용자가 승인한 뒤에만 같은 스크립트를 -Apply -Name -Email 로 실행하라. 대화 맥락에 있는 이름이나 메일로 채우지 말라. ' +
-              "스크립트가 메일 읽기 권한을 추가하는 명령을 알리면 그 명령을 실행할 때도 $browserHint"
-    # 월요일이 아닌 날 명의가 비어 있으면 화면 안내 대신 클로드에게만 주는 보호 규칙. Send-Hook 이
-    # "사용자에게 먼저 언급하지 말고 해당하는 작업을 할 때만 지켜라" 는 머리말을 붙이므로 규칙 내용만 적는다.
-    $idQuietRule = "git 명의가 비어 있다. git commit 을 실행하려는데 명의가 필요하면 대화 맥락에 있는 이름이나 메일로 채우지 말고, " +
-                   "pwsh -NoProfile -ExecutionPolicy Bypass -File `"$idScript`" 로 제안을 받아 사용자가 승인한 뒤에 적용하라."
-
     if (-not $loggedIn) {
         $hint = 'GitHub 에 로그인되어 있지 않다. 플러그인 설치와 업데이트에는 로그인이 필요 없으니 로그인하라고 하지 마라. ' +
                 "코드를 GitHub 에 올리거나 비공개 코드 저장소를 받을 때만 로그인을 안내하라. 명령은 $loginCommand 이다. 대신 실행할 때는 $browserHint"
-        if (-not $idOk) { $hint += " 로그인이 끝나면 git 명의 확인으로 이어 가라. $idHint" }
         Add-QuietRule $hint
-        if (-not $gitId.Name -or -not $gitId.Email) { Add-QuietRule $idQuietRule }
-    } elseif (-not $idOk -and [datetime]::Now.DayOfWeek -eq [DayOfWeek]::Monday) {
-        # 월요일에만 안내한다. 근거와 부작용은 설계 문서 「명의 안내는 월요일에만 낸다」에 있다.
-        $text = if ($gitId.Email) { "git 명의를 아직 확인하지 않았습니다(user.email: $($gitId.Email))." }
-                else { 'git 명의(user.name · user.email)가 비어 있습니다.' }
-        Add-Ask "$text 클로드에게 「git 명의 맞춰 줘」라고 하십시오." $idHint
-    } elseif (-not $gitId.Name -or -not $gitId.Email) {
-        # 명의가 적혀 있으면 git commit 이 그대로 성공해 클로드가 명의를 채울 일이 없으므로 비었을 때만 준다.
-        Add-QuietRule $idQuietRule
     }
 
-    # --- 질문 15. 전역 설정에 outputStyle 항목이 있나 ------------------------
+    # --- 질문 14. 전역 설정에 outputStyle 항목이 있나 ------------------------
     # 항목이 없을 때만 목록과 다르다고 본다. 값이 무엇이든 항목이 있으면 사용자가 정한 것이라 말하지 않는다.
     # "default" 로 바꾼 사람에게 매 세션 Concise 를 다시 넣지 않기 위해서다(2026-10-12 사용자 결정).
     # settings.json 이 없으면 고칠 대상이 없으므로 말하지 않는다. 이미 읽은 파일이라 읽는 파일 수가 늘지 않는다.
@@ -752,7 +691,7 @@ try {
         Add-Note 8 '전역 설정에 outputStyle 이 없습니다.'
     }
 
-    # --- 질문 16. 마켓플레이스 교체에 실패해 남은 폴더가 있나 ---------------
+    # --- 질문 15. 마켓플레이스 교체에 실패해 남은 폴더가 있나 ---------------
     # 클로드 코드가 마켓플레이스를 교체하다 실패하면 <이름>.bak 이나 <이름>..clone 폴더가 남고, 남은 .bak 은
     # 다음 교체를 멈춘다. 마켓플레이스를 구분하지 않고 본다(2026-10-12 사용자 결정). 10분 안에 바뀐 폴더는
     # 다른 창이 교체 중일 수 있어 세지 않는다. 동기화 단계 1 이 같은 기준으로 삭제한다.
@@ -772,8 +711,8 @@ try {
         Add-Note 1 "마켓플레이스 교체에 실패해 남은 폴더가 있습니다: $(($leftover | ForEach-Object Name) -join ', ')"
     }
 
-    # --- 질문 17. 전역 설정에 기본 모델이 있고, 이전 모델 허용 목록이 남아 있지 않나 ---
-    # 질문 15 와 같이 model 항목이 없을 때만 목록과 다르다고 본다. 항목이 있으면 사용자가 정한 것이다.
+    # --- 질문 16. 전역 설정에 기본 모델이 있고, 이전 모델 허용 목록이 남아 있지 않나 ---
+    # 질문 14 와 같이 model 항목이 없을 때만 목록과 다르다고 본다. 항목이 있으면 사용자가 정한 것이다.
     # 이전 버전의 동기화가 적은 모델 허용 목록(opus, sonnet, haiku)이 남아 있으면 단계 9 가 제거한다.
     # 모델 제한을 없앴기 때문이다(2026-11-13 사용자 결정). 사용자가 직접 적은 다른 값은 말하지 않는다.
     # settings.json 이 없으면 고칠 대상이 없으므로 말하지 않는다. 이미 읽은 파일이라 읽는 파일 수가 늘지 않는다.
@@ -782,7 +721,7 @@ try {
         if ((@(Get-Prop $settings 'availableModels') -join ',') -ceq 'opus,sonnet,haiku') { Add-Note 9 '전역 설정에 이전 모델 허용 목록이 남아 있습니다.' }
     }
 
-    # --- 질문 18. Node.js 가 목록의 minNodeVersion 보다 낮은가 ----------------
+    # --- 질문 17. Node.js 가 목록의 minNodeVersion 보다 낮은가 ----------------
     # winget 이 설치한 Node.js 이면 동기화 단계 10 이 winget 을 별도 프로그램으로 띄운다. 단계 10 은 기다리지 않으므로
     # 내려받기와 관리자 승인이 훅의 제한 시간 90초를 넘겨도 된다(2026-10-29 사용자 결정). 단계 10 이 오늘 이미 띄웠으면
     # 상태 파일의 nodeUpdate 가 오늘 날짜이므로 알리지 않는다. 실행 중인 winget 을 다시 띄우지 않기 위해서다.
@@ -820,7 +759,7 @@ try {
         }
     }
 
-    # --- 질문 19. 자동 업데이트가 켜진 다른 마켓플레이스에 새 commit 이 있나 ---
+    # --- 질문 18. 자동 업데이트가 켜진 다른 마켓플레이스에 새 commit 이 있나 ---
     # 클로드 코드의 자동 업데이트는 첫 메시지 뒤 최대 10분 안의 무작위 시각에 실행되고 실패해도 알리지 않는다. 그래서 같은
     # 명령을 동기화가 정해진 시점에 실행하고 결과를 확인한다(2026-12-14 사용자 결정). 업데이트를 마친 commit 번호를
     # 상태 파일의 synced-<이름> 에 적고 GitHub 와 비교한다. 폴더의 commit 번호만 보면 폴더는 새것인데 플러그인 업데이트에

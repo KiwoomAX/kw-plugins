@@ -212,6 +212,22 @@ function Resolve-Utf8Action([string]$Current) {
     if ($Current -eq '1' -or $Current -eq '0') { return 'keep' }
     return 'fail'
 }
+function Start-ClaudeProcess($Info, [int]$Left) {
+    # 클로드 코드는 자동 업데이트할 때 claude.exe 의 이름을 바꾼 뒤 새 파일을 놓는다. 그 사이에는 파일이 없어 실행이
+    # 실패하므로(2026-12-15 이 PC 에서 확인) 파일이 다시 생길 때까지 최대 10초 기다린다. 끝까지 없으면 이후 호출은 기다리지 않는다.
+    $until = (Get-Date).AddSeconds($(if ($script:ClaudeGone) { 0 } else { [Math]::Min(10, $Left) }))
+    while ($true) {
+        try {
+            if (-not (Test-Path -LiteralPath $script:ClaudeExe)) { throw "클로드 코드 실행 파일이 없습니다: $script:ClaudeExe" }
+            $p = [System.Diagnostics.Process]::Start($Info)
+            $script:ClaudeGone = $false
+            return $p
+        } catch {
+            if ((Get-Date) -ge $until) { $script:ClaudeGone = $true; throw }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+}
 function Invoke-Claude {
     # 클로드를 이름으로 호출하지 않고 시작할 때 한 번 찾아 둔 절대 경로로 호출한다.
     # 남은 시간만큼만 기다리고 넘으면 그 프로그램을 하위 프로그램까지 함께 중단한다.
@@ -244,7 +260,9 @@ function Invoke-Claude {
     $psi.RedirectStandardError  = $true
     $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
     $psi.StandardErrorEncoding  = New-Object System.Text.UTF8Encoding($false)
-    $p = [System.Diagnostics.Process]::Start($psi)
+    $started = Get-Date
+    $p = Start-ClaudeProcess $psi $left
+    $left = [Math]::Max(1, $left - [int][Math]::Floor(((Get-Date) - $started).TotalSeconds))   # 기다린 시간은 제한 시간에서 뺀다
     $p.StandardInput.Close()   # 입력을 기다리는 명령이 있어도 곧바로 끝을 받게 한다
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
@@ -1330,7 +1348,8 @@ function Update-OtherMarketplace($T) {
         if ($want -and ($want -eq $old)) { continue }
         # 적힌 버전이 더 낮으면 내리지 않는다.
         if ($want -match '^\d+\.\d+\.\d+$' -and $old -match '^\d+\.\d+\.\d+$' -and [version]$want -lt [version]$old) { continue }
-        $ok = Invoke-Claude @('plugin', 'update', $id, '--scope', 'user') -Optional
+        # 실행하지 못해 예외가 나도 이 플러그인만 실패로 적고, 이미 업데이트한 플러그인은 실패로 적지 않는다.
+        try { $ok = Invoke-Claude @('plugin', 'update', $id, '--scope', 'user') -Optional } catch { Say "$id : $($_.Exception.Message)"; $ok = $false }
         $entry = Get-InstalledEntry $id; $new = "$(Get-Prop $entry 'version')"
         if ($want) {
             $until = [datetime]::UtcNow.AddSeconds($(if ($ok) { 3 } else { 0 }))
@@ -1382,7 +1401,7 @@ if (Want 11) {
         if ($script:OutOfTime -and ($script:Progress -or $left -lt 30)) { [void]$script:Deferred.Add(11); continue }
         if (-not $UpdateOnly) {
             $today = Get-Date -Format 'yyyy-MM-dd'
-            $day, $n = "$($state[$key])" -split ';'
+            $day, $n, $null = "$($state[$key])" -split ';'   # 날짜;횟수;플러그인
             $state[$key] = "$today;$(if ($day -eq $today) { [int]$n + 1 } else { 1 });$($undone -join ',')"
         }
         [void]$script:OtherFailed.Add(@{ Target = $t; Ids = $undone })

@@ -76,7 +76,7 @@ MSG_OTHER_OWNER = "올리려는 곳이 회사 GitHub(KiwoomAX)가 아닙니다."
 MSG_RULES = "저장 규칙 파일을 읽지 못해 저장을 멈췄습니다."
 MSG_TIMEOUT = "저장이 오래 걸려 멈췄습니다. 다음에 다시 저장합니다."
 MSG_FAILED = "저장하지 못했습니다. 원인을 확인해 이어서 처리합니다."
-MSG_NEEDS_AUTHOR = "commit 에 남길 이름과 메일을 알려 주세요. 한 번만 설정하면 됩니다."
+MSG_NEEDS_AUTHOR = "commit 에 남길 이름과 GitHub 에 등록한 메일을 알려 주세요. 한 번만 설정하면 됩니다."
 AUTHOR_DETAIL = (
     "git 설정에 commit 명의(user.name·user.email)가 없어 commit 하지 않았다. saving-work 스킬의 「commit 명의」 절에 "
     '따라 개발자에게 이름과 메일을 글로 물은 뒤 git config --global user.name "<이름>" 와 '

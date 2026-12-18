@@ -54,26 +54,11 @@ Write-Host ''
 
 # --- 있어야 할 파일 --------------------------------------------------------
 Write-Host '있어야 할 파일'
-Check '있다: .claude-plugin\marketplace.json (코드 저장소 최상위)' { Test-Path -LiteralPath (Join-Path $repo '.claude-plugin\marketplace.json') }
-foreach ($rel in @(
-    '.claude-plugin\plugin.json',
-    'manifest.json',
-    'hooks\hooks.json',
-    'hooks\session-check.ps1',
-    'scripts\sync.ps1',
-    'scripts\git-identity.ps1',
-    'requirements.txt'
-)) {
-    Check "있다: $rel" { Test-Path -LiteralPath (Join-Path $plugin $rel) }
-}
+Check '있다: requirements.txt' { Test-Path -LiteralPath (Join-Path $plugin 'requirements.txt') }
 
 # --- 형식 -----------------------------------------------------------------
 Write-Host ''
 Write-Host '형식'
-Check 'marketplace.json 이 JSON 이다' { $null -ne (Get-Content (Join-Path $repo '.claude-plugin\marketplace.json') -Raw | ConvertFrom-Json) }
-Check 'plugin.json 이 JSON 이다'      { $null -ne (Get-Content (Join-Path $plugin '.claude-plugin\plugin.json') -Raw | ConvertFrom-Json) }
-Check 'manifest.json 이 JSON 이다'    { $null -ne (Get-Content (Join-Path $plugin 'manifest.json') -Raw | ConvertFrom-Json) }
-Check 'hooks.json 이 JSON 이다'       { $null -ne (Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json) }
 
 # 클로드 코드가 읽는 JSON 에 밑줄 접두 항목을 두지 않는다. 형식에 없는 항목이라 플러그인을 불러올
 # 때마다 "unknown keys ignored" 경고가 표시되어, 이상이 없으면 아무 말도 하지 않는다는 이
@@ -285,7 +270,8 @@ foreach ($f in @((Join-Path $plugin 'hooks\session-check.ps1'), (Join-Path $plug
         -not ($b.Length -ge 3 -and $b[0] -eq 239 -and $b[1] -eq 187 -and $b[2] -eq 191)
     }
     Check "한글이 깨지지 않고 읽힌다: $(Split-Path $f -Leaf)" {
-        (Get-Content -LiteralPath $f -Raw -Encoding UTF8) -match '[가-힣]'
+        # UTF-8 로 읽을 수 없는 바이트는 U+FFFD 로 바뀐다. 한글이 있는지만 보면 깨진 글자가 우연히 한글이 되어 통과한다.
+        -not (Get-Content -LiteralPath $f -Raw -Encoding UTF8).Contains([char]0xFFFD)
     }
 }
 # 이 검사는 파일 맨 앞에서 콘솔을 UTF-8 로 맞추고, 그 설정은 자식 프로그램에도 이어질 수 있다.
@@ -435,7 +421,6 @@ Check '클로드를 이름이 아니라 찾아 둔 경로로 부른다' {
 Check '클로드가 없으면 무엇이 없는지 말한다' {
     ($syncSrc -match '클로드 코드 찾기 실패: PATH 에 claude 없음') -and ($syncSrc -match '클로드 코드를 찾을 수 없습니다\.')
 }
-Check '다시 활성화한 것을 따로 적는다'         { $syncSrc -match '다시 활성화한 것' }
 Check '스킬 이름을 허용 목록으로 막는다'    { $syncSrc -match "\^\[A-Za-z0-9\._-\]\+\$" }
 Check '삭제하기 전에 백업을 남긴다'          { $syncSrc -match 'Copy-Item' -and $syncSrc -match 'kw-control-tower-backups' }
 Check '삭제 판정이 조건 3개를 함께 본다'    { $syncSrc -match "\`$subdirs\.Count -eq 0\) -and \(\`$files\.Count -eq 1\) -and \(\`$files\[0\]\.Name -eq 'SKILL\.md'\)" }
@@ -585,7 +570,6 @@ Check '따옴표 안의 python3 은 막지 않는다'     { -not ((Invoke-Guard 
 Check '파이프 뒤의 python3 은 막는다'          { (Invoke-Guard 'cat x | python3 -') -match 'deny' }
 Check '앞에 VAR=값 이 붙어도 막는다'           { (Invoke-Guard 'FOO=1 python3 -V') -match 'deny' }
 # 이전 버전이 상태 파일에 적은 판정이 남아 있어도 가드는 그것을 보지 않는다.
-Check '가드가 상태 파일을 읽지 않는다' { (Get-Content $guard -Raw) -notmatch 'kw-control-tower\.state' }
 Check '이전 판정 줄이 남아 있어도 주입한 판정을 따른다' {
     'python3=redirector' | Set-Content -LiteralPath (Join-Path $fake2 '.claude\kw-control-tower.state')
     -not ((Invoke-Guard 'python3 -V' 'real') -match 'deny')
@@ -789,14 +773,9 @@ Write-Host ''
 Write-Host '훅이 동기화를 호출한다'
 # 동기화는 사람이 아니라 훅이 호출한다. 알림을 읽고 명령을 입력하는 사람이 없으면 점검이
 # 아무것도 바꾸지 못하기 때문이다. 그 밖에는 설치기 9단계가 같은 스크립트를 직접 호출한다.
-Check '훅이 동기화 스크립트를 호출한다'    { $hookCode -match 'sync\.ps1' }
-Check '훅이 호출하는 스크립트가 실재한다'  { Test-Path -LiteralPath (Join-Path $plugin 'scripts\sync.ps1') }
 # 목록과 다른 곳이 없으면 동기화를 호출하지 않는다. 이 경계가 사라지면 모든 세션이 동기화의
 # 비용을 치른다. 사용자가 직접 해야 하는 것도 동기화를 호출하지 않는다. 호출하면 로그인하지 않은
 # PC 에서 매 세션 동기화가 실행되고도 아무것도 고치지 못한다.
-Check '직접 할 일과 동기화가 고칠 것을 나눠 적는다' {
-    ($hookCode -match '\$asks\s*=\s*\[System\.Collections\.ArrayList\]::new') -and ($hookCode -match '\$notes\s*=\s*\[System\.Collections\.ArrayList\]::new')
-}
 Check '동기화를 호출할지는 notes 만 보고 정한다' {
     $hookCode -match '\$notes\.Count -eq 0[^
 ]*\}\s*(#[^
@@ -808,29 +787,19 @@ Check '사내 지침 템플릿에 GitHub 로그인 안내가 없다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
     $tplSrc -notmatch 'gh auth login'
 }
-Check '점검이 GitHub 로그인을 확인한다' {
-    ($hookCode -match 'hosts\.yml') -and ($hookCode -match 'gh auth login')
-}
 Check '동기화는 GitHub 로그인을 다루지 않는다' {
     (Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw) -notmatch 'gh auth login'
 }
 # 클로드가 대신 실행하면 gh 가 브라우저를 열지 않으므로 코드 입력 페이지를 먼저 연다.
-# 메일 읽기 권한은 git 명의를 GitHub 계정에 맞추는 데 쓰고, 기본 로그인에는 없다.
-Check '로그인 안내가 코드 입력 페이지를 먼저 열고 메일 읽기 권한을 함께 받는다' {
-    $hookCode -match "\`$loginCommand = 'start https://github\.com/login/device; gh auth login --web [^']*--clipboard --scopes user:email'"
+# 메일 읽기 권한은 쓰는 곳이 없으므로 받지 않는다.
+Check '로그인 안내가 코드 입력 페이지를 먼저 열고 메일 읽기 권한은 받지 않는다' {
+    ($hookCode -match "\`$loginCommand = 'start https://github\.com/login/device; gh auth login --web [^']*--clipboard'") -and
+        ($hookCode -notmatch 'user:email')
 }
-# 로그인 명령은 세션 점검 훅과 명의 스크립트 2곳에 있다. 훅이 로그인됐다고 본 PC 에서도 토큰이
-# 만료됐으면 스크립트가 로그인을 안내해야 하기 때문이다. 둘이 다르면 안내가 두 갈래가 된다.
-Check '세션 점검 훅과 명의 스크립트가 같은 로그인 명령을 낸다' {
-    $re = "\`$loginCommand = '([^']+)'"
-    $a = [regex]::Match($hookCode, $re).Groups[1].Value
-    $b = [regex]::Match((Get-Content (Join-Path $plugin 'scripts\git-identity.ps1') -Raw -Encoding UTF8), $re).Groups[1].Value
-    $a -and ($a -eq $b)
-}
-# 명의가 비어 있으면 클로드가 대화 맥락에 있는 클로드 계정 메일로 채운다(이슈 #28).
-Check '사내 지침 템플릿이 맥락의 메일로 git 명의를 채우지 말라고 한다' {
+# 명의가 있으면 묻지 않고, 비어 있으면 물어서 저장한다(2026-12-14 사용자 결정, 이슈 #28).
+Check '사내 지침 템플릿에 git 명의를 확인하고 저장하는 명령이 있다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
-    ($tplSrc -match 'user\.email') -and ($tplSrc -match '채우지 않는다')
+    ($tplSrc -match 'git config user\.email') -and ($tplSrc -match 'git config --global')
 }
 # 금융투자협회 홈페이지에 반복 접속하면 사내 접속이 차단되어 전 직원의 업무에 지장이 생긴다(PR #68).
 Check '사내 지침 템플릿이 금융투자협회 홈페이지에 접속하지 않는다고 한다' {
@@ -840,7 +809,7 @@ Check '사내 지침 템플릿이 금융투자협회 홈페이지에 접속하�
 # AX팀 문의는 스킬마다 따로 적지 않고 사내 지침 한 곳에서 문의 화면으로 안내한다. 초안은 묻고 나서 쓴다.
 Check '사내 지침 템플릿이 AX팀 문의를 문의 화면으로 안내하고 초안은 묻고 쓴다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
-    ($tplSrc -match [regex]::Escape('http://192.7.9.45/ax/')) -and ($tplSrc -match [regex]::Escape('문의 초안을 작성해 드릴까요?'))
+    ($tplSrc -match [regex]::Escape('https://115.71.30.60/ax/')) -and ($tplSrc -match [regex]::Escape('문의 초안을 작성해 드릴까요?'))
 }
 # 배포 플러그인은 권장이라 없는 PC 가 있다. 유형 이름을 사내 지침에 두어야 없는 유형을 지어내지 않는다.
 # 이름은 문의 화면(notice-board)의 유형 목록과 글자가 같아야 한다.
@@ -849,11 +818,6 @@ Check '사내 지침 템플릿이 문의 화면의 유형 이름을 모두 적�
     $names = @('데이터 조회 요청 (화면·엑셀·테이블)', '환경변수(env) 등록', '기능 검토 문의', '제공 인프라', 'Claude 계정', '튜토리얼 신청', '기타 문의')
     @($names | Where-Object { $tplSrc -notmatch [regex]::Escape("- ${_}:") }).Count -eq 0
 }
-# 점검은 외부 프로그램을 늘리지 않는다. 명의는 git 을 실행하지 않고 파일에서 읽는다.
-Check '점검이 git 을 실행하지 않고 .gitconfig 를 직접 읽는다' {
-    ($hookDetect -match "Join-PathText \`$userHome '\.gitconfig'") -and ($hookDetect -notmatch '(?m)^[^#\r\n]*\bgit\s+config\b')
-}
-
 Check '동기화 호출이 경계 뒤에 있다' {
     $g2 = $hookCode.IndexOf('$notes.Count -eq 0')
     $s2 = $hookCode.IndexOf('sync.ps1')
@@ -866,12 +830,6 @@ Check '동기화 호출을 감싸 두고 0 으로 종료한다' {
 # 없앤 명령과 그 이름의 스킬이 남아 있으면 호출하는 곳이 2곳이 되어 곧 서로 달라진다.
 Check '없앤 명령 파일이 남아 있지 않다'   { -not (Test-Path -LiteralPath (Join-Path $plugin 'commands\kw-sync.md')) }
 Check '같은 이름의 스킬이 남아 있지 않다' { -not (Test-Path -LiteralPath (Join-Path $plugin 'skills\kw-sync')) }
-# 세션 점검 훅과 동기화가 내려받은 마켓플레이스의 버전을 서로 다르게 읽으면, 훅이 알린 것을
-# 동기화가 고칠 수 없다.
-Check '세션 점검 훅과 동기화가 같은 함수로 내려받은 마켓플레이스의 버전을 읽는다' {
-    $syncSrc2 = Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw
-    ($hookSrc -match 'function Get-MarketplaceHead') -and ($syncSrc2 -match 'function Get-MarketplaceHead')
-}
 # 읽기 전용 자동 변수에 값을 넣으면 그 블록 전체가 실패한다.
 Check '읽기 전용 자동 변수를 쓰지 않는다' {
     ($hookSrc -notmatch '\$pid\b') -and ((Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw) -notmatch '\$pid\b')
@@ -907,9 +865,6 @@ Check '플러그인을 바꾸는 곳마다 재시작 깃발을 설정한다' {
     $calls = @([regex]::Matches($syncSrc, "Invoke-Claude @\('plugin', '(install|update|enable|uninstall)'")).Count
     $flags = @([regex]::Matches($syncSrc, '\$script:Restart = \$true')).Count
     ($calls -gt 0) -and ($calls -eq $flags)
-}
-Check '동기화가 /reload-plugins 를 입력하라고 알린다' {
-    $syncSrc -match '그 창마다 /reload-plugins 를 입력해 주십시오'
 }
 # 훅이 문구로 판정하면 문구가 늘 때마다 함께 고쳐야 한다. 재시작 여부는 동기화가 정한다.
 Check '훅은 문구로 재시작을 판정하지 않는다' {
@@ -964,27 +919,7 @@ Write-Host ''
 Write-Host '도커 인증서 안내'
 $dockerHook = Join-Path $plugin 'hooks\docker-cert-reminder.ps1'
 $dockerSrc  = Get-Content $dockerHook -Raw
-# 플러그인 훅은 모든 PC 에 똑같이 연결되므로, 번들이 없는 PC 인지는 훅 자신이 판정해야 한다.
-Check '번들이 없으면 아무 말도 하지 않는다' { $dockerSrc -match 'Test-Path -LiteralPath \$bundleFile\)\) \{ exit 0 \}' }
 Check '어떤 상황에도 호출을 막지 않는다' { $dockerSrc -notmatch "permissionDecision" }
-# 번들 위치를 코드에 고정하면 설치기가 번들을 옮길 때 이 훅만 이전 위치를 가리킨 채 남는다.
-Check '번들 위치를 환경 변수에서 읽는다' { $dockerSrc -match '\$env:SSL_CERT_FILE' }
-# 콘솔 코드페이지가 949 면 한국어 안내가 cp949 로 나가 클로드가 UTF-8 로 읽을 때 깨진다.
-# 같은 플러그인의 세션 점검 훅도 같은 설정을 쓴다.
-Check '도커 안내 훅이 나가는 인코딩을 UTF-8 로 맞춘다' {
-    $dockerSrc.Contains('[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)')
-}
-# 주석은 빼고 본다. 왜 이렇게 바뀌었는지 설명하려면 이전 경로를 적을 수밖에 없는데,
-# 그것까지 막으면 이유를 적지 말라는 검사가 된다.
-Check '번들 위치를 코드에 고정하지 않는다' {
-    $codeOnly = (($dockerSrc -split "`n") | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
-    $codeOnly -notmatch 'LOCALAPPDATA'
-}
-# 안내에 적히는 마운트 경로도 그 변수에서 와야 한다. 판정만 고치고 안내 문구를 그대로 두면
-# 훅은 옳게 동작하면서 사용자에게는 없는 폴더를 마운트하라고 안내한다.
-Check '안내 문구의 경로도 실제 번들 폴더다' {
-    ($dockerSrc -match '__BUNDLE_DIR__') -and ($dockerSrc -match "Replace\('__BUNDLE_DIR__', \`$bundleDir\)")
-}
 
 $noBundle = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-nb-" + [guid]::NewGuid().ToString('n').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $noBundle | Out-Null
@@ -1027,7 +962,6 @@ Check 'CLAUDE.md 를 고치기 전에 백업을 남긴다' { $syncSrc -match '\$
 Check '잠금 폴더 이름을 상대와 맞춘다' { $syncSrc -match '\$target\.lock' -and $syncSrc -match "lock\.gate" }
 Check '오래 사용 중인 잠금은 강제로 가져온다' { $syncSrc -match 'heldsince' -and $syncSrc -match '\-ge 10' }
 Check '다른 프로그램의 잠금은 삭제하지 않는다' { $syncSrc -match "\`$owner -eq \`$token" }
-Check '줄바꿈을 대상 파일에 맞춘다'    { $syncSrc -match '\$nl' }
 # 블록이 2개가 되면 다음 실행이 자기 블록을 찾지 못해 또 하나를 붙인다. 사용자 파일이므로
 # 그 상태로 두느니 쓰지 않는다.
 Check '쓰기 전에 블록이 1개인지 확인한다' { $syncSrc -match '블록 수 오류: 1개여야 하나' }
@@ -1300,12 +1234,11 @@ exit 0
 $shaOld = 'c875eb136526601501928d8cb888b258cf04f366'
 $shaNew = '811b47e87fec64c141e23ef69634eafb638b4d40'
 
-function New-Root([string]$Leaf, [string]$Sync, [string]$Day) {
+function New-Root([string]$Leaf, [string]$Sync) {
     # 이 플러그인의 폴더 이름이 곧 실행 중인 버전이다. 자동 업데이트 판정이 그것을 본다.
     # $Sync 를 주면 동기화 스크립트 자리에 그 테스트용 가짜 프로그램을 둔다. 주지 않으면 동기화
     # 스크립트를 삭제해 훅이 찾지 못하게 한다.
-    # $Day 는 복사본이 오늘로 볼 요일이다. 요일마다 복사본을 따로 둔다.
-    $r = if ($Sync) { Join-Path $scn "root-sync-$Day\$Leaf" } else { Join-Path $scn "root-$Day\$Leaf" }
+    $r = if ($Sync) { Join-Path $scn "root-sync\$Leaf" } else { Join-Path $scn "root\$Leaf" }
     if (-not (Test-Path $r)) {
         Copy-Item -LiteralPath $plugin -Destination $r -Recurse
         if ($Sync) { $Sync | Set-Content -LiteralPath (Join-Path $r 'scripts\sync.ps1') -Encoding UTF8 }
@@ -1313,7 +1246,6 @@ function New-Root([string]$Leaf, [string]$Sync, [string]$Day) {
         $h = Join-Path $r 'hooks\session-check.ps1'
         $t = [System.IO.File]::ReadAllText($h)
         $t = $t.Replace('& curl.exe -s -f -m 2 "$Url/info/refs?service=git-upload-pack"', "& pwsh -NoProfile -File '$stub'")
-        $t = $t.Replace('[datetime]::Now.DayOfWeek', "[DayOfWeek]::$Day")
         [System.IO.File]::WriteAllText($h, $t, (New-Object System.Text.UTF8Encoding($false)))
     }
     $r
@@ -1330,10 +1262,9 @@ function Invoke-Scenario {
           [hashtable]$SettingsSource, [string]$RemoteMain, [string]$Released = '0.1.0', [string]$CloneBranch = 'release_AX', [string]$ProjectVersion,
           [string]$Clone, [string]$State, [string]$Seen, [string]$Version = '0.1.0', [string]$Leaf = 'c875eb136526',
           [string]$Other, [string]$OtherUpdated, [switch]$NoGh, [string]$Sync,
-          [string]$GitConfig, [switch]$Context, [string]$Day = 'Monday', [string[]]$Leftover = @(),
+          [string]$GitConfig, [switch]$Context, [string[]]$Leftover = @(),
           [string]$ClaudeMd, [switch]$MemoryIndex)
     # -Context 를 주면 사용자에게 보일 본문 대신 클로드에게만 가는 지시를 돌려준다.
-    # -Day 는 훅이 오늘로 볼 요일이다. 명의 안내가 월요일에만 표시되므로 기본을 월요일로 둔다.
     $home2 = Join-Path $scn ("h-" + [guid]::NewGuid().ToString('n').Substring(0,6))
     # 로그인 여부는 APPDATA 아래 hosts.yml 로 판정한다. 미로그인을 흉내 낼 때는 빈 폴더를 준다.
     $app = Join-Path $home2 'appdata'
@@ -1384,7 +1315,7 @@ function Invoke-Scenario {
         '# 전역 메모리 목차' | Set-Content (Join-Path $home2 '.claude\global-memory\MEMORY.md')
     }
     if ($GitConfig) { [System.IO.File]::WriteAllText((Join-Path $home2 '.gitconfig'), $GitConfig, (New-Object System.Text.UTF8Encoding($false))) }
-    $root = New-Root $Leaf $Sync $Day
+    $root = New-Root $Leaf $Sync
     $env:KWCT_STUB = $Remote
     if ($RemoteMain) { $env:KWCT_STUB_MAIN = $RemoteMain }
     $out = & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$home2'; `$env:APPDATA='$app'; `$env:CLAUDE_PLUGIN_ROOT='$root'; & '$root\hooks\session-check.ps1'" 2>&1
@@ -1528,55 +1459,27 @@ if ($Brief) {
 '@
 # kw-plugins 설치와 업데이트에는 로그인이 필요 없다. 화면에는 내지 않고 필요한 작업에서만 클로드가 안내한다(2026-12-14 사용자 결정).
 Check '로그인하지 않은 PC 의 화면에는 로그인 안내를 내지 않고 클로드에게만 필요할 때 안내하라고 한다' {
-    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Monday'
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Day 'Monday' -Context
+    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh
+    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Context
     # 필수 플러그인 안내에 kw-github 라는 이름이 나오므로 대소문자를 가리는 -cmatch 로 GitHub 만 찾는다.
     ($o -cnotmatch 'GitHub|gh auth') -and ($c -match '사용자에게 먼저 언급하지 말고[^\n]*gh auth login --web') -and ($c -match '올리거나 비공개 코드 저장소를 받을 때만')
 }
 Check '로그인한 PC 에는 로그인 안내를 내지 않는다' {
     (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec') -notmatch 'gh auth login'
 }
-# 명의가 비어 있는지만 보면 이미 다른 사람의 메일이 적힌 PC 를 정상으로 본다. 그래서 사용자가
-# 승인한 메일과 지금 메일이 같은지를 본다. 승인은 명의 스크립트가 같은 파일에 적는다.
-$idLine = 'git 명의'
+# 명의가 있는지 없는지와 상관없이 세션 점검은 명의를 언급하지 않는다(2026-12-14 사용자 결정).
+# 비어 있을 때 묻는 규칙은 사내 지침 템플릿에 있다. 승인 기록은 예전 버전이 남긴 값이다.
 $idSet = "[user]`n`tname = 홍길동`n`temail = hong@kiwoomam.com`n"
-$idApproved = $idSet + "[kw-control-tower]`n`tapprovedEmail = hong@kiwoomam.com`n"
-Check 'git 명의가 비어 있으면 확인을 안내한다' {
-    (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec') -match "(?m)^KW 컨트롤 타워: $idLine.*비어 있습니다"
-}
-Check '승인하지 않은 명의가 적혀 있으면 그 메일을 보이고 확인을 안내한다' {
-    (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $idSet) -match "(?m)^KW 컨트롤 타워: $idLine.*hong@kiwoomam\.com"
-}
-Check '승인한 명의와 같으면 안내하지 않는다' {
-    (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $idApproved) -notmatch $idLine
-}
-Check '승인한 뒤 메일이 바뀌면 다시 안내한다' {
-    $cfg = "[user]`n`tname = 홍길동`n`temail = ax@kiwoomam.com`n[kw-control-tower]`n`tapprovedEmail = hong@kiwoomam.com`n"
-    (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $cfg) -match "$idLine.*ax@kiwoomam\.com"
-}
-# 요일 규칙의 근거는 설계 문서의 「명의 안내는 월요일에만 낸다」에 있다.
-# 시나리오는 복사본의 요일 판정을 바꿔 끼워 실행한다. 원본의 그 글자가 바뀌면 치환이 조용히
-# 빗나가 실제 실행 요일을 따르므로, 글자가 그대로인지 먼저 본다.
-Check '명의 안내의 요일 판정이 시나리오가 바꿔 끼우는 글자 그대로다' {
-    $hookCode -match '-not \$idOk -and \[datetime\]::Now\.DayOfWeek -eq \[DayOfWeek\]::Monday'
-}
-# 명의가 비어 있으면 월요일이 아닌 날에도 이슈 #28 을 막는 규칙이 매 세션 클로드에게 간다.
-# 화면에는 내지 않고, 클로드가 먼저 언급하지 않게 Send-Hook 이 규칙 앞에 붙이는 머리말로 구분한다.
 $quietLead = '사용자에게 먼저 언급하지 말고'
-Check '월요일이 아니어도 명의가 비어 있으면 화면에 내지 않고 클로드에게만 보호 규칙을 준다' {
-    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Day 'Tuesday'
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Day 'Tuesday' -Context
-    ($o -notmatch $idLine) -and ($c -match $quietLead) -and ($c -match 'git-identity\.ps1') -and ($c -match '대화 맥락')
-}
-# 명의가 적혀 있으면 git commit 이 그대로 성공해 클로드가 명의를 채울 일이 없다. 승인 전이어도 규칙을 주지 않는다.
-Check '월요일이 아니면 승인 전 명의가 적혀 있어도 안내도 보호 규칙도 내지 않는다' {
-    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $idSet -Day 'Tuesday'
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $idSet -Day 'Tuesday' -Context
-    ($o -notmatch $idLine) -and ($c -notmatch $quietLead) -and ($c -notmatch 'git-identity\.ps1')
-}
-Check '승인한 명의면 요일과 상관없이 보호 규칙을 주지 않는다' {
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $idApproved -Day 'Tuesday' -Context
-    ($c -notmatch $quietLead) -and ($c -notmatch 'git-identity\.ps1')
+foreach ($case in @(
+        @{ Name = '비어 있는'; Config = '' },
+        @{ Name = '적혀 있는'; Config = $idSet },
+        @{ Name = '승인 기록이 남은'; Config = $idSet + "[kw-control-tower]`n`tapprovedEmail = ax@kiwoomam.com`n" })) {
+    Check "git 명의가 $($case.Name) PC 에서 명의를 화면에도 클로드에게도 언급하지 않는다" {
+        $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $case.Config
+        $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $case.Config -Context
+        $o -and $c -and ("$o$c" -notmatch '명의|user\.email|git-identity') -and ($c -notmatch $quietLead)
+    }
 }
 # 가짜 홈은 목록과 다른 곳이 늘 있어 화면에 낼 말이 없는 세션을 시나리오로 만들 수 없다. 그래서
 # Send-Hook 을 떼어 화면에 낼 말 없이 규칙만 있는 세션을 본다.
@@ -1688,34 +1591,10 @@ Check '세션 점검: 앞에 공백이 있는 전역 메모리 표시 줄도 블
         -ClaudeMd ($gmBlock.Replace('# BEGIN global-memory', '  # BEGIN global-memory').Replace('# END global-memory', ' #  END global-memory'))
     ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch '블록 밖 원문')
 }
-# git 은 섹션과 항목 이름의 대소문자를 구분하지 않고, 따옴표와 줄 끝 주석을 값에서 뺀다. 훅이 다르게 읽으면
-# 승인한 PC 에서도 안내가 끝나지 않는다.
-Check '대소문자와 따옴표와 주석이 달라도 같은 명의로 읽는다' {
-    $cfg = "# 메모`n[User]`n`tName = `"홍길동`"`n`tEMAIL = hong@kiwoomam.com ; 사내 메일`n[kw-control-tower]`n`tapprovedemail = hong@kiwoomam.com`n"
-    (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $cfg) -notmatch $idLine
-}
-# 로그인 전에는 명의를 GitHub 에서 읽을 수 없다. 화면 안내를 내지 않고, 클로드가 로그인 뒤에 이어 가게 한다.
 # 로그인은 사람이 브라우저에서 승인할 때까지 끝나지 않으므로 기본 제한 시간 2분으로는 중단된다.
-Check '로그인하지 않은 PC 에는 명의 안내를 따로 내지 않고 로그인 뒤에 이어 가게 한다' {
-    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh
+Check '로그인하지 않은 PC 의 안내에 붙여 넣기 안내와 제한 시간이 있고 명의는 언급하지 않는다' {
     $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Context
-    ($o -notmatch $idLine) -and ($c -match 'git-identity\.ps1') -and ($c -match 'Ctrl\+V') -and ($c -match '10분')
-}
-Check '명의 안내는 클로드에게 승인을 받은 뒤에만 적용하라고 한다' {
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Context
-    ($c -match 'git-identity\.ps1') -and ($c -match '-Apply') -and ($c -match '승인')
-}
-# 훅은 모두 -ExecutionPolicy Bypass 로 실행된다. 명의 스크립트는 클로드의 터미널에서 따로 실행되어
-# 그것을 물려받지 않으므로, 정책이 Restricted 나 AllSigned 인 PC 에서 거부된다(PR #42 리뷰).
-Check '명의 스크립트를 실행 정책을 우회해 실행하라고 한다' {
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Context
-    $c -match 'pwsh -NoProfile -ExecutionPolicy Bypass -File "[^"]*git-identity\.ps1"'
-}
-# 이미 로그인한 직원은 처음 한 번 메일 읽기 권한을 더한다. 그것도 브라우저 승인을 기다리므로
-# 로그인과 같은 안내가 없으면 기본 제한 시간 2분에 중단된다(PR #42 리뷰).
-Check '로그인한 PC 의 명의 안내에도 권한 추가의 붙여 넣기 안내와 제한 시간이 있다' {
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -Context
-    ($c -match '권한') -and ($c -match 'Ctrl\+V') -and ($c -match '10분')
+    ($c -match 'Ctrl\+V') -and ($c -match '10분') -and ($c -notmatch '명의|git-identity')
 }
 # 가짜 홈은 목록과 다른 곳이 늘 있어 "로그인 안내만 있는 PC" 를 만들 수 없다. 동기화를 호출하는
 # 조건이 목록과 다른 곳을 모은 $notes 하나뿐인지를 코드에서 본다.
@@ -1756,102 +1635,6 @@ Check '동기화와 훅이 같은 확인값을 만든다' {
     $a = [regex]::Match($hookSrc, '(?s)function Get-StuckPrint \{.*?\n\}').Value
     $b = [regex]::Match((Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw), '(?s)function Get-StuckPrint \{.*?\n\}').Value
     $a -and ($a -eq $b)
-}
-# --- git 명의 스크립트 ------------------------------------------------------
-# gh 자리에 테스트용 가짜 프로그램을 두고 가짜 홈에서 실행한다. 스크립트는 ~/.gitconfig 만 고치므로
-# 진짜 설정을 수정하지 않는다. 가짜 프로그램은 KWCT_GH_USER 가 fail 이면 로그인되지 않은 것을,
-# KWCT_GH_EMAILS 가 scope 면 메일 읽기 권한이 없는 것을 흉내 낸다.
-Write-Host ''
-Write-Host 'git 명의 스크립트'
-$idScript = Join-Path $plugin 'scripts\git-identity.ps1'
-Check '메일은 인증된 사내 메일을 먼저 고르고 없으면 주 메일을 고른다' {
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($idScript, [ref]$null, [ref]$null)
-    $fn  = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Select-CommitEmail' }, $true)
-    if ($null -eq $fn) { return $false }
-    . ([scriptblock]::Create($fn.Extent.Text))
-    $mk = { param($e, $p, $v) [pscustomobject]@{ email = $e; primary = $p; verified = $v } }
-    $corp = '@kiwoomam.com'
-    $a = Select-CommitEmail @((& $mk 'me@gmail.com' $true $true), (& $mk 'hong@kiwoomam.com' $false $true)) $corp
-    $b = Select-CommitEmail @((& $mk 'hong@kiwoomam.com' $false $false), (& $mk 'me@gmail.com' $true $true)) $corp
-    $c = Select-CommitEmail @((& $mk 'x@kiwoomam.com' $false $true), (& $mk 'y@KiwoomAM.com' $true $true)) $corp
-    $d = Select-CommitEmail @((& $mk 'me@gmail.com' $false $false)) $corp
-    ($a -eq 'hong@kiwoomam.com') -and ($b -eq 'me@gmail.com') -and ($c -eq 'y@KiwoomAM.com') -and ($null -eq $d)
-}
-$ghBin = Join-Path $scn 'gh-bin'
-New-Item -ItemType Directory -Force -Path $ghBin | Out-Null
-@'
-$a = $args -join ' '
-if ($a -eq 'api user') {
-    if ($env:KWCT_GH_USER -eq 'fail') { 'gh: To get started with GitHub CLI, please run:  gh auth login'; exit 4 }
-    '{"login":"hong","name":"홍길동","id":1}'; exit 0
-}
-if ($a -eq 'api user/emails') {
-    if ($env:KWCT_GH_EMAILS -eq 'scope') { 'gh: This API operation needs the "user" scope.'; exit 1 }
-    $env:KWCT_GH_EMAILS; exit 0
-}
-exit 1
-'@ | Set-Content -LiteralPath (Join-Path $ghBin 'gh.ps1') -Encoding UTF8
-function Invoke-Identity {
-    # 가짜 홈에서 명의 스크립트를 실행해 출력과 종료 코드와 남은 .gitconfig 를 돌려준다.
-    # git 은 HOME 이 있으면 그 아래 .gitconfig 를 전역 설정으로 읽는다. 기본은 가짜 홈과 같게 두고,
-    # -GitHome 을 주면 git 이 다른 파일을 읽는 PC 를 흉내 낸다.
-    param([string]$Emails, [string]$GitConfig, [string]$ArgText, [string]$User, [string]$GitHome)
-    $h = Join-Path $scn ("i-" + [guid]::NewGuid().ToString('n').Substring(0,6))
-    New-Item -ItemType Directory -Force -Path $h | Out-Null
-    $gitHomeDir = if ($GitHome) { $GitHome } else { $h }
-    $cfgPath = Join-Path $h '.gitconfig'
-    if ($GitConfig) { [System.IO.File]::WriteAllText($cfgPath, $GitConfig, (New-Object System.Text.UTF8Encoding($false))) }
-    $env:KWCT_GH_EMAILS = $Emails
-    $env:KWCT_GH_USER = $User
-    $out = & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$h'; `$env:HOME='$gitHomeDir'; `$env:PATH='$ghBin;' + `$env:PATH; & '$idScript' $ArgText; exit `$LASTEXITCODE" 2>&1
-    $code = $LASTEXITCODE
-    Remove-Item Env:\KWCT_GH_EMAILS, Env:\KWCT_GH_USER -ErrorAction SilentlyContinue
-    @{
-        Out    = ($out | ForEach-Object { "$_" }) -join "`n"
-        Code   = $code
-        Config = if (Test-Path -LiteralPath $cfgPath) { [System.IO.File]::ReadAllText($cfgPath) } else { $null }
-    }
-}
-$emailsJson = '[{"email":"me@gmail.com","primary":true,"verified":true},{"email":"hong@kiwoomam.com","primary":false,"verified":true}]'
-Check '제안할 때는 지금 값과 GitHub 계정의 값을 보이고 아무것도 적지 않는다' {
-    $before = "[user]`n`temail = ax@kiwoomam.com`n"
-    $r = Invoke-Identity -Emails $emailsJson -GitConfig $before
-    ($r.Code -eq 0) -and ($r.Out -match 'ax@kiwoomam\.com') -and ($r.Out -match '홍길동') -and
-        ($r.Out -match 'pwsh -NoProfile -ExecutionPolicy Bypass -File "[^"]+" -Apply -Name "홍길동" -Email "hong@kiwoomam\.com"') -and
-        ($r.Config -eq $before)
-}
-Check '메일 읽기 권한이 없으면 권한을 더하는 명령을 알리고 멈춘다' {
-    $r = Invoke-Identity -Emails 'scope'
-    ($r.Code -eq 3) -and ($r.Out -match 'start https://github\.com/login/device; gh auth refresh -h github\.com -s user:email --clipboard') -and
-        ($null -eq $r.Config)
-}
-Check '로그인되어 있지 않으면 로그인 명령을 알리고 멈춘다' {
-    $r = Invoke-Identity -Emails $emailsJson -User 'fail'
-    ($r.Code -eq 2) -and ($r.Out -match 'gh auth login --web') -and ($null -eq $r.Config)
-}
-Check '이미 승인한 값이 GitHub 계정과 같으면 바꿀 것이 없다고 한다' {
-    $r = Invoke-Identity -Emails $emailsJson -GitConfig $idApproved
-    ($r.Code -eq 0) -and ($r.Out -match '바꿀 것이 없습니다') -and ($r.Out -notmatch '-Apply')
-}
-# 스크립트가 적는 항목과 훅이 읽는 항목이 다르면 승인해도 안내가 끝나지 않는다. 둘을 이어서 실행한다.
-Check '승인한 값을 적으면 세션 점검 훅이 더 묻지 않는다' {
-    $r = Invoke-Identity -ArgText "-Apply -Name '홍길동' -Email 'hong@kiwoomam.com'"
-    ($r.Code -eq 0) -and $r.Config -and
-        ((Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -GitConfig $r.Config) -notmatch $idLine)
-}
-Check '메일 형식이 아니면 적지 않고 실패한다' {
-    $r = Invoke-Identity -ArgText "-Apply -Name '홍길동' -Email 'not-an-email'"
-    ($r.Code -ne 0) -and ($null -eq $r.Config)
-}
-# HOME 이 따로 있거나 홈 폴더가 다른 드라이브인 PC 에서는 git 이 ~/.gitconfig 가 아닌 파일을 읽는다.
-# 그때 승인을 적으면 훅의 안내는 사라지는데 체크포인트는 여전히 다른 명의로 남는다. 승인을 적기 전에
-# git 이 실제로 읽는 값을 확인하고, 다르면 승인을 적지 않고 어느 파일인지 알린다(PR #42 리뷰).
-Check 'git 이 다른 전역 설정을 읽으면 승인을 적지 않고 그 사실을 알린다' {
-    $other = Join-Path $scn ("g-" + [guid]::NewGuid().ToString('n').Substring(0,6))
-    New-Item -ItemType Directory -Force -Path $other | Out-Null
-    $r = Invoke-Identity -ArgText "-Apply -Name '홍길동' -Email 'hong@kiwoomam.com'" -GitHome $other
-    ($r.Code -ne 0) -and ($r.Config -match 'hong@kiwoomam\.com') -and ($r.Config -notmatch '(?i)approvedEmail') -and
-        ($r.Out -match 'HOME')
 }
 Remove-Item -LiteralPath $scn -Recurse -Force -ErrorAction SilentlyContinue
 

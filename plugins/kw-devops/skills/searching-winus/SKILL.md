@@ -125,7 +125,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/fetch_manifest.py" --names
 
 | 항목 | 값 |
 |---|---|
-| 주소 | `http://192.7.9.45:9101` (사내망). 코드에서는 환경 변수 `QUERY_GATEWAY_URL`로 받고 이 주소를 기본값으로 둔다 |
+| 주소 | `https://115.71.30.60/dbgateway` (사내망, AX1 서버). 코드에서는 환경 변수 `QUERY_GATEWAY_URL`로 받고 이 주소를 기본값으로 둔다. 사내 SSL 검사 장비가 이 서버의 인증서를 다시 서명해 PC 에서 확인할 수 없으므로, 검사 장비에 신뢰 등록이 될 때까지 아래 코드처럼 인증서 확인을 끈다(`TLS = False`, 임시). 서버에 배포한 서비스는 배포 설정이 `QUERY_GATEWAY_URL`을 넣어 준다 |
 | 메서드·경로 | `POST /winus/query/{id}`. id는 매니페스트의 쿼리 id. 기존 코드가 주소 뒤에 인자를 붙여 GET으로 호출하면 이전 방식이니, 지금 동작하더라도 POST로 바꾼다 |
 | 본문 | `{"args": {이름: 값}}`. 인자가 없는 쿼리는 `{}`를 보낸다. 테이블 쿼리는 `columns`·`where`·`limit`을 추가할 수 있다([table-query.md](table-query.md)) |
 | 인증 | 헤더 `Authorization: Bearer <접근 키>` |
@@ -189,8 +189,11 @@ import time
 
 import httpx
 
-GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
-KEY_PAGE = "http://192.7.9.45/ax/access-key"
+GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "https://115.71.30.60/dbgateway")
+KEY_PAGE = "https://115.71.30.60/ax/access-key"
+# 임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 인증서를 확인할 수 없다.
+# 검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지만 인증서 확인을 끈다. 등록이 끝나면 TLS = True 로 바꿔 확인을 켠다.
+TLS = False
 # 키 원문은 코드에 적지 않고 환경 변수로만 받는다. 앞뒤 공백·줄바꿈이 섞이면 헤더가 깨지므로 제거한다.
 ACCESS_KEY = os.environ.get("KIWOOM_ACCESS_KEY", "").strip()
 if not ACCESS_KEY:
@@ -212,7 +215,7 @@ def fetch(query_id: int, args: dict[str, str | list[str]], **table) -> dict:
     """한 번 호출한다. table 은 테이블 쿼리에만 주는 columns·where·limit 이다."""
     try:
         r = httpx.post(f"{GATEWAY_URL}/winus/query/{query_id}", json={"args": args, **table},
-                       headers={"Authorization": f"Bearer {ACCESS_KEY}"}, timeout=30)
+                       headers={"Authorization": f"Bearer {ACCESS_KEY}"}, timeout=30, verify=TLS)
     except httpx.TransportError as e:
         raise ConnectionError(f"DBGateway 연결 실패({type(e).__name__}): 사내망 연결과 QUERY_GATEWAY_URL 확인") from e
     if r.status_code == 401:

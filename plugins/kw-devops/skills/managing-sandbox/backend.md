@@ -34,7 +34,11 @@ import os
 import httpx
 from fastapi import APIRouter, Header, HTTPException
 
-GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "http://192.7.9.45:9101")
+# 서버에 배포하면 배포 설정이 QUERY_GATEWAY_URL 을 넣어 준다. 기본값은 PC 에서 개발할 때 쓰는 주소(AX1 서버)다.
+GATEWAY_URL = os.environ.get("QUERY_GATEWAY_URL", "https://115.71.30.60/dbgateway")
+# 임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 인증서를 확인할 수 없다.
+# 검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지만 인증서 확인을 끈다. 등록이 끝나면 TLS = True 로 바꿔 확인을 켠다.
+TLS = False
 
 router = APIRouter()
 
@@ -58,7 +62,7 @@ def _login_token(x_auth_access_token: str | None) -> str:
 def _post(path: str, body: dict, token: str) -> dict | None:
     """샌드박스 경로 하나를 부른다. 테이블 삭제처럼 응답 본문이 없는 경로(204)는 None 이다."""
     r = httpx.post(f"{GATEWAY_URL}/sandbox/{path}", json=body,
-                   headers={"Authorization": f"Bearer {token}"}, timeout=30)
+                   headers={"Authorization": f"Bearer {token}"}, timeout=30, verify=TLS)
     if r.is_success:
         return r.json() if r.content else None
     try:
@@ -91,6 +95,6 @@ def get_monthly_sales(since: str, x_auth_access_token: str | None = Header(defau
     return monthly_sales(since, _login_token(x_auth_access_token))
 ```
 
-- `async def` 안에서는 `httpx.AsyncClient` 를 쓰고 앱이 끝날 때 닫는다. 동기 호출은 이벤트 루프를 차단한다.
+- `async def` 안에서는 `httpx.AsyncClient(verify=TLS)` 를 쓰고 앱이 끝날 때 닫는다. `verify=TLS` 가 없으면 PC 에서 사내 서버 인증서를 확인하지 못해 연결이 실패한다. 동기 호출은 이벤트 루프를 차단한다.
 - 결과가 1,000행을 넘으면 응답의 `truncated` 가 참이다. 그때는 `order_by` 를 그대로 두고 `offset` 을 늘려 다음 페이지를 받는다. `order_by` 에는 primary key 컬럼을 끝에 넣어 행의 순서가 하나로 정해지게 한다. 같은 값이 있는 컬럼으로만 정렬하면 페이지 사이에 행이 겹치거나 빠진다.
 - 테이블의 컬럼과 primary key 는 `POST /sandbox/table/describe` 로 확인한다.

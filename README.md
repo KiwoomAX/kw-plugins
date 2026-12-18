@@ -53,7 +53,7 @@ PC가 다시 설치해야 한다. 그래서 이름을 바꾸지 않는다.
 
 2가지이고, 앞의 것이 뒤의 것을 호출한다.
 
-**클로드 코드를 시작할 때 점검한다.** 이 PC가 목록과 다른 곳이 있는지 19가지를 확인한다. 파일을
+**클로드 코드를 시작할 때 점검한다.** 이 PC가 목록과 다른 곳이 있는지 18가지를 확인한다. 파일을
 읽고, GitHub 에서 최신 commit 번호를 읽는다. kw-plugins 는 `curl.exe`로, 자동 업데이트가 켜진 다른 마켓플레이스는 `git ls-remote`로 동시에 확인한다. 다른 곳이 하나도 없으면 아무것도 알리지 않고 종료한다.
 
 **다른 곳이 있으면 즉시 동기화한다.** 단계는 11개이고 저마다 독립이라 하나가 실패해도 나머지는
@@ -107,7 +107,6 @@ nvm 같은 다른 도구로 설치한 Node.js 는 winget 으로 올리면 두 �
 | `plugins/kw-control-tower/manifest.json` | **목록.** 새 플러그인은 여기에 추가한다 |
 | `plugins/kw-control-tower/hooks/` | 세션 점검 훅, 도커 인증서 안내, 가짜 `python3` 호출 차단, 금융투자협회 홈페이지 접속 거부 |
 | `plugins/kw-control-tower/scripts/sync.ps1` | PC를 목록에 맞게 고치는 동기화 스크립트. 세션 점검 훅과 설치기 9단계가 호출한다 |
-| `plugins/kw-control-tower/scripts/git-identity.ps1` | git 명의를 GitHub 계정의 사내 메일로 제안하고, 사용자가 승인한 값을 저장한다. 세션 점검 훅의 안내를 받은 클로드가 실행한다 |
 | `plugins/kw-control-tower/scripts/plugin-updates.ps1` | 업데이트할 다른 마켓플레이스를 고르는 함수. 이 파일이 있으면 disciplined-coder 는 자기 업데이트를 직접 확인하지 않는다 |
 | `plugins/kw-control-tower/skills/` | 사내 인증서 스킬과 부서 플러그인 배포 스킬 |
 | `plugins/kw-doc-formats/skills/` | 문서 형식 스킬 6개. `common`·`hwp`·`pdf`·`pptx`·`xlsx`·`docx` |
