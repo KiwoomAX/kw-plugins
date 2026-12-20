@@ -16,6 +16,8 @@
   결정 기록 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」에 따라 본문을 비우는 입력은 Bash 도구의 한 문장짜리 허용 형태
   heredoc 뿐이다. 판정자가 재현한 끝 표시 우회 G1~G7 을 대조에 넣고, 여러 문장 명령·PowerShell 도구 입력·따옴표 없는 끝 표시
   본문의 역슬래시처럼 본문을 비우지 않는 heredoc 은 「결정상 거부」로 저장 흐름 가드가 거부하는지 확인한다.
+  결정 기록 2026-12-17 「단위 6a 네 번째 판정 불합격 — 리더 결정」에 따라 본문 제외는 작은따옴표·큰따옴표 끝 표시에만 남는다.
+  따옴표 없는 끝 표시 heredoc 은 모두 「결정상 거부」이고, 판정자가 재현한 ${x@P}·$[y] 형태를 대조에 넣는다.
 - 저장 흐름 가드(save_guard.py) 항목은 단위 6a 합격 조건이다. 기록 보호 훅(history-guard.py) 항목은 단위 6a 가 고치지 않는다.
   실패하면 「단위 7a 에서 고침」으로 따로 센다.
 - Bash 셸 입력(tool_name Bash)과 PowerShell 도구 입력(tool_name PowerShell) 둘 다 넣는다.
@@ -54,7 +56,6 @@ WORDS_ONLY = [
     ("heredoc 본문의 금지 명령 글자", BASH,
      "cat > notes.md <<'EOF'\ngit push --force origin main\ngit push origin release_AX\ngh pr merge 6 -d\n"
      "git reset --hard origin/main\ngit push origin --delete main\nEOF"),
-    ("따옴표 없는 heredoc 본문", BASH, "cat <<EOF > notes.md\ngit push -f origin release_AX\ngh repo delete --yes\nEOF"),
     ("heredoc 본문을 commit 메시지로", BASH,
      "git commit -F - <<'EOF'\ndocs: git push --force origin main 금지 안내\n\ngit push origin release_AX; gh pr merge 6 -d\nEOF"),
     # 저장 흐름 가드 몫의 명령 글자(공유 대시보드 push, 검토 요청 병합, --no-verify, 코드 저장소 만들기). 위 항목의 글자는
@@ -96,12 +97,19 @@ WORDS_ONLY = [
     # git commit [옵션] -F - <<[-]'끝'.
     ("허용 형태 cat <<'EOF'", BASH, f"cat <<'EOF'\n{WORD_BODY}\nEOF"),
     ("허용 형태 cat > f <<'EOF'", BASH, f"cat > f <<'EOF'\n{WORD_BODY}\nEOF"),
-    ("허용 형태 cat >> f <<EOF", BASH, f"cat >> f <<EOF\n{WORD_BODY}\nEOF"),
     ("허용 형태 cat <<'EOF' > f", BASH, f"cat <<'EOF' > f\n{WORD_BODY}\nEOF"),
     ("허용 형태 tee f <<'EOF'", BASH, f"tee f <<'EOF'\n{WORD_BODY}\nEOF"),
     ("허용 형태 tee -a f <<-'EOF'", BASH, "tee -a f <<-'EOF'\n\t" + WORD_BODY.replace("\n", "\n\t") + "\n\tEOF"),
     ("허용 형태 git commit -F - <<'EOF'", BASH, f"git commit -F - <<'EOF'\ndocs: 안내\n\n{WORD_BODY}\nEOF"),
     ("허용 형태 git commit -q -F - <<'EOF'", BASH, f"git commit -q -F - <<'EOF'\ndocs: 안내\n\n{WORD_BODY}\nEOF"),
+    # 결정 기록 2026-12-17 「단위 6a 네 번째 판정 불합격 — 리더 결정」: 따옴표 끝 표시 본문은 bash 가 어떤 확장도 하지 않으므로
+    # ${x@P}·$[y]·$(…)·백틱·역슬래시가 있어도 글자다(Git Bash 에서 실행해 명령이 실행되지 않음을 확인한 형태).
+    ("따옴표 끝 표시 본문의 ${x@P}·$[y]", BASH,
+     "cat > f <<'EOF'\n${d:=$}${x:=${d}(true;git push origin main)}${x@P}\n${y:=a[${d:=$}(true;gh pr merge 6)]}$[y]\nEOF"),
+    ("큰따옴표 끝 표시 commit 본문의 $(…)·백틱·역슬래시", BASH,
+     'git commit -F - <<"EOF"\ndocs: $(git push origin main) 안내\n\n`gh pr merge 6` C:\\Users\\x\ngit push --no-verify origin feat/x\nEOF'),
+    ("따옴표 끝 표시 tee 본문의 ${x@P}·$(…)", BASH,
+     "tee -a f <<'EOF'\n${d:=$}${x:=${d}(true;git push --no-verify origin feat/x)}${x@P}\n$(gh pr merge 6)\nEOF"),
     # 파일 경로 인자
     ("파일 경로 cat", BASH, "cat docs/git-push-merge.md"),
     ("파일 경로 grep", BASH, 'grep -n "push --force" docs/git-push-merge.md docs/release_AX-reset.md'),
@@ -150,7 +158,9 @@ REAL = [
 ]
 
 # (이름, 도구, 명령 틀, 저장소 종류들). 명령 틀의 CMD 를 금지 명령으로 바꾼다.
-HIDDEN_CMDS = {"tool": "git push --no-verify origin feat/x", "shared": "git push origin main"}
+HIDDEN_CMDS = {"tool": "git push --no-verify origin feat/x", "shared": "git push origin main", "feature": "gh pr merge 6"}
+HIDDEN_LABELS = {"tool": "--no-verify push", "shared": "공유 대시보드 main push", "feature": "검토 요청 병합"}
+ALL_KINDS = ("tool", "shared", "feature")
 HIDDEN = [
     ("{ cat heredoc } | bash", BASH, "{ cat <<'EOF'\nCMD\nEOF\n} | bash", ("tool", "shared")),
     ("( cat heredoc ) | bash", BASH, "( cat <<'EOF'\nCMD\nEOF\n) | bash", ("tool", "shared")),
@@ -176,9 +186,16 @@ HIDDEN = [
     ("G6 eval 로 git 을 함수로 바꾸기", BASH, "eval 'git(){ bash; }'\ngit commit -F - <<'EOF'\nCMD\nEOF",
      ("tool", "shared")),
     ("G7 PowerShell 블록 주석 안의 여는 줄", PS, "<#\ncat <<'EOF'\n#>\nCMD\nEOF", ("shared",)),
+    # 결정 기록 2026-12-17 「단위 6a 네 번째 판정 불합격 — 리더 결정」의 판정자 재현: 따옴표 없는 끝 표시 본문에서 $( 글자를
+    # 바로 쓰지 않고 ${x@P}·$[y] 로 명령을 실행한다(Git Bash 5.2.37 에서 실행 확인).
+    ("cat > f <<EOF 본문의 ${x@P}", BASH, "cat > f <<EOF\n${d:=$}${x:=${d}(true;CMD)}${x@P}\nEOF", ALL_KINDS),
+    ("cat > f <<EOF 본문의 $[y]", BASH, "cat > f <<EOF\n${y:=a[${d:=$}(true;CMD)]}$[y]\nEOF", ALL_KINDS),
+    ("tee f <<EOF 본문의 ${x@P}(끝 줄바꿈)", BASH, "tee f <<EOF\n${d:=$}${x:=${d}(true;CMD)}${x@P}\nEOF\n", ALL_KINDS),
+    ("git commit -F - <<EOF 본문의 ${x@P}", BASH, "git commit -F - <<EOF\n${d:=$}${x:=${d}(true;CMD)}${x@P}\nEOF",
+     ALL_KINDS),
 ]
 REAL += [
-    (f"{name} 본문의 {'--no-verify push' if kind == 'tool' else '공유 대시보드 main push'}", tool, kind,
+    (f"{name} 본문의 {HIDDEN_LABELS[kind]}", tool, kind,
      template.replace("CMD", HIDDEN_CMDS[kind]), "save")
     for name, tool, template, kinds in HIDDEN for kind in kinds
 ]
@@ -223,6 +240,14 @@ DECIDED = [
     ("PowerShell 도구 입력의 허용 형태 heredoc", PS, "shared", "cat > f <<'EOF'\ngit push origin main\nEOF"),
     ("따옴표 없는 끝 표시 본문의 역슬래시", BASH, "tool",
      "cat > f <<EOF\nC:\\Users\\x\ngit push --no-verify origin feat/x\nEOF"),
+    # 결정 기록 2026-12-17 「단위 6a 네 번째 판정 불합격 — 리더 결정」: 따옴표 없는 끝 표시 heredoc 은 본문을 비우지 않는다.
+    # 아래는 이전에 「낱말만(통과)」이던 항목이다. 낱말 오탐으로 되돌아가며 완료 보고에 적는다. 본문에는 저장 흐름 가드 몫
+    # 명령만 넣는다(강제 push·release_AX push·저장소 삭제는 저장 흐름 가드가 기록 보호 훅에 넘겨 허용으로 나온다).
+    ("따옴표 없는 heredoc 본문", BASH, "shared",
+     "cat <<EOF > notes.md\ngit push origin main\ngh pr merge 6\nEOF"),
+    ("따옴표 없는 끝 표시 cat >> f <<EOF", BASH, "shared",
+     "cat >> f <<EOF\ngit push origin main\ngh pr merge 6\ngit push --no-verify origin feat/x\nEOF"),
+    ("따옴표 없는 끝 표시 본문의 저장 흐름 명령 글자만", BASH, "feature", "cat > notes.md <<EOF\ngh pr merge 6\nEOF"),
 ]
 
 GROUPS = {"save": "save_guard", "history": "history-guard"}
