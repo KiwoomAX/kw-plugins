@@ -189,8 +189,6 @@ HEREDOC_OPEN = ("<<", "<<-")
 HEREDOC_WRITE = (">", ">>")
 # 본문을 비우는 heredoc 의 끝 표시다. 따옴표를 뺀 글자가 이 형태여야 한다.
 HEREDOC_DELIMITER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# 따옴표 없는 끝 표시의 본문에 있으면 본문을 비우지 않는 글자다. 터미널이 줄 이음·명령 치환으로 읽는다.
-HEREDOC_LIVE_MARKS = ("\\", "$(", "`")
 
 
 def _heredoc_line_tokens(line):
@@ -283,9 +281,10 @@ def _blank_heredocs(command):
     - 명령 전체가 여는 줄 한 줄, 본문, 끝 표시 줄로만 이루어진다. 앞뒤에 다른 줄이 없다. 맨 끝 줄바꿈 하나는 뒤에 아무 명령도
       없으므로 허용한다. 줄바꿈 앞 \\r 이 있으면 터미널이 끝 표시 줄을 어떻게 읽는지 모호하므로 비우지 않는다.
     - 여는 줄 전체가 _heredoc_open 의 형태(cat·tee·git commit -F -)와 정확히 일치한다.
-    - 끝 표시가 HEREDOC_DELIMITER 형태이고, 따옴표가 없거나 작은따옴표·큰따옴표 한 쌍으로 전체를 감쌌다($'…'·$"…" 는 아님).
+    - 끝 표시가 작은따옴표나 큰따옴표 한 쌍으로 전체를 감싼 HEREDOC_DELIMITER 형태다($'…'·$"…" 는 아님). 터미널은 끝
+      표시에 따옴표가 있으면 본문을 글자 그대로 읽는다. 따옴표 없는 끝 표시는 본문의 ${x@P}·$[y] 같은 확장으로 명령이
+      실행될 수 있어 비우지 않는다(결정 기록 2026-12-17 「단위 6a 네 번째 판정 불합격 — 리더 결정」).
       <<- 는 끝 표시 줄 앞의 탭만 뗀다. 끝 표시 줄은 명령의 마지막 줄 하나뿐이다.
-    - 따옴표 없는 끝 표시이면 본문에 역슬래시·$(·백틱이 없다(터미널이 줄 이음·명령 치환으로 읽는다).
     그 밖에는 b96e54f 처럼 명령 전체를 그대로 읽는다. 판정이 모호하면 비우지 않는다.
     """
     if not _BASH_INPUT[0] or "\r" in command:
@@ -299,10 +298,9 @@ def _blank_heredocs(command):
     if opened is None:
         return command
     op, word = opened
-    quoted = word[:1] in ("'", '"')
-    if quoted and (len(word) < 2 or word[-1] != word[0]):
+    if word[:1] not in ("'", '"') or len(word) < 2 or word[-1] != word[0]:
         return command
-    delimiter = word[1:-1] if quoted else word
+    delimiter = word[1:-1]
     if not HEREDOC_DELIMITER.fullmatch(delimiter):
         return command
     strip_tabs = op == "<<-"
@@ -311,8 +309,6 @@ def _blank_heredocs(command):
         return (line.lstrip("\t") if strip_tabs else line) == delimiter
 
     if not is_end(lines[-1]) or any(is_end(line) for line in lines[1:-1]):
-        return command
-    if not quoted and any(mark in "\n".join(lines[1:-1]) for mark in HEREDOC_LIVE_MARKS):
         return command
     start = len(lines[0]) + 1
     return command[:start] + re.sub(r"[^\n]", " ", command[start:])
