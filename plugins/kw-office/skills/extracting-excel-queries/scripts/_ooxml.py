@@ -170,8 +170,17 @@ def scan_zip(path: pathlib.Path) -> tuple[list[Connection], list[Module]]:
 
 
 def _selfcheck() -> None:
+    # 시험 파일은 임시 폴더 하나에 만들고 끝나면 폴더째 삭제한다.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        _selfcheck_in(pathlib.Path(tmp))
+
+
+def _selfcheck_in(tmp: pathlib.Path) -> None:
+    count = [0]
+
     def make(parts):
-        p = pathlib.Path(tempfile.mkdtemp(), "t.xlsx")
+        count[0] += 1
+        p = tmp / f"t{count[0]}.xlsx"
         with zipfile.ZipFile(p, "w") as z:
             for k, v in parts.items():
                 z.writestr(k, v)
