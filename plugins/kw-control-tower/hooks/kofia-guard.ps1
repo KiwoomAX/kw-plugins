@@ -8,12 +8,15 @@
 # 훅이 막는 범위와 사내 지침만 막는 범위가 다르다. 둘을 섞지 않는다.
 # - 훅이 막는다: tool_input.url 이 있는 도구(WebFetch, 브라우저 자동화 도구와 Chrome 확장의 주소 이동)는 주소의
 #   호스트가 kofia.or.kr 이거나 그 아래 주소일 때 멈춘다. Bash 와 PowerShell 은 명령 안에
-#   kofia.or.kr 가 있으면 멈춘다. hooks.json 의 if 가 명령에 kofia.or.kr 가 있을 때만 이 훅을
+#   kofia.or.kr 가 있으면 멈춘다(파일을 읽거나 찾기만 하는 명령은 아래 예외). hooks.json 의 if 가 명령에 kofia.or.kr 가 있을 때만 이 훅을
 #   실행하게 하지만(대소문자는 구분하지 않는다. 2026-10-22 Windows 에서 확인), 판정은 여기서 다시 한다.
 # - 사내 지침만 막는다: 스크립트 파일을 써서 실행하는 경로. 명령에는 파일 이름만 있고 주소는 파일 안에
 #   있어 훅이 볼 수 없다. 그래서 지침의 줄을 훅이 있다는 이유로 빼지 않는다.
 # 명령 안의 글자를 보므로 따옴표 안의 주소(예: 체크포인트 메시지)도 멈춘다. 호출하는지 적어 두는지를
-# 가를 수 없고, 접속을 놓치는 쪽이 더 비싸다. 같은 이유로 입력을 읽지 못해도 원문에 주소가 있으면 멈춘다.
+# 구분할 수 없고, 접속을 놓치는 쪽이 더 비싸다. 같은 이유로 입력을 읽지 못해도 원문에 주소가 있으면 멈춘다.
+# 예외는 하나다. 명령 전체가 파일을 읽거나 찾기만 하는 명령(Test-ReadOnlyCommand)이면 주소 문구가 있어도
+# 통과시킨다. 주소 문구가 든 파일을 sed·head 로 읽는 명령까지 멈춰 작업이 멈춘 일이 있었기 때문이다
+# (2026-12-16 재건축 단위 4). 그 형태인지 확실하지 않으면 예외로 보지 않고 멈춘다.
 
 Set-StrictMode -Off
 $ErrorActionPreference = 'Stop'
@@ -31,6 +34,78 @@ function Test-KofiaHost([string]$Url) {
     # 호스트 끝의 점(www.kofia.or.kr.)도 같은 사이트로 접속되므로 떼고 비교한다.
     $h = $u.DnsSafeHost.ToLowerInvariant().TrimEnd('.')
     return ($h -eq 'kofia.or.kr' -or $h.EndsWith('.kofia.or.kr'))
+}
+
+# 파일을 읽거나 찾기만 하는 명령 이름이다. 인자로 다른 프로그램을 실행할 수 있는 명령(sort 의 --compress-program,
+# less 등)은 넣지 않는다. rg 의 --pre 와 sed 의 e·r·w 명령도 다른 프로그램을 실행하거나 다른 파일을 열므로 아래에서 따로 본다.
+$readCommands = @('cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'wc', 'findstr',
+                  'select-string', 'sls', 'get-content', 'gc')
+# 이 글자가 있으면 명령 나누기·백그라운드 실행·명령 치환·묶음·넘겨주기·변수 확장이 일어날 수 있다. 줄바꿈도 명령을 나눈다.
+# PowerShell 은 굽은 따옴표(‘ ’ “ ” 등)도 따옴표로 읽어 아래 단어 나누기와 결과가 달라지므로 함께 본다.
+$readForbidden = '[;&`$(){}<>\r\n\u2018-\u201F]'
+# sed 는 줄 번호나 /찾을 문구/ 뒤에 p 만 쓰는 형태만 받는다. e(실행)·r(파일 읽기)·w(파일 쓰기) 명령을 쓸 수 없게 하기 위해서다.
+$sedScript = '^(\d+(,\d+)?|/[^/]*/(,/[^/]*/)?)p$'
+
+function Split-ReadPipeline([string]$Cmd, [string]$Tool) {
+    # 명령을 | 로 나눈 조각마다 단어 목록을 돌려준다. 따옴표 안의 | 와 공백은 나누지 않고 따옴표는 뗀다.
+    # 나눌 수 없거나 모호하면 $null 이다. Bash 는 역슬래시가 따옴표를 글자로 바꿔 이 나누기와 결과가 달라지므로
+    # 역슬래시가 있으면 $null 이다(PowerShell 에서는 경로 구분 글자라 그대로 둔다).
+    if ($Cmd -match $readForbidden) { return $null }
+    if ($Tool -eq 'Bash' -and $Cmd.Contains('\')) { return $null }
+    $segs = [System.Collections.Generic.List[object]]::new()
+    $cur = [System.Collections.Generic.List[string]]::new()
+    $sb = $null
+    $i = 0; $n = $Cmd.Length
+    while ($i -lt $n) {
+        $c = $Cmd[$i]
+        if ($c -eq ' ' -or $c -eq "`t" -or $c -eq '|') {
+            if ($null -ne $sb) { $cur.Add($sb.ToString()); $sb = $null }
+            if ($c -eq '|') {
+                if ($cur.Count -eq 0) { return $null }
+                $segs.Add($cur.ToArray()); $cur = [System.Collections.Generic.List[string]]::new()
+            }
+            $i++; continue
+        }
+        if ($null -eq $sb) { $sb = [System.Text.StringBuilder]::new() }
+        if ($c -eq "'" -or $c -eq '"') {
+            $close = $Cmd.IndexOf($c, $i + 1)
+            if ($close -lt 0) { return $null }
+            [void]$sb.Append($Cmd.Substring($i + 1, $close - $i - 1)); $i = $close + 1; continue
+        }
+        [void]$sb.Append($c); $i++
+    }
+    if ($null -ne $sb) { $cur.Add($sb.ToString()) }
+    if ($cur.Count -eq 0) { return $null }
+    $segs.Add($cur.ToArray())
+    return , $segs
+}
+
+function Test-ReadOnlyCommand([string]$Cmd, [string]$Tool) {
+    # 명령 전체가 파일을 읽거나 찾기만 하는 명령이면 $true 다. 확실하지 않으면 $false 다.
+    if ($Tool -ne 'Bash' -and $Tool -ne 'PowerShell') { return $false }
+    $segs = Split-ReadPipeline $Cmd $Tool
+    if ($null -eq $segs) { return $false }
+    foreach ($words in $segs) {
+        $name = $words[0].ToLowerInvariant()
+        if ($name.EndsWith('.exe')) { $name = $name.Substring(0, $name.Length - 4) }
+        if ($readCommands -notcontains $name) { return $false }
+        $rest = @($words | Select-Object -Skip 1)
+        foreach ($w in $rest) {
+            # \\서버 나 //서버 로 시작하는 경로는 윈도우가 그 서버에 접속한다.
+            if ($w -match '^[\\/]{2}' -or $w -match '^-[\w-]+[:=][\\/]{2}') { return $false }
+            if ($name -eq 'rg' -and $w -match '^--pre') { return $false }
+        }
+        if ($name -eq 'sed') {
+            $script = $null
+            foreach ($w in $rest) {
+                if ($w -cin @('-n', '-E', '-r', '-s')) { continue }
+                if ($w.StartsWith('-')) { return $false }
+                if ($null -eq $script) { $script = $w; if ($w -notmatch $sedScript) { return $false } }
+            }
+            if ($null -eq $script) { return $false }
+        }
+    }
+    return $true
 }
 
 function Write-Deny {
@@ -59,7 +134,9 @@ try {
     $url = [string]$payload.tool_input.url
     $cmd = [string]$payload.tool_input.command
     if (-not [string]::IsNullOrWhiteSpace($url)) { $hit = Test-KofiaHost $url }
-    elseif (-not [string]::IsNullOrWhiteSpace($cmd)) { $hit = ($cmd -match $kofiaPattern) }
+    elseif (-not [string]::IsNullOrWhiteSpace($cmd)) {
+        $hit = ($cmd -match $kofiaPattern) -and -not (Test-ReadOnlyCommand $cmd ([string]$payload.tool_name))
+    }
     if ($hit) { Write-Deny }
     exit 0
 }
