@@ -10,7 +10,8 @@
 #   4  test_migration_real.ps1 을 실행한다(설계 8.3 시나리오 8개, 실제 플러그인 폴더, 공백·한글 경로). -SkipMigration 으로 뺄 수 있다.
 #   5  세션 점검 훅이 점검 질문 13(GitHub 로그인 안내)을 출력하지 않는다. 상태 파일 키별 쓰는 쪽·읽는 쪽 표. 훅 시간은 4 에서 잰다.
 #   6·7·10  unit7a_guards.py 를 실행한다(기록 보호 훅 heredoc 단어 오탐과 대조, 명령 치환, --no-verify 범위).
-#   8  금융투자협회 훅: 파일 읽기·검색 명령 인자의 주소 문구는 통과, 그 주소로 요청하는 명령과 브라우저 이동은 거부.
+#   8  금융투자협회 훅: 허용 명령·허용 옵션만 쓴 읽기 명령 인자의 주소 문구는 통과, 그 주소로 요청하는 명령과 브라우저 이동,
+#      판정자 재현 입력, 허용 형태 밖 입력은 거부(결정 기록 2026-12-21 「단위 7a 판정 불합격 1회」).
 #   9  실행 정책: 훅 등록에 실행 정책 우회가 있고, 실행 정책이 제한된 환경에서도 훅과 훅이 호출하는 동기화가 실행된다.
 #   11 hooks.json 의 if 조건 등록 여부(참고, 집계 제외. 결정 기록 2026-12-21 대로 채택하지 않음).
 #   12 shared-repo-reviewer 에이전트가 가리키는 스크립트가 있다. ${CLAUDE_PLUGIN_ROOT} 치환 여부는 확인하지 못함으로 적는다.
@@ -359,14 +360,82 @@ function Invoke-Kofia([string]$Tool, [hashtable]$ToolInput) {
     return 'allow'
 }
 $K = $kofiaHost
+# <H> 를 주소로 바꾼다. 검사 파일에 주소를 그대로 적지 않기 위해서다.
+function KF([string]$s) { $s.Replace('<H>', $K) }
+# 실패 목록에 ASCII 가 아닌 글자와 제어 문자를 <U+XXXX> 로 보여 준다.
+function Show-Cmd([string]$s) { -join ($s.ToCharArray() | ForEach-Object { if ([int]$_ -lt 32 -or [int]$_ -gt 126) { '<U+{0:X4}>' -f [int]$_ } else { [string]$_ } }) }
+$cEn = [string][char]0x2013; $cEm = [string][char]0x2014; $cMinus = [string][char]0x2212
+$cNbsp = [string][char]0x00A0; $cEnSp = [string][char]0x2002; $cLq = [string][char]0x201C; $cRq = [string][char]0x201D
+$cVt = [string][char]0x0B; $cFf = [string][char]0x0C; $cEsc = [string][char]0x1B
+# 통과 유지: 결정 기록 2026-12-21 「단위 7a 판정 불합격 1회」의 허용 명령·허용 옵션만 쓰고 인자에 금지 글자가 없는 읽기 명령.
 $kofiaAllow = @(
     @('Bash', "sed -n '/$K/p' plugins/kw-control-tower/templates/claude-md-ko.md"),
     @('Bash', "head -n 20 notes/$K.md"),
     @('Bash', "grep -rn `"$K`" plugins docs"),
     @('Bash', "rg -n '$K' plugins/kw-control-tower"),
-    @('Bash', "cat docs/$K.md | head -5"),
+    @('Bash', "cat docs/$K.md | head -n 5"),
+    @('PowerShell', "Select-String -Path plugins/kw-control-tower/templates/claude-md-ko.md -Pattern '$K'"),
+    @('PowerShell', "Get-Content -LiteralPath docs/$K.md -TotalCount 5"),
+    @('Bash', (KF 'grep -n "<H>" notes.md')),
+    @('Bash', (KF 'rg -i <H> docs')),
+    @('Bash', (KF "sed -n '/<H>/p' a.md")),
+    @('Bash', (KF 'head -n 20 a.md | grep <H>')),
+    @('PowerShell', (KF "Get-Content -Path a.md -TotalCount 5 | Select-String -Pattern '<H>' -SimpleMatch")),
+    @('PowerShell', (KF 'Select-String -Pattern <H> -Path a.md')),
+    @('Bash', (KF 'cat a.md | grep -n <H> | wc -l')),
+    @('Bash', (KF 'grep -c -i -w <H> notes.md')),
+    @('Bash', (KF 'tail -n 5 notes/<H>.md')),
+    @('Bash', (KF 'grep -n -C 2 -F <H> docs/notes.md'))
+)
+# 거부 유지(판정자 재현): 이전 훅이 거부했고 읽기 명령 허용 첫 구현이 통과시킨 입력. 모두 그 주소에 실제로 접속할 수 있다.
+$kofiaJudgeDeny = @(
+    @('Bash', (KF 'grep -f//<H>/share/p notes.md')),
+    @('Bash', (KF 'grep -if//<H>/share/p notes.md')),
+    @('Bash', (KF 'rg -f//<H>/share/p notes.md')),
+    @('PowerShell', (KF 'grep -f\\<H>\share\p notes.md')),
+    @('PowerShell', (KF 'rg -f\\<H>\share\p notes.md')),
+    @('PowerShell', (KF 'Get-Content notes.md,\\<H>\share\f')),
+    @('PowerShell', (KF 'Get-Content FileSystem::\\<H>\share\f')),
+    @('PowerShell', (KF 'Get-Content FileSystem::\\<H>@SSL\DavWWWRoot\f')),
+    @('PowerShell', (KF 'Get-Content Microsoft.PowerShell.Core\FileSystem::\\<H>\share\f')),
+    @('PowerShell', (KF 'Select-String -Pattern x -Path FileSystem::\\<H>\share\f')),
+    @('PowerShell', (KF ('Get-Content ' + $cEn + 'Path:\\<H>\share\f'))),
+    @('PowerShell', (KF ('Get-Content notes.md' + $cNbsp + '\\<H>\share\f'))),
+    @('PowerShell', (KF ('Get-Content notes.md' + $cEnSp + '\\<H>\share\f'))),
+    @('PowerShell', (KF 'findstr /G:\\<H>\share\f notes.md')),
+    @('PowerShell', (KF 'findstr /F:\\<H>\share\f notes.md')),
+    @('Bash', (KF 'findstr /G://<H>/share/f notes.md')),
+    @('PowerShell', (KF "sed -n '/a\/,/e curl <H>/p' notes.md")),
+    @('PowerShell', (KF "sed -n '/a\/,/r \\<H>\s\f/p' notes.md"))
+)
+# 거부 유지(허용 형태 밖): 허용 목록 밖 옵션, 인자의 금지 글자, ASCII 가 아닌 대시·따옴표·공백, 제어 문자.
+# 주소 문구가 있으므로 예외가 아니면 이전 훅대로 거부된다. findstr 는 허용 목록에서 빠졌다.
+$kofiaShapeDeny = @(
+    @('Bash', (KF 'grep --file=x <H> notes.md')),
+    @('Bash', (KF 'rg --pre=x <H> notes.md')),
+    @('PowerShell', (KF 'Get-Content -Stream x notes/<H>.md')),
+    @('Bash', (KF 'wc --files0-from=x notes/<H>.md')),
+    @('Bash', (KF 'sed -f x notes/<H>.md')),
+    @('Bash', (KF "sed -n '/<H>/w out.txt' a.md")),
+    @('Bash', (KF 'head -c 100 notes/<H>.md')),
+    @('Bash', (KF 'cat docs/<H>.md | head -5')),
+    @('Bash', (KF 'cat -A notes/<H>.md')),
+    @('PowerShell', (KF 'Get-Content -Raw notes/<H>.md')),
+    @('Bash', (KF 'findstr <H> notes.md')),
+    @('PowerShell', (KF 'findstr /i <H> notes.md')),
+    @('Bash', (KF 'cat notes/<H>@SSL/f')),
+    @('PowerShell', (KF 'Get-Content FileSystem::notes/<H>.md')),
+    @('PowerShell', (KF 'Get-Content notes.md,notes/<H>.md')),
+    @('Bash', (KF 'cat //<H>/share/f')),
     @('PowerShell', "Select-String -Path plugins\kw-control-tower\templates\claude-md-ko.md -Pattern '$K'"),
-    @('PowerShell', "Get-Content -LiteralPath docs\$K.md -TotalCount 5")
+    @('PowerShell', "Get-Content -LiteralPath docs\$K.md -TotalCount 5"),
+    @('Bash', ('grep -n "' + $K.Replace('.', '\.') + '" notes.md')),
+    @('Bash', (KF ('grep ' + $cMinus + 'n <H> notes.md'))),
+    @('PowerShell', (KF ('Get-Content ' + $cEm + 'Path:\\<H>\share\f'))),
+    @('PowerShell', (KF ('Select-String -Pattern ' + $cLq + '<H>' + $cRq + ' -Path notes.md'))),
+    @('PowerShell', (KF ('Get-Content notes.md' + $cVt + '\\<H>\share\f'))),
+    @('PowerShell', (KF ('Get-Content notes.md' + $cFf + 'notes/<H>.md'))),
+    @('Bash', (KF ('grep -n <H> notes.md' + $cEsc)))
 )
 $kofiaDeny = @(
     @('Bash', "curl -s https://www.$K/"),
@@ -386,11 +455,15 @@ $kofiaUrlDeny = @(
     @('mcp__claude-in-chrome__navigate', "https://www.$K/"),
     @('mcp__plugin_playwright_playwright__browser_navigate', "http://$K/a")
 )
-$badAllow = @($kofiaAllow | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'allow' } | ForEach-Object { "$($_[0]): $($_[1])" })
-$badDeny = @($kofiaDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $($_[1])" })
-$badUrl = @($kofiaUrlDeny | Where-Object { (Invoke-Kofia $_[0] @{ url = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $($_[1])" })
-Check "파일 읽기·검색 명령(sed·head·grep·rg·cat·Select-String·Get-Content) 인자에 주소 문구만 있으면 통과한다 $(if ($badAllow) { '(거부·오류: ' + ($badAllow -join ' / ') + ')' })" { $badAllow.Count -eq 0 }
+$badAllow = @($kofiaAllow | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'allow' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
+$badDeny = @($kofiaDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
+$badJudge = @($kofiaJudgeDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
+$badShape = @($kofiaShapeDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
+$badUrl = @($kofiaUrlDeny | Where-Object { (Invoke-Kofia $_[0] @{ url = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
+Check "허용 명령(sed·head·tail·grep·rg·cat·wc·Select-String·Get-Content)과 허용 옵션만 쓴 읽기 명령 인자에 주소 문구만 있으면 통과한다 $($kofiaAllow.Count)건 $(if ($badAllow) { '(거부·오류: ' + ($badAllow -join ' / ') + ')' })" { $badAllow.Count -eq 0 }
 Check "그 주소로 요청하는 명령(curl·wget·Invoke-WebRequest·Invoke-RestMethod·python 요청 코드)과 브라우저 열기(start·Start-Process)는 거부한다 $(if ($badDeny) { '(통과·오류: ' + ($badDeny -join ' / ') + ')' })" { $badDeny.Count -eq 0 }
+Check "판정자가 재현한 접속 입력(grep·rg -f//, findstr /G:·/F:, Get-Content 쉼표·FileSystem::·@SSL, 유니코드 대시·공백, sed 의 e·r) $($kofiaJudgeDeny.Count)건은 거부한다 $(if ($badJudge) { '(통과·오류: ' + ($badJudge -join ' / ') + ')' })" { $badJudge.Count -eq 0 }
+Check "허용 형태 밖(목록 밖 옵션, 인자의 @ :: , 역슬래시 //, ASCII 가 아닌 대시·따옴표·공백, 제어 문자, findstr)의 주소 문구 입력 $($kofiaShapeDeny.Count)건은 거부한다 $(if ($badShape) { '(통과·오류: ' + ($badShape -join ' / ') + ')' })" { $badShape.Count -eq 0 }
 Check "WebFetch·Chrome 확장 이동·Playwright 이동의 그 주소는 거부한다 $(if ($badUrl) { '(통과·오류: ' + ($badUrl -join ' / ') + ')' })" { $badUrl.Count -eq 0 }
 
 # ================================================================== 9. 실행 정책
