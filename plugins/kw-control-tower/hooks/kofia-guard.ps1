@@ -36,22 +36,53 @@ function Test-KofiaHost([string]$Url) {
     return ($h -eq 'kofia.or.kr' -or $h.EndsWith('.kofia.or.kr'))
 }
 
-# 파일을 읽거나 찾기만 하는 명령 이름이다. 인자로 다른 프로그램을 실행할 수 있는 명령(sort 의 --compress-program,
-# less 등)은 넣지 않는다. rg 의 --pre 와 sed 의 e·r·w 명령도 다른 프로그램을 실행하거나 다른 파일을 열므로 아래에서 따로 본다.
-$readCommands = @('cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'wc', 'findstr',
-                  'select-string', 'sls', 'get-content', 'gc')
-# 이 글자가 있으면 명령 나누기·백그라운드 실행·명령 치환·묶음·넘겨주기·변수 확장이 일어날 수 있다. 줄바꿈도 명령을 나눈다.
-# PowerShell 은 굽은 따옴표(‘ ’ “ ” 등)도 따옴표로 읽어 아래 단어 나누기와 결과가 달라지므로 함께 본다.
-$readForbidden = '[;&`$(){}<>\r\n\u2018-\u201F]'
-# sed 는 줄 번호나 /찾을 문구/ 뒤에 p 만 쓰는 형태만 받는다. e(실행)·r(파일 읽기)·w(파일 쓰기) 명령을 쓸 수 없게 하기 위해서다.
-$sedScript = '^(\d+(,\d+)?|/[^/]*/(,/[^/]*/)?)p$'
+# 예외는 정해 둔 형태만 받는다(결정 기록 2026-12-21 「단위 7a 판정 불합격 1회」). 명령·옵션을 막을 목록이 아니라
+# 받을 목록으로 적는다. 막을 목록은 빠뜨린 옵션(파일 목록을 읽는 grep -f, findstr /G: 등)으로 접속을 놓쳤기 때문이다.
+# 명령마다 받는 옵션이다. Flags 는 값 없는 옵션, Num 은 다음 단어가 숫자여야 하는 옵션, Val 은 다음 단어가 값인 옵션이다.
+# Case 가 $true 면 옵션의 대소문자를 구분한다(grep 의 -F 와 -f 는 다른 옵션이다). Bundle 이 $true 면 -rn 처럼
+# 붙여 쓴 짧은 옵션을 받되, 글자 하나하나가 모두 Flags 에 있어야 한다.
+# findstr 는 넣지 않는다. /G:·/F: 처럼 파일 목록을 읽는 옵션이 있고 / 로 시작해 옵션과 경로를 나눌 수 없다.
+$grepSpec = @{ Case = $true; Bundle = $true; Val = @()
+               Flags = @('-n', '-i', '-r', '-l', '-c', '-v', '-E', '-F', '-w', '-H', '-o', '-s'); Num = @('-A', '-B', '-C') }
+$gcSpec  = @{ Case = $false; Bundle = $false; Flags = @(); Num = @('-TotalCount', '-Tail', '-Head')
+              Val = @('-Path', '-LiteralPath', '-Encoding') }
+$slsSpec = @{ Case = $false; Bundle = $false; Flags = @('-SimpleMatch', '-CaseSensitive'); Num = @('-Context')
+              Val = @('-Pattern', '-Path') }
+$readSpecs = @{
+    'grep' = $grepSpec; 'egrep' = $grepSpec; 'fgrep' = $grepSpec; 'rg' = $grepSpec
+    'head' = @{ Case = $true; Bundle = $false; Flags = @(); Num = @('-n'); Val = @() }
+    'tail' = @{ Case = $true; Bundle = $false; Flags = @(); Num = @('-n'); Val = @() }
+    'wc'   = @{ Case = $true; Bundle = $false; Flags = @('-l', '-c', '-w'); Num = @(); Val = @() }
+    'cat'  = @{ Case = $true; Bundle = $false; Flags = @(); Num = @(); Val = @() }
+    'sed'  = @{ Case = $true; Bundle = $false; Flags = @('-n'); Num = @(); Val = @() }
+    'get-content' = $gcSpec; 'gc' = $gcSpec
+    'select-string' = $slsSpec; 'sls' = $slsSpec
+}
+# sed 스크립트는 줄 번호나 /찾을 문구/ 뒤에 p 만 쓰는 형태만 받는다. e(실행)·r(파일 읽기)·w(파일 쓰기) 명령을 쓸 수 없게 하기 위해서다.
+$sedScript = '^([0-9]+|/[^/]+/)p$'
+# 명령 어디에든 이 글자가 있으면 예외로 보지 않는다. ; & ( ) { } < > 백틱 $ 는 명령 나누기·백그라운드 실행·명령 치환·묶음·
+# 넘겨주기·변수 확장을 일으킨다. 역슬래시는 Bash 에서 따옴표를 글자로 바꾸고 윈도우에서는 \\서버 경로를 만든다.
+# , 는 PowerShell 에서 여러 경로를 넘기고, @ 는 WebDAV(서버@SSL)·배열을, :: 는 FileSystem::\\서버 같은 경로를 만든다.
+# // 는 //서버 경로다.
+$readForbidden = '[;&`$(){}<>,@\\]'
+
+function Test-ReadSafeText([string]$Cmd) {
+    # 탭을 뺀 제어 문자(줄바꿈 포함)와 ASCII 가 아닌 글자가 있으면 $false 다. PowerShell 은 유니코드 대시(– — −)를
+    # 옵션 표시로, 유니코드 공백을 단어 나누기로, 굽은 따옴표를 따옴표로 읽어 아래 단어 나누기와 결과가 달라진다.
+    foreach ($c in $Cmd.ToCharArray()) {
+        $v = [int]$c
+        if ($v -eq 9) { continue }
+        if ($v -lt 32 -or $v -gt 126) { return $false }
+    }
+    if ($Cmd -match $readForbidden) { return $false }
+    if ($Cmd.Contains('//') -or $Cmd.Contains('::')) { return $false }
+    return $true
+}
 
 function Split-ReadPipeline([string]$Cmd, [string]$Tool) {
     # 명령을 | 로 나눈 조각마다 단어 목록을 돌려준다. 따옴표 안의 | 와 공백은 나누지 않고 따옴표는 뗀다.
-    # 나눌 수 없거나 모호하면 $null 이다. Bash 는 역슬래시가 따옴표를 글자로 바꿔 이 나누기와 결과가 달라지므로
-    # 역슬래시가 있으면 $null 이다(PowerShell 에서는 경로 구분 글자라 그대로 둔다).
-    if ($Cmd -match $readForbidden) { return $null }
-    if ($Tool -eq 'Bash' -and $Cmd.Contains('\')) { return $null }
+    # 나눌 수 없거나 모호하면 $null 이다(닫히지 않은 따옴표, 빈 조각). Bash 에서 따옴표 밖의 * ? [ 는 파일 이름으로
+    # 바뀌어 - 로 시작하는 파일 이름이 옵션이 될 수 있으므로 $null 이다.
     $segs = [System.Collections.Generic.List[object]]::new()
     $cur = [System.Collections.Generic.List[string]]::new()
     $sb = $null
@@ -72,6 +103,7 @@ function Split-ReadPipeline([string]$Cmd, [string]$Tool) {
             if ($close -lt 0) { return $null }
             [void]$sb.Append($Cmd.Substring($i + 1, $close - $i - 1)); $i = $close + 1; continue
         }
+        if ($Tool -eq 'Bash' -and ($c -eq '*' -or $c -eq '?' -or $c -eq '[')) { return $null }
         [void]$sb.Append($c); $i++
     }
     if ($null -ne $sb) { $cur.Add($sb.ToString()) }
@@ -82,27 +114,47 @@ function Split-ReadPipeline([string]$Cmd, [string]$Tool) {
 
 function Test-ReadOnlyCommand([string]$Cmd, [string]$Tool) {
     # 명령 전체가 파일을 읽거나 찾기만 하는 명령이면 $true 다. 확실하지 않으면 $false 다.
+    # 명령은 | 로만 이은 $readSpecs 의 명령이고, 옵션은 그 명령이 받는 옵션뿐이어야 한다.
     if ($Tool -ne 'Bash' -and $Tool -ne 'PowerShell') { return $false }
+    if (-not (Test-ReadSafeText $Cmd)) { return $false }
     $segs = Split-ReadPipeline $Cmd $Tool
     if ($null -eq $segs) { return $false }
     foreach ($words in $segs) {
+        # 명령 이름은 대소문자를 구분하지 않는다. 경로가 붙은 이름(/usr/bin/grep 등)은 목록에 없으므로 예외가 아니다.
         $name = $words[0].ToLowerInvariant()
         if ($name.EndsWith('.exe')) { $name = $name.Substring(0, $name.Length - 4) }
-        if ($readCommands -notcontains $name) { return $false }
-        $rest = @($words | Select-Object -Skip 1)
-        foreach ($w in $rest) {
-            # \\서버 나 //서버 로 시작하는 경로는 윈도우가 그 서버에 접속한다.
-            if ($w -match '^[\\/]{2}' -or $w -match '^-[\w-]+[:=][\\/]{2}') { return $false }
-            if ($name -eq 'rg' -and $w -match '^--pre') { return $false }
+        if (-not $readSpecs.ContainsKey($name)) { return $false }
+        $spec = $readSpecs[$name]
+        $operands = [System.Collections.Generic.List[string]]::new()
+        $i = 1
+        while ($i -lt $words.Count) {
+            $w = $words[$i]
+            if (-not $w.StartsWith('-')) { $operands.Add($w); $i++; continue }
+            if ($spec.Case) { $inFlags = $spec.Flags -ccontains $w; $inNum = $spec.Num -ccontains $w; $inVal = $spec.Val -ccontains $w }
+            else { $inFlags = $spec.Flags -contains $w; $inNum = $spec.Num -contains $w; $inVal = $spec.Val -contains $w }
+            if ($inFlags) { $i++; continue }
+            if ($inNum -or $inVal) {
+                if ($i + 1 -ge $words.Count) { return $false }
+                $v = $words[$i + 1]
+                if ($inNum -and $v -notmatch '^[0-9]+$') { return $false }
+                if ($inVal) {
+                    if ($v.Length -eq 0 -or $v.StartsWith('-')) { return $false }
+                    if ($w -ieq '-Encoding' -and $v -notmatch '^[A-Za-z0-9]+$') { return $false }
+                }
+                $i += 2; continue
+            }
+            # -rn 처럼 붙여 쓴 짧은 옵션은 글자 하나하나가 값 없는 옵션일 때만 받는다.
+            if ($spec.Bundle -and $w -cmatch '^-[A-Za-z]{2,}$') {
+                foreach ($ch in $w.Substring(1).ToCharArray()) {
+                    if ($spec.Flags -cnotcontains ('-' + $ch)) { return $false }
+                }
+                $i++; continue
+            }
+            return $false
         }
         if ($name -eq 'sed') {
-            $script = $null
-            foreach ($w in $rest) {
-                if ($w -cin @('-n', '-E', '-r', '-s')) { continue }
-                if ($w.StartsWith('-')) { return $false }
-                if ($null -eq $script) { $script = $w; if ($w -notmatch $sedScript) { return $false } }
-            }
-            if ($null -eq $script) { return $false }
+            # 첫 인자가 스크립트다. 나머지는 읽을 파일이다.
+            if ($operands.Count -eq 0 -or $operands[0] -notmatch $sedScript) { return $false }
         }
     }
     return $true
