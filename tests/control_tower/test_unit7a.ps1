@@ -429,7 +429,7 @@ $kofiaShapeDeny = @(
     @('Bash', (KF 'cat //<H>/share/f')),
     @('PowerShell', "Select-String -Path plugins\kw-control-tower\templates\claude-md-ko.md -Pattern '$K'"),
     @('PowerShell', "Get-Content -LiteralPath docs\$K.md -TotalCount 5"),
-    @('Bash', ('grep -n "' + $K.Replace('.', '\.') + '" notes.md')),
+    @('Bash', (KF 'grep -n <H> notes\x.md')),
     @('Bash', (KF ('grep ' + $cMinus + 'n <H> notes.md'))),
     @('PowerShell', (KF ('Get-Content ' + $cEm + 'Path:\\<H>\share\f'))),
     @('PowerShell', (KF ('Select-String -Pattern ' + $cLq + '<H>' + $cRq + ' -Path notes.md'))),
