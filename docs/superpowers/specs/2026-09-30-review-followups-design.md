@@ -1,5 +1,7 @@
 # 적대적 리뷰 후속 수정 설계
 
+> 2026-12-16 재건축 설계(`2026-12-16-rebuild-design.md`)로 바뀐 내용이 있다.
+
 2026-09-30 에 kw-control-tower 와 휘하 플러그인 셋(kw-doc-formats·kw-devops·kw-dashboard)을 적대적 렌즈 여섯으로 검토했고, 지적 77건 가운데 사용자가 고칠 것과 둘 것을 하나씩 정했다. 이 문서는 그 결정과 근거를 적는다. 구현 순서와 확인 방법은 계획서 둘이 소유하고, 이 문서와 두 계획서의 리뷰 기록은 `docs/superpowers/reviews/2026-09-30-review-followups-review.md` 에 있다.
 
 - `docs/superpowers/plans/2026-09-30-control-tower-followups.md` — kw-control-tower 구조 변경

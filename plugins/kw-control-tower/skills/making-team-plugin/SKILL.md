@@ -1,6 +1,6 @@
 ---
 name: making-team-plugin
-description: 부서에서 쓸 클로드 코드 플러그인을 만들거나, 이미 만든 플러그인을 직원 PC에 배포하고 자동으로 업데이트되게 할 때 연다. "우리 본부 플러그인 만들어 줘", "플러그인 업데이트가 직원한테 안 가", "플러그인 새 버전 배포", "컨트롤 타워에 등록", "release_AX 브랜치가 뭐야" 같은 말에 쓴다. 이미 설치된 플러그인을 쓰기만 할 때는 열지 않는다.
+description: 부서에서 쓸 클로드 코드 플러그인을 만들거나, 이미 만든 플러그인을 직원 PC에 배포하고 자동으로 업데이트되게 할 때 연다. "우리 본부 플러그인 만들어 줘", "플러그인 업데이트가 직원한테 전달되지 않아", "플러그인 새 버전 배포", "컨트롤 타워에 등록", "release_AX 브랜치가 뭐야" 같은 말에 쓴다. 이미 설치된 플러그인을 쓰기만 할 때는 열지 않는다.
 ---
 
 # 부서 플러그인을 만들고 배포하기
@@ -56,7 +56,7 @@ git push origin <배포할 commit>:refs/heads/release_AX
 
 이후에는 할 것이 없다. `kw-control-tower` 가 없는 PC에서는 클로드 코드의 자동 업데이트만 동작하고, 언제 업데이트될지 정해져 있지 않다.
 
-## 업데이트가 안 된다고 할 때
+## 업데이트가 되지 않는다고 할 때
 
 1. 그 PC의 `~/.claude/settings.json` 의 `extraKnownMarketplaces` 를 먼저 보고, 거기 없으면 `~/.claude/plugins/known_marketplaces.json` 을 본다. `autoUpdate` 가 `true` 이고 `source.ref` 가 `release_AX` 여야 한다. 두 파일의 값이 다르면 `settings.json` 이 우선이다.
 2. `git ls-remote <저장소 주소> refs/heads/release_AX` 로 권한과 브랜치를 확인한다.

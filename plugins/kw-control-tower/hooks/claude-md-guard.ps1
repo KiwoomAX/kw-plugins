@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 
 function Write-Deny {
-    $reason = '전역 CLAUDE.md 는 클로드가 고치지 않는다. 사용자가 CLAUDE.md 에 추가해 달라고 했으면 사내 지침의 전역 메모리 절차대로 `~/.claude/global-memory/` 에 저장하고, 사용자에게 "전역 메모리에 기억해 두겠습니다"라고 알려라. 블록이 깨졌으면 세션을 다시 시작하면 동기화가 고친다.'
+    $reason = '전역 CLAUDE.md 는 클로드가 고치지 않는다. 사용자가 CLAUDE.md 에 추가해 달라고 했으면 사내 지침의 전역 메모리 문단을 따른다. 블록이 깨졌으면 세션을 다시 시작하면 동기화가 고친다.'
     $out = @{
         hookSpecificOutput = @{
             hookEventName            = 'PreToolUse'

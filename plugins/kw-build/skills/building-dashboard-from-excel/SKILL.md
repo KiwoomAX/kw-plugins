@@ -18,7 +18,7 @@ description: Use when someone wants to add a business Excel workbook to a Kiwoom
 샌드박스에 쌓기 전에 아래를 알린다.
 
 - 대시보드 화면 서버는 화면을 쓰는 사람의 로그인 토큰으로 샌드박스를 읽고 쓴다. 요청은 그 사람의 권한으로 판정되고, 샌드박스 작업 기록에도 그 사람으로 남는다. 그 사람의 본부가 표를 둔 스키마를 쓸 수 없으면 샌드박스가 거절한다.
-- 로그인 토큰은 Kiwoom-Gateway 가 그 화면의 `/api/` 요청에 `X-Auth-Access-Token` 헤더로 넘긴다. 처음에는 빈 값으로 넘기므로, 그 화면에 토큰을 넘기는 설정을 AX팀에 요청한다. 토큰이 비어 오면 화면 서버는 샌드박스를 호출하지 않고 그 사실을 알린다.
+- 로그인 토큰은 Kiwoom-Gateway 가 그 화면의 `/api/` 요청에 `X-Auth-Access-Token` 헤더로 전달한다. 처음에는 빈 값으로 전달하므로, 그 화면에 토큰을 전달하는 설정을 AX팀에 요청한다. 토큰이 비어 오면 화면 서버는 샌드박스를 호출하지 않고 그 사실을 알린다.
 - 업로드의 WINUS · WFS 조회와 「WINUS 다시 받기」는 아직 서버 환경 변수 `KIWOOM_ACCESS_KEY` 의 접근 키로 호출한다. 이 키의 주인이 키를 재발급하거나 다른 본부로 옮기거나 퇴사하면 조회가 멈춘다.
 
 ## 작업 폴더
@@ -31,7 +31,7 @@ description: Use when someone wants to add a business Excel workbook to a Kiwoom
 | `explain_candidates.json` · `explain_results.json` | 분석기 1번째 실행의 후보 파일과, Claude 가 쓴 결과 파일(표 정의 포함) |
 | `explain_facts.json` | 분석기 사실 자료(결과에 쓰이는 셀, 연결 목록, WINUS 추출본 후보, 확인 필요한 사항) |
 | `sources.json` | 4단계에서 정한 표별 출처 `{표 id: winus · wfs · manual}` |
-| `query_requests.md` | AX 팀에 넘길 쿼리 등록 요청 |
+| `query_requests.md` | AX 팀에 전달할 쿼리 등록 요청 |
 | `table_plan.json` | 만들 표의 설계 |
 | `calc.py` | 결과표와 통계 표를 계산하는 코드 |
 | `review/` | 새 구조 임시 실행의 저장소(`store/`), 검토 엑셀, 승인본(`approved/`) |
@@ -66,7 +66,7 @@ description: Use when someone wants to add a business Excel workbook to a Kiwoom
 
 ### 4. 원천 출처 확정
 
-0단계 설명과 사실 자료의 `connections`(엑셀 안 쿼리 · 매크로 연결) · `winus_candidates`(붙여 넣은 WINUS 시트 후보)로 표마다 출처를 정해 `sources.json` 에 적는다. 설명과 사실 자료가 다른 표만 묻는다.
+0단계 설명과 사실 자료의 `connections`(엑셀 안의 쿼리 · 매크로 연결) · `winus_candidates`(붙여 넣은 WINUS 시트 후보)로 표마다 출처를 정해 `sources.json` 에 적는다. 설명과 사실 자료가 다른 표만 묻는다.
 
 - WINUS 에서 오는 표는 `winus`, WFS 에서 오는 표는 `wfs` 다. 둘 다 등록 쿼리로 받는 원천 표다. WINUS 추출본 후보는 0단계 설명에 없어도 화면 번호와 탭을 미리 채워 묻는다. 담당자가 말하지 않은 붙여 넣기 시트가 수기 입력 표로 굳지 않게 하기 위해서다.
 - 그 밖의 값은 펀드닥터 같은 외부 서비스나 다른 파일에서 오더라도 `manual`(수기 입력 표)이고, 담당자가 입력 양식에 채워 올린다.
@@ -81,7 +81,7 @@ description: Use when someone wants to add a business Excel workbook to a Kiwoom
 
 WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` 로 등록 쿼리를 찾는다. 화면 번호로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --screen <화면 번호>` 를 실행하고, 맞는 후보가 없으면 찾는 데이터를 가리키는 말 2~5개로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --text <검색어>` 를 실행한다. 후보마다 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --detail <쿼리 번호>` 로 설명 · 인자 · 출력 열을 보고, 결과 열과 조건이 맞는지는 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --query <쿼리 번호>` 의 등록 SQL 로 확인한다. 등록 SQL 은 파일에 옮겨 적지 않는다. 스크립트가 `접근 키 없음` · `DBGateway 신원 거절(401)` · `접근 키는 설정됨` · `새 접근 키가 설정됨` 으로 멈추면 [copies/skills/searching-winus/access-key.md](copies/skills/searching-winus/access-key.md) 순서대로 한다. 화면 번호만으로 고르지 않고 설명의 탭까지 맞춘다. 찾은 쿼리는 번호를 적어 두고, 인자마다 값을 고정 글자나 `{base_date}` · `{yyyymmdd}` 로 정한다. 목록 인자는 그런 값의 배열로 적는다(예: `["001", "002"]`). 펀드코드처럼 목록의 값마다 호출하는 인자는 아래 `query_each` 로 둔다. 운영 중에는 서버가 혼자 쿼리를 호출하므로 이 밖의 값(담당자가 업데이트 때마다 엑셀에 새로 적는 조회 조건, 다른 쿼리의 결과)은 만들 수 없다. `query_link.py` 는 그런 값을 거절하므로, 그런 인자가 있으면 개발자에게 알리고 그 표의 연결을 멈춘다.
 
-맞는 쿼리가 없으면 `query_requests.md` 에 등록 요청을 적고, 사용자가 이 파일을 AX 팀에 넘긴다(전산의뢰). 요청마다 표 정의의 `id` 와 만들 표 이름, 매개변수 값이 든 셀을 함께 적는다. 등록 쿼리는 AX 팀이 승인하므로 값 대조는 하지 않는다.
+맞는 쿼리가 없으면 `query_requests.md` 에 등록 요청을 적고, 사용자가 이 파일을 AX 팀에 전달한다(전산의뢰). 요청마다 표 정의의 `id` 와 만들 표 이름, 매개변수 값이 든 셀을 함께 적는다. 등록 쿼리는 AX 팀이 승인하므로 값 대조는 하지 않는다.
 
 등록 번호를 기다리지 않는다. 6 · 7단계는 엑셀 저장값으로 할 수 있으므로 먼저 한다.
 
@@ -91,7 +91,7 @@ WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` �
 
 스키마 조회는 샌드박스에 접속하므로 사내망 PC 에서만 실행된다. 외부망 PC 이면 스키마 조회부터는 실행하지 않고, 사내망 PC 에서 이어서 실행하라고 안내한다.
 
-쓸 수 있는 스키마를 샌드박스 스크립트 복사본의 `schemas`(`python "${CLAUDE_SKILL_DIR}/copies/skills/managing-sandbox/scripts/sandbox.py" schemas`)로 조회해 BS · WS 같은 코드로 보이고 개발자에게 고르게 한다. 고르는 기준은 그 엑셀을 쓰는 본부다. 고른 스키마를 `--schema`, 영문 이름을 `--slug`, `sources.json` 을 `--sources` 로 넘겨 `table_plan.py` 로 `table_plan.json` 을 만든다. 표 이름은 `{엑셀}__{단계}__{대상}` 이고, 단계는 `raw_winus` · `raw_wfs` · `raw_manual` · `fixed` · `calc` · `stat` 이다.
+쓸 수 있는 스키마를 샌드박스 스크립트 복사본의 `schemas`(`python "${CLAUDE_SKILL_DIR}/copies/skills/managing-sandbox/scripts/sandbox.py" schemas`)로 조회해 BS · WS 같은 코드로 보이고 개발자에게 고르게 한다. 고르는 기준은 그 엑셀을 쓰는 본부다. 고른 스키마를 `--schema`, 영문 이름을 `--slug`, `sources.json` 을 `--sources` 로 주어 `table_plan.py` 로 `table_plan.json` 을 만든다. 표 이름은 `{엑셀}__{단계}__{대상}` 이고, 단계는 `raw_winus` · `raw_wfs` · `raw_manual` · `fixed` · `calc` · `stat` 이다.
 
 - 원천 표의 열마다 결과 계산이 읽는지와 0 · 빈 값 비율을 `table_plan.py columns` 로 보이고, 계산이 읽지 않는 열을 저장할지 묻는다.
 - 결과표에 뜻이 다른 행 구간이 섞여 있는지 확인한다. `table_plan.split_points` 는 수식이 크게 바뀌는 행만 찾고 다른 시트를 복사해 붙인 구간은 놓칠 수 있다. 그래서 찾은 행이 없어도 행이 많은 결과표는 개발자에게 구간이 있는지 묻는다. 구간이 있으면 3단계로 돌아가 표 정의를 나눈다.
@@ -108,11 +108,11 @@ WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` �
 
 새 구조 임시 실행은 실제 WINUS · WFS 응답으로 하므로, 등록 번호가 있는 원천 표를 여기서 연결한다. 응답은 사내 DBGateway 에서 받으므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다.
 
-먼저 이 스킬 안의 복사본으로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --detail <등록 번호>` 를 실행해 인자 이름과 형식을 확인한다. 접근 키 때문에 멈추면 [copies/skills/searching-winus/access-key.md](copies/skills/searching-winus/access-key.md) 순서대로 한다. 그다음 한 기준일의 응답을 받아 `response.json` 으로 둔다. 응답은 `templates/backend/winus.py` 의 `fetch(등록 번호, 인자)` 로 받는다. 세션 임시 폴더에 스크립트 파일을 만들어 첫머리에서 `${CLAUDE_SKILL_DIR}/templates/backend` 를 import 경로에 두고, `fetch` 가 돌려준 행 목록을 `response.json` 에 쓴 뒤 `uv run --system-certs --no-project --with httpx python <스크립트 파일>` 로 실행하고, 실행 뒤 스크립트 파일을 지운다. 인자 값은 모두 글자로 넣는다(예: `{"dt": "20261216"}`). 이 응답 파일로 `scripts/query_link.py` 를 실행해 연결한다. 어느 응답 열이 어느 표 열인지는 스크립트가 찾지 않고 Claude 가 정한다.
+먼저 이 스킬 안의 복사본으로 `python "${CLAUDE_SKILL_DIR}/copies/skills/searching-winus/scripts/fetch_manifest.py" --detail <등록 번호>` 를 실행해 인자 이름과 형식을 확인한다. 접근 키 때문에 멈추면 [copies/skills/searching-winus/access-key.md](copies/skills/searching-winus/access-key.md) 순서대로 한다. 그다음 한 기준일의 응답을 받아 `response.json` 으로 둔다. 응답은 `templates/backend/winus.py` 의 `fetch(등록 번호, 인자)` 로 받는다. 세션 임시 폴더에 스크립트 파일을 만들어 첫머리에서 `${CLAUDE_SKILL_DIR}/templates/backend` 를 import 경로에 두고, `fetch` 가 돌려준 행 목록을 `response.json` 에 쓴 뒤 `uv run --system-certs --no-project --with httpx python <스크립트 파일>` 로 실행하고, 실행 뒤 스크립트 파일을 삭제한다. 인자 값은 모두 글자로 넣는다(예: `{"dt": "20261216"}`). 이 응답 파일로 `scripts/query_link.py` 를 실행해 연결한다. 어느 응답 열이 어느 표 열인지는 스크립트가 찾지 않고 Claude 가 정한다.
 
 1. 행을 짝짓는 키 열(`--key 엑셀열 응답열`, 여러 열이면 여러 번)만 주고 실행한다. 결과의 `samples` 에 키로 짝지은 행 3쌍이 나온다. 쌍마다 키 값, 대응이 빠진 표 열의 엑셀 값, 같은 키의 응답 행 전체가 있다.
 2. Claude 가 값과 열 이름을 보고 표 열마다 응답 열과 단위 변환을 제안한다. 변환은 `same`(그대로), `/1e8`(억으로 나누기), `*100`, `round(/1e6)`(백만으로 나눠 사사오입)처럼 배수로 적는다. 제안은 「표 열 · 응답 열 · 변환」 표로 보이고 개발자에게 확인받는다. 모르는 열은 짐작하지 않고 개발자나 엑셀 담당자에게 묻는다.
-3. 확인받은 대응을 `--map 엑셀열=응답열[:변환]` 으로 넘겨 다시 실행한다. 결과의 `checked` 에 열마다 같은 행 수와 값이 다른 행이 나온다. 값이 모두 같으면 「쿼리 연결 대기」를 푼 `table_plan.json` 이 나온다.
+3. 확인받은 대응을 `--map 엑셀열=응답열[:변환]` 으로 주어 다시 실행한다. 결과의 `checked` 에 열마다 같은 행 수와 값이 다른 행이 나온다. 값이 모두 같으면 「쿼리 연결 대기」를 푼 `table_plan.json` 이 나온다.
 4. 값이 다른 행이 있으면 그 행을 개발자에게 보인다. 대응이 틀렸으면 고쳐 다시 실행하고, 엑셀 저장 뒤 원천 값이 바뀐 것처럼 대응은 맞다고 개발자가 정하면 `--accept` 를 붙여 다시 실행한다. `repeated_keys` 가 0 이 아니면 응답 행 여럿이 같은 키라 짝을 정할 수 없으니 키 열을 추가한다.
 
 `--out-registry` 파일은 샌드박스에 넣지 않는다. 9단계 초기 적재가 엑셀 목록 표를 다시 만들기 때문이다. 열 구성이 달라 표를 다시 만들어야 하면 개발자에게 알린다.
@@ -121,16 +121,16 @@ WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` �
 
 연결을 마치면 개발자에게 알린다. 「운영 중 원천 표나 결과 표가 그날 0건이면 그 기준일은 저장하지 않고, 화면에 그 표 이름과 함께 실패를 보입니다. 데이터가 아직 들어오지 않은 날을 잡기 위해서입니다. 빈 날이 정상인 표가 있으면 `upload.py` 의 0건 검사를 그 표만 고치면 됩니다.」 묻지 않고 알리기만 한다.
 
-기준일 하루의 전체 조회가 쿼리 실행 시간 상한을 넘으면, 그 원천 표에 `query_each` 를 적어 목록의 값마다 한 번씩 순서대로 호출하게 한다. 예: `{"arg": "t_fund", "table": "<결과표 행 목록 표>", "column": "펀드코드", "pad": 4}`. 목록은 그 기준일의 수기 입력 표에서 읽고, 빈 값과 중복은 빼며, `pad` 자리로 앞에 0 을 채운다. 펀드코드 인자가 없는 쿼리는 분류처럼 정해진 값으로 나눈다. 예: `{"arg": "t_gubun", "values": ["1", "2", "9"]}`. 이때는 가장 큰 값 하나로 먼저 호출해 시간 안에 끝나는지 확인한다. 값 하나의 0건은 넘어가고, 합친 결과가 0건이거나 호출이 하나라도 실패하면 그 기준일은 저장하지 않는다. 담당자가 행을 추가하거나 지우는 수기 입력 표에는 `row_config: true` 를 적는다.
+기준일 하루의 전체 조회가 쿼리 실행 시간 상한을 넘으면, 그 원천 표에 `query_each` 를 적어 목록의 값마다 한 번씩 순서대로 호출하게 한다. 예: `{"arg": "t_fund", "table": "<결과표 행 목록 표>", "column": "펀드코드", "pad": 4}`. 목록은 그 기준일의 수기 입력 표에서 읽고, 빈 값과 중복은 빼며, `pad` 자리로 앞에 0 을 채운다. 펀드코드 인자가 없는 쿼리는 분류처럼 정해진 값으로 나눈다. 예: `{"arg": "t_gubun", "values": ["1", "2", "9"]}`. 이때는 가장 큰 값 하나로 먼저 호출해 시간 안에 끝나는지 확인한다. 값 하나의 0건은 넘어가고, 합친 결과가 0건이거나 호출이 하나라도 실패하면 그 기준일은 저장하지 않는다. 담당자가 행을 추가하거나 삭제하는 수기 입력 표에는 `row_config: true` 를 적는다.
 
 5단계에서 등록 요청한 표가 아직 등록되지 않았으면, 「등록 뒤에 이어서 하기를 권장합니다」라고 안내하고 개발자에게 두 가지 중 고르게 한다.
 
-- 기다린다(권장). `explain_results.json` 과 같은 폴더에 인계 문서 `HANDOFF-<엑셀 영문 이름>.md` 를 남기고 멈춘다. 인계 문서에는 전산의뢰한 쿼리(표 이름 · 화면 번호 · 의뢰 번호), 끝낸 단계, 다시 시작할 단계(8단계)를 적는다. 등록 번호가 오면 새 세션이 이 문서를 읽고 8단계부터 이어서 하고, 8단계를 시작할 때 문서를 지운다. 등록에는 며칠이 걸려 그사이 세션이 끝나기 때문이다.
+- 기다린다(권장). `explain_results.json` 과 같은 폴더에 인계 문서 `HANDOFF-<엑셀 영문 이름>.md` 를 남기고 멈춘다. 인계 문서에는 전산의뢰한 쿼리(표 이름 · 화면 번호 · 의뢰 번호), 끝낸 단계, 다시 시작할 단계(8단계)를 적는다. 등록 번호가 오면 새 세션이 이 문서를 읽고 8단계부터 이어서 하고, 8단계를 시작할 때 문서를 삭제한다. 등록에는 며칠이 걸려 그사이 세션이 끝나기 때문이다.
 - 등록된 표만 연결하고, 등록되지 않은 표는 엑셀 저장값을 그대로 써서 임시 실행을 진행한다. 개발자가 결과를 바로 보고 싶을 때 쓴다. 남은 표의 등록 번호가 오면 그 표를 연결하고 9~10단계를 다시 한다. 이미 샌드박스에 쌓았으면 11단계의 쌓기도 그 기준일에 다시 한다.
 
 ### 9. 새 구조 임시 실행
 
-업로드가 WINUS · WFS 를 사내 DBGateway 에 조회하므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다. 사내 서버에 접속하지 않는 단계는 0~4단계, 6단계의 스키마 조회 전까지, 7단계뿐이다.
+업로드가 WINUS · WFS 를 사내 DBGateway 에 조회하므로 이 단계는 사내망 PC 에서만 실행된다. 외부망 PC 이면 실행하지 않고, 사내망 PC 에서 이 단계부터 이어서 실행하라고 안내한다. 사내 서버에 접속하지 않는 단계는 0~4단계, 6단계의 스키마 조회 전까지, 7단계, 10단계, 12단계뿐이다.
 
 `review_run.py run` 으로 새 구조 전체를 실행한다. 샌드박스 대신 임시 저장소(`review/store/`)에 저장하는 것만 다르고, 나머지는 운영과 같은 코드가 실행된다. 대화에서는 「새 구조를 임시로 만들어」라고 말한다.
 
@@ -166,9 +166,9 @@ WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` �
 
 개발자가 통계 표도 저장하고 싶다고 하면 `table_plan.json` 에서 그 통계 표의 단계를 `calc` 로 바꾸고 9단계부터 다시 한다.
 
-1. 표를 만든다. `table_plan.py requests` 로 표마다 만들기 요청 파일을 쓰고, 표마다 `python "${CLAUDE_SKILL_DIR}/copies/skills/managing-sandbox/scripts/sandbox.py" create --spec <요청 파일> --purpose "<엑셀 이름>의 <표 이름> 표. 결과표 조회 화면용"` 로 만든다. `--purpose` 는 내 테이블 목록에 남는 용도이고 빠뜨리면 만들지 않는다. 다시 시작한 작업이면 먼저 샌드박스 스크립트의 `describe` 로 있는 표의 열을 읽어 `{표 이름: 열 목록}` 파일로 모으고 `table_plan.py compare` 로 대조한다. 같은 표는 다시 만들지 않고 다른 표는 묻는다. 공용 표 `excel_registry` 가 옛 `summaries_json` 열만 더 있어 「다름」으로 나오면 그 열을 지우지 않고 그대로 둔다. 다른 엑셀이 쓰는 공용 표이고, `upsert` 는 보낸 열만 고치기 때문이다.
+1. 표를 만든다. `table_plan.py requests` 로 표마다 만들기 요청 파일을 쓰고, 표마다 `python "${CLAUDE_SKILL_DIR}/copies/skills/managing-sandbox/scripts/sandbox.py" create --spec <요청 파일> --purpose "<엑셀 이름>의 <표 이름> 표. 결과표 조회 화면용"` 로 만든다. `--purpose` 는 내 테이블 목록에 남는 용도이고 빠뜨리면 만들지 않는다. 다시 시작한 작업이면 먼저 샌드박스 스크립트의 `describe` 로 있는 표의 열을 읽어 `{표 이름: 열 목록}` 파일로 모으고 `table_plan.py compare` 로 대조한다. 같은 표는 다시 만들지 않고 다른 표는 묻는다. 공용 표 `excel_registry` 가 이전 `summaries_json` 열만 더 있어 「다름」으로 나오면 그 열을 삭제하지 않고 그대로 둔다. 다른 엑셀이 쓰는 공용 표이고, `upsert` 는 보낸 열만 고치기 때문이다.
 2. `review_run.py sandbox-requests` 로 승인본에서 요청 파일을 만든다. 이름의 번호가 실행 순서다. 1번은 엑셀별 표의 기준일 범위 교체(`overwrite`), 2번은 고정값 표와 엑셀 목록 표의 `upsert`, 3번은 업로드 이력의 완료 행 덧붙이기(`insert`, `append`)다.
-3. 확인 질문이 많아지지 않게, 확인 절차가 있는 1번과 2번 파일만 `--confirm` 없이 실행해 미리보기를 모은다. 3번은 확인 절차 없이 바로 들어가므로 미리보기를 모을 때 실행하지 않는다. 모은 미리보기는 표마다 묶어 파일 수, 기준일 범위, 지워질 행 수와 넣을 행 수의 합계를 한 줄로 보이고, 개발자가 원하면 파일별 스크립트 출력을 그대로 보인다. 「내 테이블 목록에 없음」 줄이 있는 파일은 맨 앞에 두고 질문 첫머리에 그 사실을 적는다. 질문은 본문으로 한 번 묻는다.
+3. 확인 질문이 많아지지 않게, 확인 절차가 있는 1번과 2번 파일만 `--confirm` 없이 실행해 미리보기를 모은다. 3번은 확인 절차 없이 바로 들어가므로 미리보기를 모을 때 실행하지 않는다. 모은 미리보기는 표마다 묶어 파일 수, 기준일 범위, 삭제될 행 수와 넣을 행 수의 합계를 한 줄로 보이고, 개발자가 원하면 파일별 스크립트 출력을 그대로 보인다. 「내 테이블 목록에 없음」 줄이 있는 파일은 맨 앞에 두고 질문 첫머리에 그 사실을 적는다. 질문은 본문으로 한 번 묻는다.
 4. 개발자가 실행을 고르면 번호 순서로 `--confirm <확인값>` 을 붙여 실행한다. 하나라도 실패하거나 확인값이 달라졌으면 멈추고 뒤 번호는 실행하지 않는다. 앞 파일이 모두 성공한 뒤에만 3번을 한 번 실행한다. 3번이 있어야 화면이 그 기준일을 완료로 보므로, 일부 표가 빠진 기준일이 완료로 보이지 않게 하기 위해서다.
 5. 쌓은 뒤 `sandbox_load/select/` 의 조회 요청마다 샌드박스 스크립트 `select --request <파일> --all --out <폴더>/<요청 파일 이름에서 select_ 를 뺀 이름>` 으로 받고, `review_run.py check-sandbox` 로 승인된 검토 엑셀과 대조한다. 다른 곳이 나오면 개발자에게 보인다. 임시 저장소와 실제 샌드박스의 동작 차이(소수 · 날짜 표현, 교체 범위)는 이 대조로 찾는다.
 
@@ -180,7 +180,7 @@ WINUS · WFS 원천 표마다 이 스킬 안의 복사본 `fetch_manifest.py` �
 
 - 화면을 켤 대시보드 저장소는 개발자의 대시보드 저장소가 있으면 그 저장소의 복사본, 없으면 `dashboard-template` 복사본이다. 복사본은 세션 임시 폴더에 둔다.
 - [templates/README.md](templates/README.md) 의 복사 절차대로 `templates/` 를 기능 폴더로 복사하고, 그 기능 폴더에 `examples/stock-sample/` 의 파일을 넣어 켠다. 예시의 `router.py` 는 샌드박스와 등록 쿼리 서버를 호출하지 않고 `examples/stock-sample/store/` 의 가짜 데이터로 실행된다. 화면에서 양식 내려받기 → 수기 입력 고치기 → 업로드로 저장된 값을 고치는 방법을 보인다.
-- 보여 준 뒤 복사본을 지운다.
+- 보여 준 뒤 복사본을 삭제한다.
 
 복사할지와 어떻게 고칠지는 개발자가 정한다. 서버 코드를 고치려는 개발자에게는 아래 제약을 알린다. 한 대시보드의 여러 기능은 같은 모듈 이름(`api` · `store` · `upload`)을 쓴다. 모듈 이름이 같아서, 한 기능의 서버 코드만 고치면 먼저 읽힌 쪽 코드가 모든 기능에 쓰인다.
 

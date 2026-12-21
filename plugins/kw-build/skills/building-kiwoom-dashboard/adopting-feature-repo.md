@@ -20,7 +20,7 @@ SKILL.md 의 「기능 레포를 대시보드로 옮길 때」에서 연다.
 
 이 스킬의 스크립트는 SKILL.md 「기능 레포를 대시보드로 옮길 때」 절에 적힌 경로로 실행하라. 이 문서의 명령은 그 경로의 스킬 폴더를 `<스킬 폴더>` 로 줄여 적는다. 스크립트는 JSON 하나를 낸다. `status` 가 `ok` 이면 다음으로 가고, `stop` 이면 이 문서가 정한 대로 멈추고, `failed` 이면 `detail` 을 개발자에게 알리고 멈춰라.
 
-스크립트는 한글을 UTF-8 로 출력한다. 한국어 Windows 의 PowerShell 은 출력을 cp949 로 읽으므로, 결과를 변수에 담거나 `ConvertFrom-Json` 으로 넘기면 한글 경로가 깨진다. 그래서 PowerShell 에서는 스크립트를 실행하는 명령마다 앞에 `[Console]::OutputEncoding = [Text.Encoding]::UTF8;` 을 붙여라(예: `[Console]::OutputEncoding = [Text.Encoding]::UTF8; python "<스킬 폴더>/scripts/check_central.py" ...`).
+스크립트는 한글을 UTF-8 로 출력한다. 한국어 Windows 의 PowerShell 은 출력을 cp949 로 읽으므로, 결과를 변수에 담거나 `ConvertFrom-Json` 으로 전달하면 한글 경로가 깨진다. 그래서 PowerShell 에서는 스크립트를 실행하는 명령마다 앞에 `[Console]::OutputEncoding = [Text.Encoding]::UTF8;` 을 붙여라(예: `[Console]::OutputEncoding = [Text.Encoding]::UTF8; python "<스킬 폴더>/scripts/check_central.py" ...`).
 
 저장 흐름 명령(저장 명령, 기능 전환 명령, 경계 검사, 업로드 명령, 이력 검사)은 Skill 도구로 이 플러그인의 `saving-work` 스킬을 연 뒤, 그 스킬과 그 `references/shared-dashboard.md` 가 보여 주는 `save_work.py`·`scan_history.py` 경로와 인자 형식으로 실행하라. 이 문서에는 저장 흐름 명령의 경로를 적지 않는다.
 
@@ -56,10 +56,10 @@ python "<스킬 폴더>/scripts/resume_state.py" --central "<중앙 레포 폴�
 |---|---|---|
 | 1 | 이전 commit 이 이미 `main` 에 있다 | `branch` 가 있으면 반영 뒤 정리 전에 끊긴 상태다. 저장 흐름의 `upload --continue` 를 먼저 실행해 정리를 끝내라. 그다음 11단계로 가라. 정리하지 않으면 이 기능을 나중에 고칠 때 저장 흐름이 남은 이전 branch 로 옮겨 `--intake` 없는 commit 을 거부한다 |
 | 2 | 이전 branch 가 업로드되었다 | `pr_state` 가 `closed` 이면 AX팀 문의로 멈춰라. `open` 이면 「AX팀이 검토 요청을 확인하고 있습니다」라고 알리고 멈춰라. 그 밖에는 `saving-work` 스킬의 이어 하기(`upload --continue`)를 따르라. 이어 하기가 `reason: intake-conflict` 를 내면 10단계 1번(최신 main 합치기)부터 하라. 저장 흐름은 409 가 나도 GitHub 의 이전 branch 를 남기므로, 충돌로 멈춘 뒤 대화가 끊기면 이 행이 된다 |
-| 3 | 로컬에만 이전 branch 가 있다 | `branch_commits` 를 개발자에게 보여 주고 「이 작업은 지우고 처음부터 다시 합니다」라고 알려라. `uncommitted` 가 비어 있으면 같은 명령에 `--clean` 을 붙여 실행하고 1단계부터 다시 하라. `uncommitted` 에 경로가 있으면 그 경로를 보여 주고 처분을 개발자와 정한 뒤 다시 판정하라 |
+| 3 | 로컬에만 이전 branch 가 있다 | `branch_commits` 를 개발자에게 보여 주고 「이 작업은 삭제하고 처음부터 다시 합니다」라고 알려라. `uncommitted` 가 비어 있으면 같은 명령에 `--clean` 을 붙여 실행하고 1단계부터 다시 하라. `uncommitted` 에 경로가 있으면 그 경로를 보여 주고 처분을 개발자와 정한 뒤 다시 판정하라 |
 | 4 | 이전 흔적이 없다 | 1단계부터 하라 |
 
-`status` 가 `failed` 이면 아무것도 지우지 말고 멈춰라.
+`status` 가 `failed` 이면 아무것도 삭제하지 말고 멈춰라.
 
 ## 1. 대상 확인
 
@@ -103,7 +103,7 @@ python "<스킬 폴더>/scripts/check_central.py" --central "<중앙 레포 폴�
 
 **기능 이름 정하기.** 기능 이름은 기능 레포 이름이다. 저장 흐름이 그 이름을 `invalid-feature` 로 거부하면(점이 든 이름, Windows 예약 이름 등) 개발자에게 다른 이름을 받아라. 그때도 `Intake-From` 에는 원래 레포 이름을 적는다.
 
-**이전 branch 만들기.** 저장 흐름의 기능 전환 명령(`switch-feature`)에 기능 이름과 영문 요약, 그리고 `--intake` 를 넘겨 이전 branch 를 만들어라. `--intake` 를 넘기면 저장 흐름이 그 branch 에 기능 이전 표시를 남기고, 그 branch 에서는 `--intake` 없는 commit 과 업로드를 거부한다. 넘기지 않으면 3단계의 이전 commit 전에 만드는 구조 commit 이 그 보호를 받지 못한다.
+**이전 branch 만들기.** 저장 흐름의 기능 전환 명령(`switch-feature`)에 기능 이름과 영문 요약, 그리고 `--intake` 를 전달해 이전 branch 를 만들어라. `--intake` 를 전달하면 저장 흐름이 그 branch 에 기능 이전 표시를 남기고, 그 branch 에서는 `--intake` 없는 commit 과 업로드를 거부한다. 전달하지 않으면 3단계의 이전 commit 전에 만드는 구조 commit 이 그 보호를 받지 못한다.
 
 **구조 commit.** `structure` 판정에 `add` 나 `update` 가 있으면 아래를 실행하고, 바뀐 파일(`applied`)을 개발자에게 알린 뒤 저장 명령 `--intake` 로 commit 하라. 구조 commit 은 다른 변경과 섞지 마라.
 
@@ -123,10 +123,10 @@ python "<스킬 폴더>/scripts/check_feature.py" --feature-repo "<기능 레포
 | `entry` 가 둘 다 거짓 | 기능 레포 규칙을 따르지 않는다. AX팀 문의로 멈춰라 |
 | `sync` 의 `ahead` 가 0 이 아니다 | PC 의 기본 branch 에 GitHub 에 올리지 않은 commit 이 있다. 개발자에게 `saving-work` 스킬로 올리게 안내하고, 올린 뒤 이 단계를 다시 하라 |
 | `sync` 의 `ahead` 가 0 이고 `behind` 가 0 이 아니다 | GitHub 에만 있는 commit 이 있다(GitHub 웹에서 고쳤거나 다른 PC 에서 올렸다). `dirty` 가 비어 있으면 「GitHub 의 최신 내용을 이 PC 의 기능 레포로 받겠습니다」라고 동의를 받고, 기능 레포 폴더에서 `git merge --ff-only origin/<default_branch>` 를 실행한 뒤 이 단계를 다시 하라. 동의하지 않으면 멈춰라 |
-| `other_branches` 에 항목이 있다 | branch 이름과 마지막 commit 설명을 보여 주고 이전에 포함할지 물어라. `origin/` 으로 시작하는 이름은 GitHub 에만 있는 branch 다. 포함하려면 개발자가 `saving-work` 스킬로 그 branch 를 기본 branch 에 합친 뒤 이 단계를 다시 하라. 포함하지 않으면 그 작업은 기능 레포를 지우면 사라진다고 알려라 |
+| `other_branches` 에 항목이 있다 | branch 이름과 마지막 commit 설명을 보여 주고 이전에 포함할지 물어라. `origin/` 으로 시작하는 이름은 GitHub 에만 있는 branch 다. 포함하려면 개발자가 `saving-work` 스킬로 그 branch 를 기본 branch 에 합친 뒤 이 단계를 다시 하라. 포함하지 않으면 그 작업은 기능 레포를 삭제하면 사라진다고 알려라 |
 | `status` 가 `failed` | 기본 branch 를 알 수 없다. `detail` 을 알리고 멈춰라 |
 
-**이력 검사.** 저장 흐름의 `scan_history.py` 에 `--ref <default_branch>` 를 넘겨 기본 branch 만 검사하라. PC 전용 branch `local-history` 는 가져오지 않는다. 결과의 파일 내용은 열지 마라.
+**이력 검사.** 저장 흐름의 `scan_history.py` 에 `--ref <default_branch>` 를 전달해 기본 branch 만 검사하라. PC 전용 branch `local-history` 는 가져오지 않는다. 결과의 파일 내용은 열지 마라.
 
 | 결과 | 처분 |
 |---|---|
@@ -157,7 +157,7 @@ python "<스킬 폴더>/scripts/import_feature.py" --central "<중앙 레포 폴
 
 `move` 는 기능 폴더로 옮기는 항목이다. `frontend/`, `backend/`, `tests/`(백엔드가 있을 때), `README.md` 다. `skip` 은 옮기지 않는 항목이다. PC 단독 실행용 파일, 의존성 파일(5단계에서 내용만 옮긴다), `.env`, 표식 파일이 여기에 든다. 기능 레포의 데이터 파일은 옮기지 않는다. 코드가 읽는 데이터 파일이면 개발자에게 알려라.
 
-그다음 들여와라. 개발자가 고른 `ask` 항목은 `--extra` 로, 이력 검사에서 검출된 파일은 `--exclude` 로 넘겨라.
+그다음 들여와라. 개발자가 고른 `ask` 항목은 `--extra` 로, 이력 검사에서 검출된 파일은 `--exclude` 로 전달하라.
 
 ```powershell
 python "<스킬 폴더>/scripts/import_feature.py" --central "<중앙 레포 폴더>" --feature-repo "<기능 레포 폴더>" --feature <기능 이름> --branch <default_branch> --history <yes|no> --extra <항목> --exclude <경로>
@@ -166,10 +166,10 @@ python "<스킬 폴더>/scripts/import_feature.py" --central "<중앙 레포 폴
 | 결과 | 할 일 |
 |---|---|
 | `status` 가 `ok` 이고 `outside_clean` 이 참 | 저장 명령 `--intake --message` 로 commit 하라. 메시지 끝에 아래 세 줄을 둬라. `Intake-Head` 는 출력의 `head` 다 |
-| `status` 가 `stop` 이고 `detail` 이 `--extra` 값 문제 | 넘긴 값이 `ask` 목록에 없다. `--plan` 의 `ask` 에 있는 이름 그대로 다시 실행하라 |
+| `status` 가 `stop` 이고 `detail` 이 `--extra` 값 문제 | 전달한 값이 `ask` 목록에 없다. `--plan` 의 `ask` 에 있는 이름 그대로 다시 실행하라 |
 | `status` 가 `stop` 이고 `collisions` 가 있음 | 아래 「같은 파일로 겹칠 때」대로 처분을 받고 다시 실행하라 |
 | `status` 가 `stop` | 중앙 레포에 commit 하지 않은 변경이 있거나 같은 이름의 기능 폴더가 이미 있다. `detail` 을 알리고 AX팀 문의로 멈춰라 |
-| `status` 가 `failed` | 스크립트가 들여온 것을 되돌렸다. 이전 branch 를 지우고(「다시 실행 판정」의 `--clean`) 멈춰라 |
+| `status` 가 `failed` | 스크립트가 들여온 것을 되돌렸다. 이전 branch 를 삭제하고(「다시 실행 판정」의 `--clean`) 멈춰라 |
 
 ```
 Intake-From: KiwoomAX/<기능 레포 이름>
@@ -191,7 +191,7 @@ Intake-History: yes | no
 
 ## 4. 연결 맞추기
 
-기능 폴더 안 파일만 고쳐 기능이 대시보드의 자동 등록에 붙게 하라.
+기능 폴더 안의 파일만 고쳐 기능이 대시보드의 자동 등록에 붙게 하라.
 
 **개발자에게 묻는 항목.** 메뉴 이름을 물어라. 이어서 중앙 레포에 있는 카테고리 목록을 보여 주고 이 기능을 넣을 카테고리를 물어라. 고르지 않으면 낱개 기능이 된다.
 
@@ -208,7 +208,7 @@ Intake-History: yes | no
 - 프론트 기능 폴더에 `menu.ts` 를 만들어라(`name`, `page`, 필요하면 `path`·`cat`).
 - 중앙 레포 `main` 에 `path: '/'` 를 쓰는 기능이 없으면 이 기능의 `menu.ts` 에 `path: '/'` 를 적어라.
 - 화면을 `DashboardLayout` 으로 감싸는 화면 파일을 프론트 기능 폴더 안에 만들고 `menu.ts` 의 `page` 가 그 파일을 가리키게 하라. 기능 레포의 `frontend/index.tsx` 는 고치지 말고 새 화면 파일이 import 하게 하라.
-- 기능 코드의 절대 import(`from backend.xxx`)를 기능 폴더 안 상대 import 로 고쳐라.
+- 기능 코드의 절대 import(`from backend.xxx`)를 기능 폴더 안의 상대 import 로 고쳐라.
 - 시험 코드의 import 는 `importlib.import_module("src.backend.features.<기능 이름>.<모듈>")` 형태로 고치고, PC 실행용 앱(`dev_app` 등) 대신 중앙 레포 앱(`src.backend.main:app`)을 쓰게 고쳐라. 기능 이름에 하이픈이 들 수 있어 import 문으로는 기능 폴더를 가리킬 수 없다.
 - 화면 코드의 API 주소가 `/api/<기능 이름>/` 으로 시작하지 않으면 그 주소로 고쳐라. 주소는 셸의 `withBase()` 로 감싸라(SKILL.md 「핵심: 화면 안의 주소」). 운영 대시보드는 `/<접두어>/` 아래에서 열려 감싸지 않은 주소는 404 다.
 
@@ -238,7 +238,7 @@ Intake-History: yes | no
 
 의존성을 고친 뒤 `uv lock` 과 `src/frontend` 의 `npm install` 로 잠금 파일을 다시 만들어라. 잠금 파일에서 기존 패키지의 비교한 버전이 바뀌면 다른 기능이 깨질 수 있으므로 멈춰라.
 
-**시험 수집 설정.** `pyproject.toml` 의 `[tool.pytest.ini_options]` 에 아래 두 설정이 없으면 추가하라. `testpaths` 에 다른 경로가 있으면 지우지 말고 `src/backend/features` 만 추가하라.
+**시험 수집 설정.** `pyproject.toml` 의 `[tool.pytest.ini_options]` 에 아래 두 설정이 없으면 추가하라. `testpaths` 에 다른 경로가 있으면 삭제하지 말고 `src/backend/features` 만 추가하라.
 
 ```toml
 testpaths = ["src/backend/tests", "src/backend/features"]
@@ -289,7 +289,7 @@ npm --prefix src/frontend test
 npm --prefix src/frontend run build
 ```
 
-백엔드와 화면 개발 서버는 끝나지 않는 명령이므로 각각 백그라운드로 실행하고, 확인을 마치면 꺼라. 백엔드를 실행할 때 기능 레포의 `.env` 경로를 환경 파일로만 넘기고, 그 파일을 열거나 중앙 레포로 복사하지 마라. `.env` 가 없으면 `--env-file` 을 빼라.
+백엔드와 화면 개발 서버는 끝나지 않는 명령이므로 각각 백그라운드로 실행하고, 확인을 마치면 꺼라. 백엔드를 실행할 때 기능 레포의 `.env` 경로를 환경 파일로만 전달하고, 그 파일을 열거나 중앙 레포로 복사하지 마라. `.env` 가 없으면 `--env-file` 을 빼라.
 
 ```powershell
 uv run --env-file "<기능 레포 폴더>\.env" uvicorn src.backend.main:app --port 8000
@@ -312,7 +312,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 
 다른 기능이 쓰는 키는 개발자 PC 에 없을 수 있다. 그래서 다른 기능이 불러오기에 실패해도 이 단계의 통과에는 영향이 없다.
 
-실패 원인이 기능 폴더 안 파일에 있으면 4~7단계 중 그 파일을 다루는 단계로 돌아가라. 원인이 기능 폴더 밖(구조 commit, 의존성과 잠금 파일, 코드가 읽는 데이터 파일)에 있으면 멈춰라.
+실패 원인이 기능 폴더 안의 파일에 있으면 4~7단계 중 그 파일을 다루는 단계로 돌아가라. 원인이 기능 폴더 밖(구조 commit, 의존성과 잠금 파일, 코드가 읽는 데이터 파일)에 있으면 멈춰라.
 
 **낮·밤 점검.** 기능 폴더에서 색을 직접 적은 곳(`#fff` 같은 색 값, `bg-white`·`text-black` 같은 고정 색 클래스)을 찾아라. 찾으면 낮 화면과 밤 화면을 각각 캡처해 보라. 셸은 저장된 테마가 없으면 브라우저 설정을 따르므로, 새 프로필로 실행하고 `preferredColorScheme` 을 `0`(밤)과 `1`(낮)로 바꿔 캡처하라.
 
@@ -344,10 +344,10 @@ Remove-Item -Recurse -Force "$env:TEMP\kw-intake-chrome" -ErrorAction SilentlyCo
 
 1. 중앙 레포에 commit 하지 않은 변경이 없는지 확인하라. 있으면 그 변경을 다룬 단계로 돌아가 commit 하라. 이어서 중앙 레포를 fetch 하라. 이전 branch 를 만든 뒤 `main` 에 새 commit 이 있으면 `git merge --no-commit origin/main` 으로 합치고 저장 명령 `--intake` 로 끝내라. 충돌이 나면 AX팀 문의로 멈춰라.
 2. 최신 `main` 을 합쳤으면 `uv lock --check` 와 `src/frontend` 의 `npm ci` 로 잠금 파일이 맞는지 확인하라. 맞지 않으면 멈춰라.
-3. `saving-work` 스킬의 `references/shared-dashboard.md` 의 「올리기 흐름」에 따라 작업 이슈 제목을 정하고, `check-boundary --intake` 를 실행하고, 셀프 리뷰를 서브에이전트로 실행하고, 지적을 개발자와 논의하라. 셀프 리뷰어가 `docker-compose.yml`·`Jenkinsfile` 의 허용되지 않은 줄을 지적하고 개발자가 되돌리기로 하면, 그 줄만 중앙 레포 `main` 의 내용으로 고쳐 저장 명령 `--intake` 로 commit 하라. 기능 이전 중에는 저장 흐름의 `revert-paths` 와 `open-pr` 를 쓰지 마라. 경계 검사나 셀프 리뷰가 지적하면 이 절차의 처분만 써라. 구조 파일이 「템플릿과 다르다」로 나오면 「시작 전: 다시 실행 판정」 3행대로 이전 branch 를 지우고 1단계부터 다시 하라. `docker-compose.yml`·`Jenkinsfile` 의 줄 지적은 위처럼 그 줄만 되돌려라. 그 밖의 경계 위반은 AX팀 문의로 멈춰라.
-4. 1번에서 `main` 을 합쳤거나 3번에서 코드가 바뀌었으면 8단계를 다시 하라. 9단계는 다시 하지 마라. 8단계가 4~7단계로 돌려보내면 고친 뒤 3번부터 다시 하라.
-5. 개발자에게 「공유 코드에 반영할까요?」라고 묻고, 동의할 때만 업로드 명령에 `--intake` 를 넘겨 실행하라. 저장 흐름은 기능 이전 업로드에서 승인을 따로 묻지 않으므로 이 질문이 승인이다. 동의하지 않으면 반영하지 말고 멈춰라. 허용 경로는 넘기지 마라.
-6. 반영되면 `review-upload --intake` 를 실행하라. 로컬 이전 branch 는 업로드 명령이 지운다.
+3. `saving-work` 스킬의 `references/shared-dashboard.md` 의 「올리기 흐름」에 따라 작업 이슈 제목을 정하고, `check-boundary --intake` 를 실행하고, 셀프 리뷰를 서브에이전트로 실행하고, 지적을 개발자와 논의하라. 셀프 리뷰어가 `docker-compose.yml`·`Jenkinsfile` 의 허용되지 않은 줄을 지적하고 개발자가 되돌리기로 하면, 그 줄만 중앙 레포 `main` 의 내용으로 고쳐 저장 명령 `--intake` 로 commit 하라. 기능 이전 중에는 저장 흐름의 `revert-paths` 와 `open-pr` 를 쓰지 마라. 경계 검사나 셀프 리뷰가 지적하면 이 절차의 처분만 써라. 구조 파일이 「템플릿과 다르다」로 나오면 「시작 전: 다시 실행 판정」 3행대로 이전 branch 를 삭제하고 1단계부터 다시 하라. `docker-compose.yml`·`Jenkinsfile` 의 줄 지적은 위처럼 그 줄만 되돌려라. 그 밖의 경계 위반은 AX팀 문의로 멈춰라.
+4. 1번에서 `main` 을 합쳤거나 3번에서 코드가 바뀌었으면 8단계를 다시 하라. 9단계는 다시 하지 마라. 8단계가 4~7단계로 다시 보내면 고친 뒤 3번부터 다시 하라.
+5. 개발자에게 「공유 코드에 반영할까요?」라고 묻고, 동의할 때만 업로드 명령에 `--intake` 를 전달해 실행하라. 저장 흐름은 기능 이전 업로드에서 승인을 따로 묻지 않으므로 이 질문이 승인이다. 동의하지 않으면 반영하지 말고 멈춰라. 허용 경로는 전달하지 마라.
+6. 반영되면 `review-upload --intake` 를 실행하라. 로컬 이전 branch 는 업로드 명령이 삭제한다.
 
 업로드 명령이 `failed` 로 멈추면 `detail` 대신 `reason` 으로 처분을 골라라.
 
@@ -357,7 +357,7 @@ Remove-Item -Recurse -Force "$env:TEMP\kw-intake-chrome" -ErrorAction SilentlyCo
 | `history-hits` | 업로드 직전 이력 검사가 비밀값이나 데이터 파일을 검출했다. AX팀 문의로 멈춰라 |
 | `template-unavailable` | 템플릿을 조회하지 못했다. 멈춰라 |
 
-이전 도중 템플릿의 구조 파일이 바뀌면 저장 흐름이 그 구조 파일을 경계 위반으로 낸다. 그때는 「시작 전: 다시 실행 판정」의 3행대로 이전 branch 를 지우고 1단계부터 다시 하라.
+이전 도중 템플릿의 구조 파일이 바뀌면 저장 흐름이 그 구조 파일을 경계 위반으로 낸다. 그때는 「시작 전: 다시 실행 판정」의 3행대로 이전 branch 를 삭제하고 1단계부터 다시 하라.
 
 반영에는 중앙 레포 관리자의 승인 단계가 없다. 기술 검토는 저장 흐름의 셀프 리뷰가 맡는다.
 
@@ -407,7 +407,7 @@ python "<스킬 폴더>/scripts/cleanup_check.py" --central "<중앙 레포 폴�
 | `yes` | 코드와 git 이력은 중앙 레포에 남는다 |
 | `no` | 마지막 코드만 중앙 레포에 남는다. git 이력과 옮기지 않은 파일은 삭제하면 사라진다 |
 
-PC 폴더 삭제도 안내하되, PC 에만 있는 파일을 다시 알리고 그 파일을 처리하기 전에는 PC 폴더를 지우지 말라고 안내하라. GitHub 레포와 PC 폴더 어느 쪽도 대신 지우지 마라. 개발자가 삭제하지 않기로 하면 그대로 끝내라.
+PC 폴더 삭제도 안내하되, PC 에만 있는 파일을 다시 알리고 그 파일을 처리하기 전에는 PC 폴더를 삭제하지 말라고 안내하라. GitHub 레포와 PC 폴더 어느 쪽도 대신 삭제하지 마라. 개발자가 삭제하지 않기로 하면 그대로 끝내라.
 
 ## 개발자와의 대화
 

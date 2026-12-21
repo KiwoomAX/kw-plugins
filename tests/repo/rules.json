@@ -1,0 +1,71 @@
+{
+  "_comment": "tests/test_repo.ps1 의 검사 데이터. 대상은 새 플러그인 4개(plugins/kw-control-tower·kw-office·kw-data·kw-build)와 저장소 문서(README.md, CLAUDE.md, docs/style-guide.md)다. 이전 플러그인 5개, tests/, docs/superpowers/, docs/archive/ 는 대상이 아니다. 경로는 저장소 기준이고 / 로 적는다.",
+
+  "duplicate": [
+    { "rule": "금융투자협회 접속 금지", "pattern": "kofia\\.or\\.kr",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md", "plugins/kw-control-tower/hooks/kofia-guard.ps1", "plugins/kw-control-tower/hooks/hooks.json"],
+      "why_allowed": "차단 훅과 훅 등록 조건은 주소를 판정에 쓴다" },
+    { "rule": "AX 문의 화면 주소", "pattern": "115\\.71\\.30\\.60/ax(?!/access-key)",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md"],
+      "why_allowed": "접근 키 화면 /ax/access-key 는 키 없음 안내에 필요해 예외(결정 기록 2026-12-16 단위 5 기준 해석)" },
+    { "rule": "git 명의 확인", "pattern": "git config user\\.(name|email)",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md", "plugins/kw-build/scripts/history_guard.py"],
+      "why_allowed": "history_guard.py 는 pre-push 훅 코드가 실행하는 명령이다(규칙 문장 아님)" },
+    { "rule": "AX 문의 초안 절차", "pattern": "문의 초안|문의 화면을 열까요",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md"] },
+    { "rule": "전역 메모리 저장 절차", "pattern": "기억해 두겠습니다|같은 행동을 같은 방향으로",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md"] },
+    { "rule": "AX 문의 유형 목록", "kinds": ["데이터 조회 요청", "환경변수(env) 등록", "기능 검토 문의", "제공 인프라", "Claude 계정", "튜토리얼 신청", "기타 문의"], "min": 3,
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md"],
+      "why_allowed": "한 파일에 7개 유형 중 3개 이상이 나오면 목록을 다시 적은 것으로 본다. 유형 하나를 가리키는 것은 허용(스킬이 정한 요청 방법)" },
+    { "rule": "디자인 스킬 먼저 읽기", "line_pattern": "(그리기|그리|만들기|쓰기) 전에[^\\n.]{0,40}(스킬|designing-kiwoom-frontend)[^\\n.]{0,20}읽", "unless": "사내 지침",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md"] },
+    { "rule": "작업 폴더 등록", "line_pattern": "(코드를 쓰기|시작하기) 전에[^\\n.]{0,60}(starting-feature-repo|작업 폴더를 (새로 )?(등록|준비))", "unless": "사내 지침",
+      "allowed": ["plugins/kw-control-tower/templates/claude-md-ko.md"] }
+  ],
+
+  "internal_names": ["Task \\d", "리뷰 지적", "시니어 [ab]", "판정자", "빈틈 사례", "\\.kdev", "(?<![가-힣])단위 [1-8][ab]?(?=[ )의·,]|$)"],
+
+  "old_names": {
+    "pattern": "(?<![A-Za-z0-9_-])kw-(design|dashboard|devops|github|doc-formats)(?![A-Za-z0-9_-])",
+    "extensions": [".md", ".py", ".ps1", ".json"],
+    "_comment": "이전 플러그인 이름 금지의 예외. 결정 기록 2026-12-17(HOOK_MARK·OLD_DEFAULT_KEY·transition.py)과 전환 기간 처리처럼 이전 이름을 판정에 쓰는 코드만 둔다. .html·.css 는 dashboard-template 원본 복사본이라 대상이 아니다(결정 기록 2026-12-17 단위 6b 판정 불합격 1회 처리 지적 4).",
+    "whole_files": [
+      { "file": "plugins/kw-control-tower/manifest.json", "why": "목록이 폐기·대체할 이전 플러그인 ID 를 적는다" },
+      { "file": "plugins/kw-build/scripts/transition.py", "why": "전환 기간 처리(kw-github 설치·활성화 판정)" }
+    ],
+    "lines": [
+      { "files": "\\.(py|ps1)$", "pattern": "kw-(design|dashboard|devops|github|doc-formats)@(kiwoom-ax|kw-doc-formats)", "why": "전환 기간 처리와 동기화가 이전 플러그인 ID 로 판정하는 줄" },
+      { "files": "^plugins/kw-(build|control-tower)/(hooks|scripts)/.*\\.(py|ps1)$", "pattern": "전환 기간", "why": "전환 기간 처리 줄" },
+      { "files": "^plugins/kw-build/scripts/history_guard\\.py$", "pattern": "HOOK_MARK|kw-github 가 설치한 훅과 같은 표시", "why": "HOOK_MARK: 이전 플러그인이 설치한 pre-push 훅 표시와 같아야 한다" },
+      { "files": "^plugins/kw-build/scripts/main_branch\\.py$", "pattern": "OLD_DEFAULT_KEY|kw-github 가 코드 저장소 설정에 남긴 값", "why": "OLD_DEFAULT_KEY: 이전 플러그인이 코드 저장소 설정에 남긴 값을 읽는다" }
+    ]
+  },
+
+  "style": {
+    "_comment": "docs/style-guide.md 「표현」 표의 쓰지 않는 말. 부르다는 결정 기록 2026-12-16 단위 4 판정 지적 처리의 예(깔다·부르다·돌리다). 코드 묶음(```)과 `…` 안은 보지 않는다. 대상은 새 플러그인 4개의 .md(copies/ 제외: 원본과 같아야 하고 원본을 검사한다).",
+    "rules": {
+      "돌리다·돌다(실행하다)": "(?<!되)돌려(?!주|준|받|드)|(?<!되)돌리(?!기)|(?<!되)돌린|(?<!되)돌릴|(?<!되)돌렸|(?<![가-힣])(돈다|돌고|돌았|돌면|돌던)",
+      "깔다(설치하다)": "깔아|깔고|깔린|깔려|(?<![가-힣])깐다|깔았|깔면|깔리",
+      "부르다(호출·실행)": { "pattern": "부르(?!르)|불러(?!오|와)|(?<![가-힣])부른|부릅|불렀", "unless": "(라고|이라고?|으?로)\\s*(부르|부른|불러|부릅|불렀)" },
+      "훅을 걸다": "훅[을이]? ?걸",
+      "명령을 치다": "명령[을를]? 치",
+      "죽다(중단되다)": "(?<![가-힣])죽[는었어으]",
+      "싣다(불러오다)": "싣|(?<![가-힣])실어",
+      "찍다(출력하다)": "(?<![가-힣])찍",
+      "만지다·손대다(수정하다)": "만지|만져|손대|손댄",
+      "지우다·치우다(삭제·제거)": "(?<![가-힣])지우|지워|(?<![가-힣])지운|지웠|치우|치워",
+      "넘기다(전달·건너뛰다)": "넘기|넘겨|넘긴",
+      "불일치하다(다르다)": "불일치",
+      "남의(외부의)": "(?<![가-힣])남의",
+      "옛(이전)": "(?<![가-힣])옛",
+      "안 ~(~하지 않는다)": "(?<![가-힣])안 [가-힣]",
+      "못 ~(~할 수 없다)": "(?<![가-힣])못 [가-힣]"
+    },
+    "never_again": {
+      "_comment": "style-guide 「다시 쓰지 않는 말」. 그 절이 정한 범위(컨트롤 타워의 파일, README)에만 적용한다.",
+      "pattern": "맞춤|배포처|발행처|설치본|자국|몸통|문지기|안내판|낱말|정본|번호표|문안|레포|은퇴|렌즈|실물|지문",
+      "scope": ["plugins/kw-control-tower/", "README.md"]
+    }
+  }
+}

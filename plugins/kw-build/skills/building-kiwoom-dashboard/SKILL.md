@@ -17,7 +17,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 
 **핵심**은 어기면 셸이 깨지거나 알림 서랍 같은 대시보드 공통 동작이 멈추는 규칙이라 막는다. **권장**은 기본 디자인이고
 사람이 다르게 하겠다고 하면 따른다. 권장 규칙을 바꾸겠다는 말이 나오면 선택 도구로 ① 사람이 말한 지침대로 ② 기본
-디자인(designing-kiwoom-frontend, 권장) ③ 직접 입력을 고르게 한다. "안 됩니다" 라고 말하지 않는다. 핵심 규칙을 바꾸겠다는 말이 나오면
+디자인(designing-kiwoom-frontend, 권장) ③ 직접 입력을 고르게 한다. "할 수 없습니다" 라고 말하지 않는다. 핵심 규칙을 바꾸겠다는 말이 나오면
 "핵심 규칙입니다. 그래도 바꿀까요?" 라고 묻고, 무엇이 깨지는지 한 줄과 대안을 함께 보인다.
 
 셸은 `src/frontend/src/shell/` 이다. 셸 사용법은 repo 의 코드 주석과 타입과 콘솔 경고가 알려 준다.
@@ -27,8 +27,8 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 
 - **상태바는 필수 구성만 지키면 페이지가 직접 꾸려도 된다.** 필수 구성은 상태바 틀(`header.topbar`), 화면 제목(`h1`),
   알림 종(`AlertBell`) 셋이다. 알림 종이 모든 화면에서 같은 서랍을 열어야 해서 이 셋만 남긴다. 직접 꾸릴 때는
-  `DashboardLayout` 의 `statusBar` 에 요소를 넘기고, 종은 셸이 내보내는 `AlertBell` 을 쓴다. 그 밖의 경로 · 단추 ·
-  기준 시각 줄은 자유롭다. 넘기지 않으면 기본 상태바가 나온다.
+  `DashboardLayout` 의 `statusBar` 에 요소를 전달하고, 종은 셸이 내보내는 `AlertBell` 을 쓴다. 그 밖의 경로 · 단추 ·
+  기준 시각 줄은 자유롭다. 전달하지 않으면 기본 상태바가 나온다.
 
 - **`src/frontend/src/shell/` 과 `index.html` 의 셸 스크립트를 고치지 않는다.** AX 팀은 셸을 고치면 이 폴더를
   통째로 덮어써서 내보내므로, 대시보드에서 고친 내용은 그때 사라진다. 셸에 바꿀 것이 있으면 AX 팀에 요청한다.
@@ -53,7 +53,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 - **`'/api'` 를 상수로 두고 뒤에 이어 붙이지 않는다.** 감싸지 않은 `/api/`·`/data/` 문자열은 `npm test` 의
   `shell/basePath.test.ts` 가 파일과 줄로 알려 주는데, 이어 붙인 주소와 `fetch('api/x')` 같은 상대 주소, 그림 주소는 찾지
   못한다. 배포는 테스트를 실행하지 않는다.
-- **화면 안 이동은 react-router 의 `<Link>`·`useNavigate` 로 한다.** 라우터가 접두어를 붙인다. `<a href="/…">` 나
+- **화면 안의 이동은 react-router 의 `<Link>`·`useNavigate` 로 한다.** 라우터가 접두어를 붙인다. `<a href="/…">` 나
   `location.href = '/…'` 로 주소를 직접 적지 않는다.
 - 셸에 `basePath.ts` 가 없는 대시보드는 셸이 이전 버전이다. 셸을 고치지 말고 AX 팀에 셸 업데이트를 요청한다.
   **셸만 새 버전으로 바꿔서는 동작하지 않는다.** `src/frontend/src/main.tsx` 의 라우터 `basename` 과 `src/frontend/Dockerfile` 의
@@ -69,7 +69,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 | 화면의 위치 | 상태바 경로 |
 |---|---|
 | 낱개 기능 | `본부 › 화면 이름` |
-| 카테고리 안 기능 | `본부 › 카테고리 › 화면 이름` |
+| 카테고리 안의 기능 | `본부 › 카테고리 › 화면 이름` |
 | 하위 기능 | `본부 › 카테고리 › 기능 › 화면 이름` (카테고리가 없으면 카테고리 단계는 빠진다) |
 
 사이드바와 상태바에서 카테고리나 기능 이름을 누르면 그 안에서 처음 열리는 화면으로 간다. 하위 기능을 가진 기능은
@@ -85,7 +85,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 
 **repo 를 만들기 전에 이미 있는지 찾는다.** 담당자 PC 의 폴더를 먼저 보고, 없으면 조직을 본다. 찾지 않고
 만들면 같은 본부의 대시보드가 2개가 된다. 그러면 조직 폴더가 같은 `Jenkinsfile` 로 Jenkins 잡을 2개 만들고,
-두 잡이 같은 이름의 컨테이너를 서로 지운다.
+두 잡이 같은 이름의 컨테이너를 서로 삭제한다.
 
 1. **폴더 확인.** 담당자에게 이 본부의 대시보드를 만들던 폴더가 PC 에 있는지 묻는다. 있으면 그 폴더로 옮겨
    거기서 이어서 작업한다. 새로 받지 않는다. 그 폴더에 무엇이 있는지에 따라 갈 곳이 다르다.
@@ -93,7 +93,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    | 폴더에 있는 것 | 어디로 간다 |
    |---|---|
    | `src/frontend/src/shell/` 이 있다 | 템플릿으로 만든 대시보드다. 「조직 이름 적기」로 간다 |
-   | `src/frontend/src/shell/` 이 없다 | 옛 대시보드다. 「이미 만든 대시보드를 옮길 때」로 간다 |
+   | `src/frontend/src/shell/` 이 없다 | 이전 대시보드다. 「이미 만든 대시보드를 옮길 때」로 간다 |
 
    폴더가 없다고 하면 「조직 repo 찾기」로 간다.
 
@@ -109,14 +109,14 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 
 3. **찾은 repo 확인.** 찾은 repo 가 있으면 주소와 마지막 push 시각을 보여 주고 「이 본부의 대시보드가
    맞습니까」라고 묻는다. 맞다고 하면 받아서 그 폴더에서 이어서 작업한다. 받은 폴더에 `src/frontend/src/shell/`
-   이 있으면 「조직 이름 적기」로 가고, 없으면 옛 대시보드이므로 「이미 만든 대시보드를 옮길 때」로 간다.
+   이 있으면 「조직 이름 적기」로 가고, 없으면 이전 대시보드이므로 「이미 만든 대시보드를 옮길 때」로 간다.
 
    ```powershell
    gh repo clone KiwoomAX/<찾은 이름>
    ```
 
    **운영 중인 대시보드가 목록에 없으면 받지 못한다.** 이 본부 대시보드가 `https://115.71.30.60/<접두어>/` 로 이미 열리는데
-   `gh repo list` 에 안 보이면 담당자에게 볼 권한이 없는 것이다. 「GitHub 코드 저장소는 있으나 볼 권한이 없다」고 알리고
+   `gh repo list` 에 보이지 않으면 담당자에게 볼 권한이 없는 것이다. 「GitHub 코드 저장소는 있으나 볼 권한이 없다」고 알리고
    AX 팀에 권한을 요청하라고 한 뒤 멈춘다. 새로 만들지 않는다.
 
    **담당자가 모른다고 하면 만들지 않고 멈춘다.** 이 본부의 대시보드를 전에 만든 사람에게 GitHub 코드 저장소 주소를
@@ -133,7 +133,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
    사이드바 무리 이름이 「본부 기능」이 되고, 「팀」으로 끝나면 「팀 기능」이 된다.
 5. **다른 본부 목록.** `others` 에는 실제로 화면이 있는 다른 본부 대시보드만 적는다. 비어 있으면 본부 전환 목록을 달지 않는다.
 6. **로컬에서 실행.** 백엔드와 화면을 실행하고 `http://localhost:3000` 을 연다. 백엔드가 8000번에서 답하고,
-   화면 쪽이 `/api` 로 시작하는 요청을 그리로 넘긴다. PowerShell 창을 2개 열어 아래 블록 2개를 하나씩 실행한다.
+   화면 쪽이 `/api` 로 시작하는 요청을 그리로 전달한다. PowerShell 창을 2개 열어 아래 블록 2개를 하나씩 실행한다.
    설치는 처음 한 번만 하면 되고, 그다음부터는 첫 블록의 마지막 줄과 `cd src/frontend; npm run dev` 만 실행한다.
 
    ```powershell
@@ -161,7 +161,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 `routes.tsx` 와 `main.py` 는 고치지 않는다.
 
 1. 화면은 `src/frontend/src/features/<기능 이름>/` 에 둔다. 페이지 컴포넌트의 내용을 `DashboardLayout` 으로 감싸고,
-   상태바에 보일 값은 이 컴포넌트의 props 로만 넘긴다(아래 「상태바 값」). 화면 컴포넌트에서 `fetch` 를 직접
+   상태바에 보일 값은 이 컴포넌트의 props 로만 전달한다(아래 「상태바 값」). 화면 컴포넌트에서 `fetch` 를 직접
    호출하지 않는다. 데이터 호출은 같은 기능 폴더의 별도 파일에 두고(주소는 `withBase('/api/<기능 이름>/…')`, 위 「핵심: 화면 안의 주소」),
    화면은 값과 상태를 props 로 받는다. 그래야
    디자인을 바꿔도 데이터 호출 코드는 그대로다.
@@ -180,7 +180,7 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 5. 기능 이름은 한글 13자 안쪽을 권장한다. 넘으면 2줄로 접혀 그 줄만 키가 커진다.
 6. 백엔드 API 는 `src/backend/features/<기능 이름>/router.py` 에 FastAPI `APIRouter` 를 `router` 라는 이름으로 둔다.
    그러면 `/api/<기능 이름>` 아래에 붙는다. 기능 폴더 이름은 영문 소문자와 하이픈으로 짓고(`kpi` → `/api/kpi`),
-   알림 서랍은 `/api/alerts` 를 쓴다. nginx 가 `/api/` 로 시작하는 요청만 백엔드로 넘긴다. 다른 서버의 키나
+   알림 서랍은 `/api/alerts` 를 쓴다. nginx 가 `/api/` 로 시작하는 요청만 백엔드로 전달한다. 다른 서버의 키나
    토큰이 필요한 호출은 브라우저에서 하지 않고 백엔드가 한다.
 7. 기능 시험은 `src/backend/features/<기능 이름>/tests/` 에 둔다. 기능 폴더 이름에 하이픈이 들 수 있어 import
    문을 쓸 수 없으므로 `importlib.import_module("src.backend.features.<기능 이름>.<모듈>")` 로 들여온다.
@@ -194,11 +194,11 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 | `asof` | 데이터를 받은 뒤, 그 데이터가 언제 기준인지(배치가 만든 시각 등)를 문구로 준다(「2026.08.26 08:40 기준 데이터」). 요소마다 기준 시각이 달라 한 시각으로 말할 수 없으면 `"-"` 를 주고, 각 요소(카드 머리 등)에 자기 시각을 적는다. 시각이 뜻이 없는 화면은 주지 않는다 |
 | `cycle` | 갱신 주기 문구(「매일 자정 자동 갱신」). 기준 시각 앞 시계의 툴팁이 된다 |
 | `refresh` | **하루 안에 값이 바뀌는 화면에만** 새로고침 함수를 준다. 하루 한 번 갱신되는 화면에 달면 눌러도 값이 그대로라 고장으로 읽힌다 |
-| `actions` | 화면 고유 단추. 이름과 lucide 아이콘과 실행할 함수만 넘긴다. 모양은 셸이 정한다 |
+| `actions` | 화면 고유 단추. 이름과 lucide 아이콘과 실행할 함수만 전달한다. 모양은 셸이 정한다 |
 
 ## 알림 서랍
 
-알림은 대시보드 전체 기능이다. 모든 페이지의 종이 같은 서랍을 연다. 서랍 안 내용은
+알림은 대시보드 전체 기능이다. 모든 페이지의 종이 같은 서랍을 연다. 서랍 안의 내용은
 `src/frontend/src/alerts.tsx` 한 곳에 적고, 종의 건수 배지는 그 파일에서 `useAlertCount(건수)` 로 알린다.
 페이지마다 알림을 따로 만들지 않는다. 서랍 안에도 `designing-kiwoom-frontend` 의 색과 글자 크기를 쓴다.
 서랍의 기본 글자는 13px 다.
@@ -217,10 +217,10 @@ description: Use when working in a Kiwoom 본부 · 팀 dashboard repo made from
 `designing-kiwoom-frontend` 스킬이 정한다. 그 스킬을 언제 읽는지는 사내 지침의 사내 웹 화면 문단을 따른다.
 
 - 대시보드에서는 그 기본 디자인을 따르기를 권장한다. 바꾸고 싶다는 말이 나오면 이 문서 앞쪽 「핵심과 권장」 방식으로 선택지를 보이고 사람이 정하게 한다.
-- **새로 만드는 화면**에 적용한다. 이미 만든 대시보드에서 옮겨 온 화면은 옛 모양대로 두고 옮기는 동안
-  고치지 않는다. 옛 화면이 왼쪽 정렬이었으면 `DashboardLayout` 에 `contentAlign="left"` 를 넘겨 옛 위치를 유지한다.
+- **새로 만드는 화면**에 적용한다. 이미 만든 대시보드에서 옮겨 온 화면은 이전 모양대로 두고 옮기는 동안
+  고치지 않는다. 이전 화면이 왼쪽 정렬이었으면 `DashboardLayout` 에 `contentAlign="left"` 를 전달해 이전 위치를 유지한다.
 - 셸이 내용 구획의 폭을 정하고, 제안값으로 중앙에 둔다. 정렬은 페이지마다 자유롭게 정하고 사람에게 이유를
-  확인하지 않는다. 구획 위치는 `DashboardLayout` 에 `contentAlign="left"` 나 `"right"` 를 넘겨 바꾼다.
+  확인하지 않는다. 구획 위치는 `DashboardLayout` 에 `contentAlign="left"` 나 `"right"` 를 전달해 바꾼다.
 - 목업은 그 스킬의 대시보드 목업 템플릿으로 만들거나, 이 repo 를 실행해 보인다. 사이드바와 상태바를 HTML 로
   손수 그리지 않는다.
 
@@ -242,10 +242,10 @@ python "${CLAUDE_SKILL_DIR}/scripts/cleanup_check.py" <인자>
 
 ## 이미 만든 대시보드를 옮길 때
 
-[migrating-existing-dashboard.md](migrating-existing-dashboard.md) 를 끝까지 읽고 옮긴다. 옛 값을 템플릿의 어디로
+[migrating-existing-dashboard.md](migrating-existing-dashboard.md) 를 끝까지 읽고 옮긴다. 이전 값을 템플릿의 어디로
 옮기는지와, 옮기다 끊기는 연결을 어떻게 잇는지가 그 파일에 있다.
 
-옮길 때는 옛 대시보드가 이 스킬의 권장 규칙보다 앞선다. 기능 이름과 카테고리와 화면 안 모양은 옛 것 그대로
+옮길 때는 이전 대시보드가 이 스킬의 권장 규칙보다 앞선다. 기능 이름과 카테고리와 화면 안의 모양은 이전 것 그대로
 옮기고, 규칙과 상충하면 고치지 말고 사람에게 묻는다. 승인은 2번 받는다. 옮기기 시작하기 전에 주요 변경점을
 목업으로 보여 주고 한 번, 옮기기가 끝난 뒤 공용 디자인을 적용할지 실제 화면 2개로 보여 주고 한 번이다.
 화면을 두고 물을 때는 `designing-kiwoom-frontend` 의 「화면을 두고 물을 때」를 따른다.
@@ -253,14 +253,14 @@ python "${CLAUDE_SKILL_DIR}/scripts/cleanup_check.py" <인자>
 ## 내보내기 전 확인
 
 브라우저 확인은 「새 대시보드 시작」의 「로컬에서 실행」대로 실행한 뒤 `http://localhost:3000` 에서 한다. 이 PC 에서 3000번을 다른
-프로그램이 쓰고 있으면 화면 쪽이 3001번으로 올라가므로 콘솔에 찍힌 주소를 그대로 연다.
+프로그램이 쓰고 있으면 화면 쪽이 3001번으로 올라가므로 콘솔에 출력된 주소를 그대로 연다.
 확인이 끝나면 사람이 볼 수 있게 그 주소를 브라우저로 열어 주고, 낮과 밤을 모두 보였는지 함께 적는다.
 
 - [ ] `src/frontend` 에서 `npm test`(타입 검사와 테스트)가 통과한다. 화면 코드의 `/api/`·`/data/` 주소가 모두 `withBase()` 를 거친다는 검사(`shell/basePath.test.ts`)도 여기 포함된다
 - [ ] 브라우저 개발자 도구의 Console 탭에 `[shell]` 경고와 오류가 없다
 - [ ] `git diff --stat -- src/frontend/src/shell src/frontend/index.html` 이 비어 있다
 - [ ] 낮과 밤에서 모두 보인다. 사이드바를 편 채 알림 서랍을 연 상태에서도 내용 구획이 깨지지 않는다
-- [ ] 새로 만든 화면의 글자 크기가 `designing-kiwoom-frontend` 크기 표 안의 값이고, 색은 토큰 이름이다. 공용 디자인 적용을 승인받지 않았다면 옮겨 온 화면은 옛 모양 그대로다
+- [ ] 새로 만든 화면의 글자 크기가 `designing-kiwoom-frontend` 크기 표 안의 값이고, 색은 토큰 이름이다. 공용 디자인 적용을 승인받지 않았다면 옮겨 온 화면은 이전 모양 그대로다
 - [ ] 새로 만든 화면에 `designing-kiwoom-frontend` 「쓰지 않는 장식」 의 장식이 없다. 사람이 요청한 장식은 예외다
 - [ ] 화면이 없는 기능은 사람이 두겠다고 답한 것만 `menu.ts` 가 있고, 대표 기능 하나의 `menu.ts` 가 `path: '/'` 다
 - [ ] `docs/` 에 새 기능의 설명 문서가 있다. 없으면 사람에게 알린다

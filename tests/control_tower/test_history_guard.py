@@ -183,6 +183,10 @@ def _isolated_env(home):
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["PYTHONIOENCODING"] = "utf-8"
+    # 저장 흐름 가드는 세션 표시 기록(kiwoom-sessions)을 임시 폴더에 쓴다. 검사 폴더 안을 가리켜 끝에 함께 지운다.
+    tmp = Path(home) / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env["TEMP"] = env["TMP"] = str(tmp)
     return env
 
 
@@ -299,8 +303,19 @@ def setUpModule():
     Env.repos = {kind: _make_repo(kind) for kind in ("tool", "external", "feature", "shared", "nonrepo")}
 
 
+def _remove_readonly(func, path, _exc):
+    # git 객체 파일은 읽기 전용이라 윈도우에서 그대로는 삭제되지 않는다. 쓰기 속성을 주고 다시 삭제한다.
+    os.chmod(path, 0o700)
+    func(path)
+
+
 def tearDownModule():
-    shutil.rmtree(Env.root, ignore_errors=True)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(Env.root, onexc=_remove_readonly)
+    else:
+        shutil.rmtree(Env.root, onerror=_remove_readonly)
+    if os.path.exists(Env.root):
+        raise RuntimeError(f"검사 임시 폴더가 남음: {Env.root}")
 
 
 def _label(case):

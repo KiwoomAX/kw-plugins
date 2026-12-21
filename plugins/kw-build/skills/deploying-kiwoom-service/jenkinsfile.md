@@ -25,7 +25,7 @@ envCredIds: [env-<서비스>]
 |---|---|
 | `healthContainer` | **필수.** 대표 컨테이너 이름 하나 |
 | `services` | 배포할 compose 서비스 목록. 적지 않으면 `[backend]` 다. 서비스 키가 `backend` 하나가 아니면 반드시 적는다. cron 이 실행하는 수집기처럼 상시 뜨지 않는 서비스는 넣지 않는다 |
-| `composeFiles` | 적지 않으면 `[docker-compose.yml, docker-compose.jenkins.yml]` 이다. 덮어쓰기 파일이 없으면 `[docker-compose.yml]` 로 적는다. **저장소 최상위의 파일 이름만** 받는다 — `docker/compose.yml` 처럼 폴더 안 파일은 실패한다 |
+| `composeFiles` | 적지 않으면 `[docker-compose.yml, docker-compose.jenkins.yml]` 이다. 덮어쓰기 파일이 없으면 `[docker-compose.yml]` 로 적는다. **저장소 최상위의 파일 이름만** 받는다 — `docker/compose.yml` 처럼 폴더 안의 파일은 실패한다 |
 | `envCredIds` | 서비스 전용 비밀이 있을 때 `[env-<서비스>]`. `<서비스>` 는 저장소 이름이고, 이미 적힌 이름이 있으면 그대로 둔다. `env-ax` 는 파이프라인이 붙이므로 적지 않는다. AM 공통 키는 받지 않는다 — 코드가 공통 키(Gemini 키 같은 것)를 쓰면 그 키를 `env-<서비스>` 에 넣어 달라고 AX 팀에 요청한다 |
 | `gatewayServices` | 게이트웨이(로그인) 뒤로 옮길 서비스. 그 서비스의 호스트 포트는 열리지 않는다. 대시보드의 화면 서비스는 늘 적는다 — 운영 대시보드는 게이트웨이의 `/<접두어>/` 로만 열린다 |
 
@@ -66,19 +66,19 @@ kiwoomDeploy(
 )
 ```
 
-넘길 일이 있는 파라미터는 아래 7개가 거의 전부다. 넘기지 않은 파라미터는 기본값으로 실행되므로 필요한 것만 적는다.
+값을 전달해야 하는 파라미터는 아래 7개가 거의 전부다. 전달하지 않은 파라미터는 기본값으로 실행되므로 필요한 것만 적는다.
 
-| 파라미터 | 언제 넘기나 |
+| 파라미터 | 전달 시점 |
 |---|---|
 | `healthContainer` | **필수.** 대표 컨테이너 이름 하나. `conflictContainers` 의 기본값이 되고, healthcheck 가 하나도 없을 때 실패 메시지에 나온다 |
-| `service` | compose 의 서비스 키가 `backend` 가 아니면 **반드시** 넘긴다. 기본값이 `backend` 라, 넘기지 않으면 Build 가 없는 서비스를 빌드하려다 멈춘다 |
+| `service` | compose 의 서비스 키가 `backend` 가 아니면 **반드시** 전달한다. 기본값이 `backend` 라, 전달하지 않으면 Build 가 없는 서비스를 빌드하려다 멈춘다 |
 | `services` | compose 에 배포할 서비스가 여럿일 때 그 목록. 적힌 것만 빌드하고 실행하므로, cron 이 실행하는 수집기처럼 상시 뜨지 않는 서비스는 뺀다. 헬스는 목록 중 healthcheck 가 있는 서비스를 모두 본다 |
-| `conflictContainers` | 넘기지 않으면 `healthContainer` 하나다. 서비스가 여럿일 때 나머지 `container_name` 까지 함께 넘긴다. 배포 직전 이 이름의 컨테이너 중 이 compose 프로젝트 소유가 아닌 것만 지운다 |
+| `conflictContainers` | 전달하지 않으면 `healthContainer` 하나다. 서비스가 여럿일 때 나머지 `container_name` 까지 함께 전달한다. 배포 직전 이 이름의 컨테이너 중 이 compose 프로젝트 소유가 아닌 것만 삭제한다 |
 | `extraCredentials` | 비밀 파일에는 쓰지 않는다. 서비스 계정 JSON 같은 파일 키는 base64 한 줄로 `.env` 에 넣는다(secrets.md) |
-| `gatewayServices` | 대시보드의 화면 서비스는 늘 넘긴다. 그 서비스의 호스트 포트는 열리지 않고 게이트웨이의 `/<접두어>/` 로만 열린다 |
-| `envCredIds` | 늘 넘긴다. `['env-am', 'env-<서비스>']` 이다. 앞에서 뒤 순서로 이어 붙고 같은 키는 뒤가 이긴다. `env-<서비스>` 는 환경변수 등록 요청을 받은 AX 팀이 만들고, `<서비스>` 는 저장소 이름이다. 이미 적힌 이름이 있으면 그대로 둔다 |
+| `gatewayServices` | 대시보드의 화면 서비스는 늘 전달한다. 그 서비스의 호스트 포트는 열리지 않고 게이트웨이의 `/<접두어>/` 로만 열린다 |
+| `envCredIds` | 늘 전달한다. `['env-am', 'env-<서비스>']` 이다. 앞에서 뒤 순서로 이어 붙고 같은 키는 뒤가 이긴다. `env-<서비스>` 는 환경변수 등록 요청을 받은 AX 팀이 만들고, `<서비스>` 는 저장소 이름이다. 이미 적힌 이름이 있으면 그대로 둔다 |
 
 `changedOnly` 는 넣지 않는다 — 선별 빌드는 push 트리거에서만 켜지는데 이 Jenkins 에는 그 트리거가 없다.
 
-**전체 목록은 `jenkins-shared-lib` README 에 있지만 그 저장소는 담당자가 못 연다.** 위 7개로 안 되는 것을
+**전체 목록은 `jenkins-shared-lib` README 에 있지만 그 저장소는 담당자가 열 수 없다.** 위 7개로 되지 않는 것을
 만나면 뒤지지 말고 관리자에게 묻는다.
