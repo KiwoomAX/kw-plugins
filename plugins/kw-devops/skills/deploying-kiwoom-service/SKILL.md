@@ -146,8 +146,8 @@ Get-ChildItem -Recurse -File -Filter '*compose*.y*ml' | Where-Object FullName -n
 먼저 온다.
 
 1. `main` 에 push 한다.
-2. 새 AX 서버의 Jenkins 에 GitHub 으로 로그인해 `Kiwoom-AX1` » `본부 대시보드` » `<저장소>` » `main` 잡을 열고 「지금 빌드」를
-   누른다. `본부 대시보드` 는 KiwoomAX 조직 폴더라 대시보드가 아닌 KiwoomAX 저장소도 여기 있다. 잡은 배포 설정 파일을
+2. 새 AX 서버의 Jenkins 에 GitHub 으로 로그인해 `Kiwoom-AX1` » `Services` » `<저장소>` » `main` 잡을 열고 「지금 빌드」를
+   누른다. `Services` 는 KiwoomAX 저장소가 모두 있는 조직 폴더다. 잡은 배포 설정 파일을
    올리고 잠시 뒤에 생긴다. 보이지 않으면 GitHub 저장소 쓰기 권한이 있는지 본다.
    권한은 잠시 뒤 Jenkins 에 옮겨진다. **처음 배포하는 저장소는 AX 팀이 새 AX 서버 Jenkins 의 조회 대상에 저장소를
    추가해야 잡이 생긴다.** 첫 push 전에 「AX 팀에 요청하기」의 배포 요청으로 저장소 등록을 요청한다. KiwoomAM 저장소는 이 단계 대신 「AX 팀에 요청하기」의 배포 요청으로 빌드를 요청한다.
