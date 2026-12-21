@@ -845,6 +845,23 @@ try {
     # 사용자가 비활성화해 둔 값을 true 로 덮기 때문이고, 버전만 바꾸는 것은 update 다.
     $ipPath = Join-Path $pluginsDir 'installed_plugins.json'
     $ipOf = Get-Prop (Read-Json $ipPath) 'plugins'
+    function Test-ReplacedOnDisk([string]$Id) {
+        # 폐기 목록의 이 플러그인 항목에 적힌 대체 플러그인이 모두 설치 폴더에 있으면 $true 다. 단계 3 과 같은 기준이다.
+        $rp = @($manifest.retiredPlugins | Where-Object { (Get-Prop $_ 'id') -eq $Id }) | Select-Object -First 1
+        if ($null -eq $rp) { return $false }
+        $by = @(Get-Prop $rp 'replacedBy' | Where-Object { $_ })
+        if ($by.Count -eq 0) { return $false }
+        $ipNowOf = Get-Prop (Read-Json $ipPath) 'plugins'
+        foreach ($b in $by) {
+            $onDisk = $false
+            foreach ($scope in @(Get-Prop $ipNowOf $b)) {
+                $pth = Get-Prop $scope 'installPath'
+                if ($pth -and (Test-Path -LiteralPath $pth)) { $onDisk = $true }
+            }
+            if (-not $onDisk) { return $false }
+        }
+        return $true
+    }
     foreach ($mk in @($manifest.marketplaces)) {
         if ((Get-Prop $mk 'ours') -ne $true) { continue }
         $mkName = Get-Prop $mk 'name'
@@ -859,6 +876,10 @@ try {
             $old = @(Get-Prop $ipOf $pluginId | Where-Object { @($null, 'user') -contains (Get-Prop $_ 'scope') } |
                      ForEach-Object { "$(Get-Prop $_ 'version')" } | Where-Object { Test-OlderVersion $_ $released })
             if ($old.Count -eq 0) { continue }
+            # 폐기 목록에 있고 대체 플러그인이 모두 설치 폴더에 있는 이전 플러그인은 업데이트하지 않는다. 단계 3 이 곧바로
+            # 제거하고, 마켓플레이스에서 빠진 뒤에는 업데이트가 실패해 같은 실패를 세션마다 다시 알리게 되기 때문이다
+            # (설계 2026-12-16 8.3 「다음 릴리즈 전까지 동기화하지 않은 PC」). 대체가 아직 없으면 지금처럼 업데이트한다.
+            if (Test-ReplacedOnDisk $pluginId) { continue }
             $ok = Invoke-Claude @('plugin', 'update', $pluginId, '--scope', 'user')
             if ($WhatIfOnly) { continue }
             # 명령의 성공 여부가 아니라 설치 기록의 버전으로 확인한다. 명령이 성공했으면 기록이 바뀔 때까지 3초까지 기다리고,

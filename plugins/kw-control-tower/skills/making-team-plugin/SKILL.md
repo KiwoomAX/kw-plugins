@@ -63,6 +63,6 @@ git push origin <배포할 commit>:refs/heads/release_AX
 3. `release_AX` 에 적힌 버전이 설치된 버전보다 높은지 본다.
 4. 사용자 범위로 설치했는지 본다. 프로젝트 범위로만 설치한 플러그인은 `kw-control-tower` 가 업데이트하지 않는다.
 5. `~/.claude/kw-control-tower.state` 에서 `unchecked-<마켓플레이스>` 는 GitHub 를 확인하지 못하기 시작한 날짜이고, `fails-<마켓플레이스>` 는 그날의 실패 횟수와 플러그인이다.
+6. `~/.claude/kw-control-tower.sync.log` 에서 11단계의 출력을 본다.
 
 플러그인을 목록에서 빼거나 이름을 바꾸면 이미 설치한 PC 에는 이전 플러그인이 업데이트 없이 남는다. 새 이름은 직원이 다시 설치해야 하므로 이름은 처음에 정하고 바꾸지 않는다.
-4. `~/.claude/kw-control-tower.sync.log` 에서 11단계의 출력을 본다.
