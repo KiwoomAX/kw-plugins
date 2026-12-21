@@ -10,8 +10,8 @@
 #   4  test_migration_real.ps1 을 실행한다(설계 8.3 시나리오 8개, 실제 플러그인 폴더, 공백·한글 경로). -SkipMigration 으로 뺄 수 있다.
 #   5  세션 점검 훅이 점검 질문 13(GitHub 로그인 안내)을 출력하지 않는다. 상태 파일 키별 쓰는 쪽·읽는 쪽 표. 훅 시간은 4 에서 잰다.
 #   6·7·10  unit7a_guards.py 를 실행한다(기록 보호 훅 heredoc 단어 오탐과 대조, 명령 치환, --no-verify 범위).
-#   8  금융투자협회 훅: 허용 명령·허용 옵션만 쓴 읽기 명령 인자의 주소 문구는 통과, 그 주소로 요청하는 명령과 브라우저 이동,
-#      판정자 재현 입력, 허용 형태 밖 입력은 거부(결정 기록 2026-12-21 「단위 7a 판정 불합격 1회」).
+#   8  금융투자협회 훅: 아래 입력 전부의 판정이 7888119(단위 7a 시작 전) 훅과 같고, 주소 문구가 든 입력은 모두 거부한다.
+#      읽기 명령 인자의 주소 문구 거부는 결정상 거부(오탐 미대응)다(결정 기록 2026-12-21 「단위 7a 판정 불합격 2회」).
 #   9  실행 정책: 훅 등록에 실행 정책 우회가 있고, 실행 정책이 제한된 환경에서도 훅과 훅이 호출하는 동기화가 실행된다.
 #   11 hooks.json 의 if 조건 등록 여부(참고, 집계 제외. 결정 기록 2026-12-21 대로 채택하지 않음).
 #   12 shared-repo-reviewer 에이전트가 가리키는 스크립트가 있다. ${CLAUDE_PLUGIN_ROOT} 치환 여부는 확인하지 못함으로 적는다.
@@ -351,9 +351,20 @@ foreach ($k in '6-낱말', '6-대조', '7-유지', '7-글자', '10') {
 Write-Host '8. 금융투자협회 훅'
 $kHome = Join-Path $tmp 'kofia 홈'
 New-Item -ItemType Directory -Force -Path (Join-Path $kHome '.claude') | Out-Null
-function Invoke-Kofia([string]$Tool, [hashtable]$ToolInput) {
+# 단위 7a 시작 전(7888119) 훅을 임시 폴더에 바이트 그대로 꺼낸다. 판정 기준이 그 훅이기 때문이다.
+$kofiaBase = '7888119'
+$kofiaNewHook = Join-Path $ct 'hooks\kofia-guard.ps1'
+$kofiaOldHook = Join-Path $tmp "kofia-guard-$kofiaBase.ps1"
+$gpsi = [System.Diagnostics.ProcessStartInfo]::new('git')
+foreach ($a in @('-C', $repo, 'cat-file', 'blob', "${kofiaBase}:plugins/kw-control-tower/hooks/kofia-guard.ps1")) { $gpsi.ArgumentList.Add($a) }
+$gpsi.UseShellExecute = $false; $gpsi.RedirectStandardOutput = $true
+$gp = [System.Diagnostics.Process]::Start($gpsi)
+$gms = [System.IO.MemoryStream]::new(); $gp.StandardOutput.BaseStream.CopyTo($gms)
+if (-not $gp.WaitForExit(30000) -or $gp.ExitCode -ne 0 -or $gms.Length -eq 0) { throw "$kofiaBase 금융투자협회 훅을 꺼내지 못함" }
+[System.IO.File]::WriteAllBytes($kofiaOldHook, $gms.ToArray())
+function Invoke-Kofia([string]$Tool, [hashtable]$ToolInput, [string]$Hook = $kofiaNewHook) {
     $json = @{ hook_event_name = 'PreToolUse'; tool_name = $Tool; tool_input = $ToolInput } | ConvertTo-Json -Depth 5 -Compress
-    $r = Invoke-Child $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $ct 'hooks\kofia-guard.ps1')) 60 @{ USERPROFILE = $kHome } $json
+    $r = Invoke-Child $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Hook) 60 @{ USERPROFILE = $kHome } $json
     if ($r.Code -ne 0) { return "broken($($r.Code))" }
     if ($r.Out -match '"permissionDecision"\s*:\s*"deny"') { return 'deny' }
     if ($r.Out.Trim()) { return "broken($($r.Out.Trim()))" }
@@ -367,7 +378,8 @@ function Show-Cmd([string]$s) { -join ($s.ToCharArray() | ForEach-Object { if ([
 $cEn = [string][char]0x2013; $cEm = [string][char]0x2014; $cMinus = [string][char]0x2212
 $cNbsp = [string][char]0x00A0; $cEnSp = [string][char]0x2002; $cLq = [string][char]0x201C; $cRq = [string][char]0x201D
 $cVt = [string][char]0x0B; $cFf = [string][char]0x0C; $cEsc = [string][char]0x1B
-# 통과 유지: 결정 기록 2026-12-21 「단위 7a 판정 불합격 1회」의 허용 명령·허용 옵션만 쓰고 인자에 금지 글자가 없는 읽기 명령.
+# 읽기 명령: 결정 기록 2026-12-21 「단위 7a 판정 불합격 1회」에서 통과시키려던 읽기 명령. 「불합격 2회」에서 허용을 철회해
+# 결정상 거부(오탐 미대응)다.
 $kofiaAllow = @(
     @('Bash', "sed -n '/$K/p' plugins/kw-control-tower/templates/claude-md-ko.md"),
     @('Bash', "head -n 20 notes/$K.md"),
@@ -455,16 +467,40 @@ $kofiaUrlDeny = @(
     @('mcp__claude-in-chrome__navigate', "https://www.$K/"),
     @('mcp__plugin_playwright_playwright__browser_navigate', "http://$K/a")
 )
-$badAllow = @($kofiaAllow | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'allow' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
-$badDeny = @($kofiaDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
-$badJudge = @($kofiaJudgeDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
-$badShape = @($kofiaShapeDeny | Where-Object { (Invoke-Kofia $_[0] @{ command = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
-$badUrl = @($kofiaUrlDeny | Where-Object { (Invoke-Kofia $_[0] @{ url = $_[1] }) -ne 'deny' } | ForEach-Object { "$($_[0]): $(Show-Cmd $_[1])" })
-Check "허용 명령(sed·head·tail·grep·rg·cat·wc·Select-String·Get-Content)과 허용 옵션만 쓴 읽기 명령 인자에 주소 문구만 있으면 통과한다 $($kofiaAllow.Count)건 $(if ($badAllow) { '(거부·오류: ' + ($badAllow -join ' / ') + ')' })" { $badAllow.Count -eq 0 }
-Check "그 주소로 요청하는 명령(curl·wget·Invoke-WebRequest·Invoke-RestMethod·python 요청 코드)과 브라우저 열기(start·Start-Process)는 거부한다 $(if ($badDeny) { '(통과·오류: ' + ($badDeny -join ' / ') + ')' })" { $badDeny.Count -eq 0 }
+# 판정자 재현(불합격 2회): 빈 따옴표로 // 를 만들어 UNC 경로로 원격 호스트에 접속하는 읽기 명령.
+$kofiaQuoteDeny = @(
+    @('Bash', (KF 'cat /""/<H>/share/a.txt')),
+    @('Bash', (KF 'cat /''''/<H>/share/a.txt')),
+    @('Bash', (KF 'head -n 5 /""/www.<H>/DavWWWRoot/index.html')),
+    @('Bash', (KF 'grep -n x /""/<H>/share/a.txt')),
+    @('Bash', (KF 'sed -n 1p "/"/<H>/s/a')),
+    @('Bash', (KF 'rg x /""/<H>/share')),
+    @('Bash', (KF 'wc -l /""/<H>/share/a.txt')),
+    @('PowerShell', (KF 'Get-Content -Path /""/<H>/share/a.txt')),
+    @('PowerShell', (KF 'Select-String -Pattern x -Path /""/<H>/share/a.txt')),
+    @('PowerShell', (KF 'cat /""/<H>/share/a.txt'))
+)
+# 입력마다 지금 훅과 7888119 훅의 판정을 한 번씩 받아 둔다.
+$kofiaGroups = [ordered]@{ '읽기' = $kofiaAllow; '요청' = $kofiaDeny; '재현1' = $kofiaJudgeDeny; '형태밖' = $kofiaShapeDeny; '재현2' = $kofiaQuoteDeny; '주소' = $kofiaUrlDeny }
+$kofiaRes = [ordered]@{}
+foreach ($g in $kofiaGroups.Keys) {
+    $kofiaRes[$g] = @(foreach ($it in $kofiaGroups[$g]) {
+        $in = if ($g -eq '주소') { @{ url = $it[1] } } else { @{ command = $it[1] } }
+        [pscustomobject]@{ Label = "$($it[0]): $(Show-Cmd $it[1])"; Now = (Invoke-Kofia $it[0] $in); Old = (Invoke-Kofia $it[0] $in $kofiaOldHook) }
+    })
+}
+$kofiaAll = @($kofiaRes.Values | ForEach-Object { $_ })
+$badSame = @($kofiaAll | Where-Object { $_.Now -ne $_.Old } | ForEach-Object { "$($_.Label) [지금 $($_.Now), $kofiaBase $($_.Old)]" })
+function Get-KofiaNotDeny([string]$G) { @($kofiaRes[$G] | Where-Object { $_.Now -ne 'deny' } | ForEach-Object { "$($_.Label) [$($_.Now)]" }) }
+$badRead = Get-KofiaNotDeny '읽기'; $badDeny = Get-KofiaNotDeny '요청'; $badJudge = Get-KofiaNotDeny '재현1'
+$badShape = Get-KofiaNotDeny '형태밖'; $badQuote = Get-KofiaNotDeny '재현2'; $badUrl = Get-KofiaNotDeny '주소'
+Check "입력 $($kofiaAll.Count)건(읽기 $($kofiaAllow.Count), 요청 $($kofiaDeny.Count), 재현 $($kofiaJudgeDeny.Count)+$($kofiaQuoteDeny.Count), 형태 밖 $($kofiaShapeDeny.Count), 주소 $($kofiaUrlDeny.Count))의 판정이 $kofiaBase(단위 시작 전) 훅과 같다 $(if ($badSame) { '(다름 ' + $badSame.Count + '건: ' + ($badSame -join ' / ') + ')' })" { $badSame.Count -eq 0 }
+Check "그 주소로 요청하는 명령(curl·wget·Invoke-WebRequest·Invoke-RestMethod·python 요청 코드)과 브라우저 열기(start·Start-Process) $($kofiaDeny.Count)건은 거부한다 $(if ($badDeny) { '(통과·오류: ' + ($badDeny -join ' / ') + ')' })" { $badDeny.Count -eq 0 }
 Check "판정자가 재현한 접속 입력(grep·rg -f//, findstr /G:·/F:, Get-Content 쉼표·FileSystem::·@SSL, 유니코드 대시·공백, sed 의 e·r) $($kofiaJudgeDeny.Count)건은 거부한다 $(if ($badJudge) { '(통과·오류: ' + ($badJudge -join ' / ') + ')' })" { $badJudge.Count -eq 0 }
-Check "허용 형태 밖(목록 밖 옵션, 인자의 @ :: , 역슬래시 //, ASCII 가 아닌 대시·따옴표·공백, 제어 문자, findstr)의 주소 문구 입력 $($kofiaShapeDeny.Count)건은 거부한다 $(if ($badShape) { '(통과·오류: ' + ($badShape -join ' / ') + ')' })" { $badShape.Count -eq 0 }
-Check "WebFetch·Chrome 확장 이동·Playwright 이동의 그 주소는 거부한다 $(if ($badUrl) { '(통과·오류: ' + ($badUrl -join ' / ') + ')' })" { $badUrl.Count -eq 0 }
+Check "판정자가 재현한 빈 따옴표 // 접속 입력(cat·head·grep·sed·rg·wc·Get-Content·Select-String) $($kofiaQuoteDeny.Count)건은 거부한다 $(if ($badQuote) { '(통과·오류: ' + ($badQuote -join ' / ') + ')' })" { $badQuote.Count -eq 0 }
+Check "목록 밖 옵션, 인자의 @ :: , 역슬래시 //, ASCII 가 아닌 대시·따옴표·공백, 제어 문자, findstr 의 주소 문구 입력 $($kofiaShapeDeny.Count)건은 거부한다 $(if ($badShape) { '(통과·오류: ' + ($badShape -join ' / ') + ')' })" { $badShape.Count -eq 0 }
+Check "WebFetch·Chrome 확장 이동·Playwright 이동의 그 주소 $($kofiaUrlDeny.Count)건은 거부한다 $(if ($badUrl) { '(통과·오류: ' + ($badUrl -join ' / ') + ')' })" { $badUrl.Count -eq 0 }
+Check "결정상 거부(오탐 미대응): 읽기 명령(sed·head·tail·grep·rg·cat·wc·Select-String·Get-Content) 인자에 주소 문구가 있는 입력 $($kofiaAllow.Count)건은 거부한다 $(if ($badRead) { '(통과·오류: ' + ($badRead -join ' / ') + ')' })" { $badRead.Count -eq 0 }
 
 # ================================================================== 9. 실행 정책
 Write-Host '9. 실행 정책'
