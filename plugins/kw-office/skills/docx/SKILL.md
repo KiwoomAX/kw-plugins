@@ -14,7 +14,7 @@ description: 워드 문서(.docx)를 만들거나 읽을 때 document-skills:doc
 ## 이 PC에서는 python-docx 로 만들고 markitdown 으로 읽는다
 
 공식 `document-skills:docx` 는 만들 때 npm `docx` 를, 읽을 때 `pandoc` 을 쓰라고 한다.
-**이 PC에는 둘 다 없다.** kw-control-tower 가 깔아 주는 것은 `python-docx` 와 `markitdown` 이므로
+**이 PC에는 둘 다 없다.** kw-control-tower 가 설치해 주는 것은 `python-docx` 와 `markitdown` 이므로
 그 둘을 쓴다.
 
 ```python
@@ -36,7 +36,7 @@ LibreOffice(`soffice.py`·`accept_changes.py`)로 하는 단계는 **이 PC 에�
 |---|---|
 | 결과를 PDF 로 바꿔 확인 | 아래 예제의 `ExportAsFixedFormat` |
 | 변경 추적 받아들이기 | 아래 예제의 `Revisions.AcceptAll()` 뒤 새 이름으로 저장 |
-| `.doc` 를 `.docx` 로 변환 | `hwp` 의 「구형 워드·PPT를 넘겨받았을 때」(사용자가 워드로 열어 다른 이름으로 저장) |
+| `.doc` 를 `.docx` 로 변환 | `hwp` 의 「구형 워드·PPT를 받았을 때」(사용자가 워드로 열어 다른 이름으로 저장) |
 
 ```powershell
 # 워드가 떠 있으면 실행하지 않는다. 아래 Quit 이 열어 둔 문서까지 닫는다.
@@ -69,4 +69,4 @@ try {
 
 **다만 그것이 실제로 어떻게 보이는지는 아직 재지 않았다.** 이 문서를 쓴 PC에 워드가 없어
 만든 문서를 열어 견줄 수 없었다. 워드가 있는 PC에서 한글이 든 문서를 만들어 열고, 슬롯을
-채운 것과 안 채운 것을 나란히 놓고 본 뒤에 규칙을 적는다. 그 전에는 짐작으로 적지 않는다.
+채운 것과 채우지 않은 것을 나란히 놓고 본 뒤에 규칙을 적는다. 그 전에는 짐작으로 적지 않는다.

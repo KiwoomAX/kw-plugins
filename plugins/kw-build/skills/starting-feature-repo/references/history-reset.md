@@ -8,7 +8,7 @@
   python "<스크립트 폴더>/scan_history.py" --repo "<폴더>"
   ```
 
-  `status` 가 `clean` 이면 기록을 그대로 둔다. `hits` 나 `timeout` 이면 개발자에게 묻지 않고 아래를 실행한다. 예전 기록은 이 PC 의 `local-history` 에 남고 GitHub 에는 올라가지 않는다. `local-history` 는 지우지 않는다.
+  `status` 가 `clean` 이면 기록을 그대로 둔다. `hits` 나 `timeout` 이면 개발자에게 묻지 않고 아래를 실행한다. 예전 기록은 이 PC 의 `local-history` 에 남고 GitHub 에는 올라가지 않는다. `local-history` 는 삭제하지 않는다.
 
   ```
   python "<스크립트 폴더>/reset_history.py" --repo "<폴더>"

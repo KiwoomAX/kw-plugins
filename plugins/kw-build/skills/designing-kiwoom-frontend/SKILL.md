@@ -22,12 +22,12 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 대시보드에 붙일 화면은 사이드바와 상태바와 자체 머리글을 만들지 않는다. 내용만 그린다.
 - `body` · `h1` · `table` 같은 태그 이름 규칙을 전역 CSS 에 적지 않는다. 대시보드에 붙이면 셸 모양까지 바뀐다.
 - 레이아웃 폭을 고정 px 로 묶지 않는다. 알림 서랍과 사이드바 접힘으로 내용 구획 폭이 바뀐다.
-- 화면에서 부르는 API 는 `/api/<기능 이름>` 아래에 둔다.
+- 화면에서 호출하는 API 는 `/api/<기능 이름>` 아래에 둔다.
 
 말하는 법:
 
 - 권장 규칙을 바꾸겠다는 말이 나오면 선택 도구(AskUserQuestion)로 묻는다. 선택지는 ① 사람이 말한 지침대로 ② 기본
-  디자인(designing-kiwoom-frontend, 권장) ③ 직접 입력이다. 선택지에 "권장" 이 적혀 있어야 강제가 아님이 바로 보인다. "안 됩니다" 라고
+  디자인(designing-kiwoom-frontend, 권장) ③ 직접 입력이다. 선택지에 "권장" 이 적혀 있어야 강제가 아님이 바로 보인다. "할 수 없습니다" 라고
   말하지 않는다. 사람이 고른 대로 만들고, 같은 대화에서 같은 내용은 다시 묻지 않는다.
 - 핵심 규칙을 바꾸겠다는 말이 나오면 "핵심 규칙입니다. 그래도 바꿀까요?" 라고 묻는다. 무엇이 깨지는지 한 줄과 대안을
   함께 보인다.
@@ -46,7 +46,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 
 - 이 템플릿은 실제 셸 코드로 사이드바 · 상태바 · 알림 서랍을 그리고, 내용 구획만 비워 둔다.
 - 고쳐도 되는 곳은 「목업 스타일」 과 「목업 내용」 표시 구간뿐이다. `mockup-config` JSON 에 조직 이름과 메뉴를
-  적고, `<template data-path="…">` 하나에 화면 하나를 적는다. 적는 법은 파일 안 주석에 있다.
+  적고, `<template data-path="…">` 하나에 화면 하나를 적는다. 적는 법은 파일 안의 주석에 있다.
 - 목업 스타일은 토큰 변수(`var(--bg-surface)` · `var(--text-secondary)` · `var(--border-light)` ·
   `var(--radius-md)` · `var(--accent)` 등)로 적고 선택자는 `.content` 아래로 묶는다. 목업은 Tailwind 를
   빌드하지 않으므로 Tailwind 클래스는 듣지 않는다.
@@ -76,7 +76,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
   대시보드는 셸이 한다.
 - 내용 정렬은 화면마다 자유롭게 정한다. 제안값은 중앙 정렬(`mx-auto` · `margin: 0 auto`)이다. 폭 상한은 기능마다 정한다.
   대시보드에 붙이면 셸이 내용 폭을 정한다.
-- 화면에서 부르는 API 는 `/api/<기능 이름>` 아래에 둔다. 대시보드에 붙일 때 주소를 바꾸지 않아도 된다.
+- 화면에서 호출하는 API 는 `/api/<기능 이름>` 아래에 둔다. 대시보드에 붙일 때 주소를 바꾸지 않아도 된다.
 - 화면 컴포넌트에서 `fetch` 를 직접 호출하지 않는다. 데이터 호출은 별도 파일에 두고, 화면은 값과 상태를 props 로
   받는다. 대시보드에 붙이거나 디자인을 바꿀 때 데이터 호출 코드를 그대로 쓸 수 있다.
 - 대시보드에 붙이기 전에 그 대시보드에서 한 번 실행해 본다. 대시보드는 알림 서랍을 열면 내용 폭이 306px 좁아진다.
@@ -102,7 +102,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 
 - 색은 먼저 기본값을 쓴다. 차트 1순위가 남색이고 2순위가 청록이며 상승이 빨강이다. 어느 색으로 할지 먼저
   묻지 않는다. 기본값으로 모자라면 자기 CSS 파일에 토큰을 정의해 색을 더해도 되고, 색 가짓수만 과하지 않게 둔다.
-- 옛 대시보드가 쓰던 키움 남색과 핑크는 토큰에 `-kiwoom` 이름으로 함께 들어 있다. 키움 색을 쓰고 싶다는 말이
+- 이전 대시보드가 쓰던 키움 남색과 핑크는 토큰에 `-kiwoom` 이름으로 함께 들어 있다. 키움 색을 쓰고 싶다는 말이
   나오면 토큰 파일을 고치지 말고, 자기 CSS 파일에 아래 토막을 적어 이름 5개를 되가리킨다. 그러면 화면 코드는
   `chart-1` · `rise` 를 그대로 쓰면서 색만 바뀐다. 바뀌는 토큰은 차트 1·2순위와 상승색까지 5개뿐이다. 한 화면
   안에서 색감 2가지를 섞지 않는다.
@@ -150,7 +150,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 화면 폭으로 넓게 보이는 안내문(저장 실패 · 확인 요청 등)에는 면과 테두리와 밑줄을 쓰지 않는다. 반드시 처리해야 하는 안내(저장 실패 · 마감 · 권한 문제 등)는 `--bad` 색 아이콘과 `status-bad` 글자로, 알아 두면 좋은 안내(확인 요청 · 주의 등)는 `--warn` 색 아이콘과 `status-warn-text` 글자로 적는다. 아이콘은 lucide 경고 아이콘을 쓰고, 글자는 굵게, 폭은 글자 길이만큼 둔다.
 - `status-warn-text` 는 흰 면 대비가 약 3.1 이라 굵은 안내문 글자에만 쓴다. 본문 크기의 보통 굵기 글자에는 쓰지 않는다.
 - 링크는 `text-link` 색에 밑줄(`underline underline-offset-3`)을 둔다. 링크 색이 하락색 `fall` 과 같아서, 밑줄이 없으면 링크 걸린 숫자가 하락값처럼 보인다. 진행과 완료는 보통 굵기에 면 없이 글자만 둔다.
-- 색은 과하지 않게 쓴다. 한 화면에 색감은 2가지를 권장하고, 화면에 필요하면 3가지를 넘겨도 된다. 차트 안의
+- 색은 과하지 않게 쓴다. 한 화면에 색감은 2가지를 권장하고, 화면에 필요하면 3가지보다 많이 써도 된다. 차트 안의
   계열은 이 셈에서 빼고 아래 차트 규칙으로 센다.
 - 차트 계열은 먼저 강조색 하나의 진하기 단계(`chart-1` · `chart-shade-2` · `chart-shade-3`)로 나눈다. 선이
   겹치거나 계열이 넷 이상이라 진하기로 구분되지 않을 때만 `chart-1`~`chart-4` 를 순서대로 쓴다. 4개를 넘으면
@@ -180,7 +180,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - `#333` 이나 `red-500` 같은 값을 직접 쓰지 않는다. 새 색이 필요하면 자기 CSS 파일에 토큰을 정의한다. 낮
   (`:root`), OS 설정의 밤(`@media (prefers-color-scheme: dark)` 안의 `:root:not([data-theme="light"])`),
   사용자가 고른 밤(`:root[data-theme="dark"]`) 3곳에 모두 적는다. 그다음 `@theme inline` 에
-  `--color-<이름>` 으로 이름을 붙인다. 마지막으로 그 파일을 불러온다. 대시보드는 `src/frontend/src/index.css` 에
+  `--color-<이름>` 으로 이름을 붙인다. 마지막으로 그 파일을 가져온다. 대시보드는 `src/frontend/src/index.css` 에
   `@import` 하고, 일반 기능은 Tailwind 를 불러오는 CSS 파일에서 `@import` 한다. 불러오지 않으면 Tailwind 가
   새 이름의 클래스를 만들지 않는다. 위의 키움 색 되가리키기 토막도 같은 방법으로 불러온다.
 
@@ -213,7 +213,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 관련 요소끼리는 간격을 좁게, 다른 묶음과는 넓게 둔다. 제목 위 여백은 아래 여백의 두 배 이상으로 둔다.
 - 상자 안을 나눌 때는 내용에 맞는 방법을 먼저 쓴다. 같은 묶음은 좁은 간격(8px), 다른 묶음은 소제목과 넓은
   간격(24px), 성격이 다른 구역은 1px 구분선, 남이 적은 글이나 참고 글은 테두리 없는 옅은 면, 따로 누르거나
-  지우는 항목은 상자로 나눈다. 카드 안 카드를 금지하지는 않는다. 화면 전체를 나눌 때도 여백, 1px 구분선, 옅은
+  삭제하는 항목은 상자로 나눈다. 카드 속 카드를 금지하지는 않는다. 화면 전체를 나눌 때도 여백, 1px 구분선, 옅은
   면, 카드 순으로 필요한 만큼만 쓴다.
 - 면 색이나 테두리가 있는 상자는 글자와 경계 사이에 좌우 8px, 위아래 4px 이상을 둔다.
 - 카드 사이 간격은 가로와 세로를 한 값으로 맞춘다. 제목부터 마지막 행까지 왼쪽 끝과 오른쪽 끝을 맞추고, 같은
@@ -233,7 +233,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 
 단추 · 입력칸 · 카드 · 대화상자 · 불러오는 중 표시는 새로 만들지 않고 공용 컴포넌트 `Button` · `Input` · `Card` · `Modal` · `Skeleton` · `Loading` 을 쓴다. 이 페이지 전용 단추를 만들지 않는다. 단추, 카드, 링크는 화면 전체에서 한 가지 모양으로 맞춘다.
 
-- 대시보드는 `src/frontend/src/shell/ui` 에서 불러온다. 셸 파일이므로 고치지 않는다.
+- 대시보드는 `src/frontend/src/shell/ui` 에서 가져온다. 셸 파일이므로 고치지 않는다.
 - 일반 기능은 [templates/components/index.ts](templates/components/index.ts) 가 있는 `templates/components` 폴더를 `src/components/ui` 로 복사해 쓴다. 대시보드에 붙일 때 불러오는 주소를 `shell/ui` 로 바꾼다.
 - 변형은 `variant`(`primary` · `outline` · `ghost`) 와 `size`(`md` · `sm`) 로 정한다. `primary` 는 상대에게 바로 나가는 동작에만 쓴다.
 - 목업에서는 같은 모양의 클래스(`kw-btn kw-btn--outline kw-btn--md` · `kw-input` · `kw-card` · `kw-skeleton`)를 쓴다.
@@ -244,7 +244,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 글자 기호나 이모지를 아이콘 대신 쓰지 않는다. 증감의 ▲▼ 는 예외다.
 - 크기는 카드 머리 14 · 글자 옆 표시 12~13 · 증감 화살표 10 이다.
 - 획 두께는 1.7 이다. 대시보드에서는 아이콘에 `className="ic"` 를 붙이면 셸 CSS 가 정하고, 일반 기능에서는
-  `strokeWidth={1.7}` 을 넘긴다.
+  `strokeWidth={1.7}` 을 준다.
 
 ## 잘리는 글
 
@@ -265,7 +265,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 |---|---|
 | 불러오는 중 | 실제 레이아웃 모양대로 움직이지 않는 회색 막대(`Skeleton`)를 값 자리의 실제 크기로 두고, 무엇을 불러오는지 적는다(`Loading`, 예: "목록을 불러오는 중입니다"). 비워 두면 화면이 흔들린다 |
 | 값이 없음 | 같은 구획에 「아직 값이 없습니다」를 보조 글자색 13px 로 적는다. 처음 쓰는 때, 검색 결과 없음, 필터 결과 없음을 구분해 이유와 다음에 할 동작을 적는다 |
-| 불러오지 못함 | 그 구획 안에 「색」의 넓은 안내문 중 반드시 처리해야 하는 안내 모양으로 적는다. 무엇을 못 불러왔는지와 마지막으로 불러온 시각을 적고, 다시 받을 수 있으면 다시 시도 단추를 둔다 |
+| 불러오지 못함 | 그 구획 안에 「색」의 넓은 안내문 중 반드시 처리해야 하는 안내 모양으로 적는다. 무엇을 불러오지 못했는지와 마지막으로 불러온 시각을 적고, 다시 받을 수 있으면 다시 시도 단추를 둔다 |
 | 권한이 없음 | 보조 글자색으로 적고 누구에게 물어야 하는지 함께 적는다 |
 
 - 안내와 오류 문구는 짧고 간결하게 쓴다. 화면이나 단추에 이미 보이는 내용을 문구로 다시 설명하지 않는다.
@@ -285,7 +285,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
   좁아지고, 사이드바를 접으면 180px 넓어진다. 그리드 비율과 `minmax` 로 폭을 나눈다. 너무 넓어지지 않게
   `max-w-*` 로 상한을 두는 것은 괜찮다.
 - 내용 정렬은 화면마다 자유롭게 정하고, 사람에게 이유를 확인하지 않는다. 제안값은 중앙 정렬이다. 대시보드는
-  셸이 내용 구획을 제안값인 중앙에 두고, 페이지가 `DashboardLayout` 에 `contentAlign="left"` 나 `"right"` 를 넘겨
+  셸이 내용 구획을 제안값인 중앙에 두고, 페이지가 `DashboardLayout` 에 `contentAlign="left"` 나 `"right"` 를 전달해
   위치를 바꾼다. 목업은 `<template data-align="left" …>` 처럼 적는다. 구획 안쪽 내용의 정렬도 페이지가 자유롭게 정한다.
 - 모서리는 4~8px 한 계열로 쓴다. 단추와 입력칸은 `rounded-sm`(4px), 카드와 오른쪽 상세 패널은 `rounded-md`(8px)
   다. 토큰 값으로 풀린다. Tailwind 를 빌드하지 않는 HTML 에서는 `var(--radius-sm)` · `var(--radius-md)` 처럼
@@ -381,7 +381,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 .영역 { scrollbar-color: var(--border-medium) var(--영역-배경) }
 ```
 
-- `var(--영역-배경)` 은 그 영역이 깔고 앉는 면의 토큰으로 바꾼다.
+- `var(--영역-배경)` 은 그 영역이 놓인 면의 토큰으로 바꾼다.
 - thumb 색은 `--border-medium` 을 기본으로 쓴다. 토큰이 낮밤에 따라 바뀌므로 밤 모드 분기가 필요 없다.
 - 대시보드는 셸이 페이지 스크롤바(`--bg-app`)와 사이드바 스크롤바(`--bg-rail`)를 처리한다.
   내용 구획 안의 스크롤 영역만 위 패턴으로 맞춘다.
@@ -421,7 +421,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 열이 5개 이하인 표는 넓은 화면 전체로 늘리지 않고 표를 놓을 칸의 폭을 좁힌다.
 - 표 머리를 눌러 정렬할 수 있게 한다.
 - 이름이나 제목 열에 표 폭의 1/3~1/2 을 주고, 이 열이 먼저 잘리지 않게 한다.
-- 긴 목록은 표 위에 총건수를 적고 스크롤해도 머리 줄이 보이게 고정한다. 페이지를 넘기는 목록은 지금 보는
+- 긴 목록은 표 위에 총건수를 적고 스크롤해도 머리 줄이 보이게 고정한다. 페이지를 나눠 보여 주는 목록은 지금 보는
   범위(1-50 / 1,284)를 적는다.
 - 합계와 증감은 화면에 보이는 행에서 계산한다. 두 곳에 나오는 같은 값은 변수 하나에서 가져온다.
 - 필터, 탭, 페이지 상태는 주소(URL)에 저장해 새로고침하거나 링크를 공유해도 유지한다.
@@ -472,7 +472,7 @@ description: Use when drawing any Kiwoom in-house web screen or its mockup (a �
 - 입력칸 테두리 두께는 상태가 바뀌어도 그대로 두고 색으로만 상태를 나타낸다. 옆 단추와 높이를 맞춘다.
 - 누르는 영역은 보이는 크기가 작아도 24×24px 이상으로 둔다.
 - 한 화면에서는 자동 저장과 저장 단추 중 하나만 쓴다. 되돌릴 수 없는 삭제는 맨 아래 별도 구획에 두고, 무엇이
-  지워지는지와 대상 이름을 적는다.
+  삭제되는지와 대상 이름을 적는다.
 - 되돌릴 수 있는 동작은 바로 실행하고 5~10초 동안 실행 취소 단추를 보인다. 확인 창은 되돌릴 수 없는 동작에만
   두고, 확인 창에 지울 대상의 이름을 적는다.
 - 결과가 화면에 바로 보이면 성공 알림(토스트)을 띄우지 않는다. 오류 알림에는 다시 시도 단추를 두고 저절로

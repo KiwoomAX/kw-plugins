@@ -1,6 +1,6 @@
 """저장 흐름 가드. 기능 코드 저장소와 공유 대시보드의 저장 흐름을 지키는 규칙을 터미널 명령을 실행하기 전에 판정한다.
 
-PreToolUse(Bash·PowerShell) 입력을 표준 입력으로 받는다. 판정 코드는 b96e54f 의 kw-github hooks/git_guard.py 를 옮겼고,
+PreToolUse(Bash·PowerShell) 입력을 표준 입력으로 받는다. 판정 코드는 b96e54f 의 이전 git 가드(hooks/git_guard.py)를 옮겼고,
 동작도 같다(설계 2026-12-16-rebuild-design.md 5.4). 그 가운데 기록 보호 훅(kw-control-tower 의 hooks/history-guard.py,
 설계 5.1 표의 6줄)으로 옮긴 규칙은 이 가드가 판정하지 않는다. 이 가드가 맡는 규칙은 다음과 같다.
 
@@ -56,14 +56,14 @@ GRAPHQL_FILE_REASON = "파일에서 읽은 GitHub 요청 내용은 확인할 수
 ESCAPE_REASON = ("역슬래시(\\)나 백틱(`)이 든 push(업로드)와 검토 요청 병합·닫기 명령은 터미널이 어떻게 읽을지 확인할 수 없어 "
                  "차단됩니다. 역슬래시와 백틱 없이 다시 실행해 주세요. 띄어쓰기나 따옴표가 든 옵션 값은 작은따옴표로 감쌉니다. "
                  "예: git push -o 'ci skip' origin <branch>")
-# 고친 명령이 있으면 이 문구 뒤에 고친 명령 전체를 붙여 거부한다(Task 1 결론 방식 B). 클로드가 이 명령으로 다시 실행한다.
+# 고친 명령이 있으면 이 문구 뒤에 고친 명령 전체를 붙여 거부한다(2026-12-15 설계 「고쳐서 실행하기」 방식). 클로드가 이 명령으로 다시 실행한다.
 REWRITTEN_REASON = "이 명령은 다음처럼 고쳐 실행해야 합니다. 다시 실행해 주세요: "
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 PR_MERGE_REASON = "이 코드 저장소의 검토 요청 병합은 saving-work 의 pr-merge 로 합니다."
 MERGE_TARGET_REASON = ("병합할 코드 저장소를 이 폴더에서 판정할 수 없습니다. "
                        "그 코드 저장소 폴더에서 gh pr merge <번호> 로 병합해 주세요.")
 HOOKS_PATH_REASON = "git 검사 폴더(core.hooksPath)를 바꾸는 명령은 차단됩니다."
-REF_API_REASON = "GitHub 의 branch·태그를 API 로 만들거나 바꾸는 요청은 차단됩니다. branch 는 git push 로 올려 주세요."
+REF_API_REASON = "GitHub 의 branch·태그를 API 로 만들거나 바꾸는 요청은 차단됩니다. branch 는 `git push` 로 push(업로드)해 주세요."
 REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설정 변경은 차단됩니다. AX팀에 문의해 주세요."
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete refs/heads/<branch>` 로 branch 이름을 적어 지워 주세요.")
@@ -176,13 +176,13 @@ def _blank_comments(command):
     return "".join(chars)
 
 
-# Bash 도구 입력인가. main 이 훅 입력의 tool_name 으로 정한다. heredoc 본문은 Bash 도구 입력에서만 비운다(결정 기록
-# 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」). PowerShell 도구 입력이나 tool_name 이 없는 입력은 비우지 않는다.
+# Bash 도구 입력인가. main 이 훅 입력의 tool_name 으로 정한다. heredoc 본문은 Bash 도구 입력에서만 비운다(2026-12-17
+# 결정). PowerShell 도구 입력이나 tool_name 이 없는 입력은 비우지 않는다.
 _BASH_INPUT = [False]
 
 # 본문을 비우는 heredoc 의 여는 줄에 들어가면 안 되는 글자다. 파이프·명령 나누기·백그라운드 실행·묶음·명령 치환·프로세스
-# 치환($(·<(·>( 는 괄호로 잡는다)·역슬래시·백틱이 있으면 본문이 셸에 넘어갈 수 있다(결정 기록 2026-12-16 「단위 6a 판정
-# 불합격 2회 처리」).
+# 치환($(·<(·>( 는 괄호로 잡는다)·역슬래시·백틱이 있으면 본문이 셸에 넘어갈 수 있다(2026-12-16
+# 결정).
 HEREDOC_LINE_FORBIDDEN = set("|&;{}()`\\")
 HEREDOC_OPS = ("<<<", "<<-", "<<", ">>", ">")
 HEREDOC_OPEN = ("<<", "<<-")
@@ -275,7 +275,7 @@ def _heredoc_open(line):
 def _blank_heredocs(command):
     """명령 전체가 본문을 실행하지 않는 한 문장짜리 Bash heredoc 이면 본문과 끝 표시 줄을 같은 길이의 공백으로 바꾼다.
 
-    줄바꿈과 글자 위치는 그대로다. 결정 기록 2026-12-17 「단위 6a 판정 불합격 3회 — 리더 결정」에 따라 본문을 비우는 조건은
+    줄바꿈과 글자 위치는 그대로다. 2026-12-17 결정에 따라 본문을 비우는 조건은
     다음을 모두 만족할 때뿐이다.
     - Bash 도구 입력이다(_BASH_INPUT). PowerShell 도구 입력은 비우지 않는다.
     - 명령 전체가 여는 줄 한 줄, 본문, 끝 표시 줄로만 이루어진다. 앞뒤에 다른 줄이 없다. 맨 끝 줄바꿈 하나는 뒤에 아무 명령도
@@ -283,7 +283,7 @@ def _blank_heredocs(command):
     - 여는 줄 전체가 _heredoc_open 의 형태(cat·tee·git commit -F -)와 정확히 일치한다.
     - 끝 표시가 작은따옴표나 큰따옴표 한 쌍으로 전체를 감싼 HEREDOC_DELIMITER 형태다($'…'·$"…" 는 아님). 터미널은 끝
       표시에 따옴표가 있으면 본문을 글자 그대로 읽는다. 따옴표 없는 끝 표시는 본문의 ${x@P}·$[y] 같은 확장으로 명령이
-      실행될 수 있어 비우지 않는다(결정 기록 2026-12-17 「단위 6a 네 번째 판정 불합격 — 리더 결정」).
+      실행될 수 있어 비우지 않는다(2026-12-17 결정).
       <<- 는 끝 표시 줄 앞의 탭만 뗀다. 끝 표시 줄은 명령의 마지막 줄 하나뿐이다.
     그 밖에는 b96e54f 처럼 명령 전체를 그대로 읽는다. 판정이 모호하면 비우지 않는다.
     """
@@ -500,7 +500,7 @@ def _name_reason(top, remote, name, checks=frozenset({"tag", "fetched"})):
     """이름만 적은 삭제·덮어쓰기 대상의 이유다.
 
     git 은 GitHub 에 그 이름의 branch 가 없으면 같은 이름의 태그를 고른다. PC 에 같은 이름의 태그가 있으면 TAG_REASON,
-    PC 가 받아 온 GitHub 의 branch 가 없으면 대상을 알 수 없어 UNKNOWN_TARGET_REASON 이다(최종 리뷰 지적 1).
+    PC 가 받아 온 GitHub 의 branch 가 없으면 대상을 알 수 없어 UNKNOWN_TARGET_REASON 이다.
     checks 에 든 확인만 한다. refs/heads/<이름> 형태의 대상은 태그를 건드리지 않아 부르는 쪽이 확인을 줄인다.
     """
     if "tag" in checks and _ref_exists(top, f"refs/tags/{name}"):
@@ -1131,7 +1131,7 @@ def _push_fix(args, where):
                                            if not _is_colon_delete(ref)]
     expect = any(value and ":" in value for value in spec.lease)
     # -f·--force·값 없는 lease 는 모든 대상을 덮어쓰고, + 와 lease 값은 그 대상만 덮어쓴다. 덮어쓰지 않던 대상에 lease 를
-    # 붙이면 원래 명령보다 덮어쓰는 범위가 넓어지므로 그대로 둔다(Task 3 리뷰 Important).
+    # 붙이면 원래 명령보다 덮어쓰는 범위가 넓어지므로 그대로 둔다.
     every = spec.force or any(value is None for value in spec.lease)
     named = {value[len("refs/heads/"):] if value.startswith("refs/heads/") else value for value in spec.lease if value}
 
@@ -1502,7 +1502,7 @@ def _rewritten(command, cwd):
     """훅이 낼 거부 이유다. 통과시키면 None 이다.
 
     고친 명령이 있으면 그 명령을 적은 REWRITTEN_REASON, 고칠 방법 안내만 있으면 그 안내(원래 명령이 고칠 수 없는 이유로
-    거부되면 그 이유), 고칠 것이 없으면 judge 의 판정이다. allow·ask 결정과 updatedInput 은 내지 않는다(Task 1 결론 방식 B:
+    거부되면 그 이유), 고칠 것이 없으면 judge 의 판정이다. allow·ask 결정과 updatedInput 은 내지 않는다(2026-12-15 설계 「고쳐서 실행하기」 방식:
     고친 명령은 클로드가 다시 실행해 사용자의 권한 설정을 그대로 거친다).
     """
     fixed, note = rewrite(command, cwd)

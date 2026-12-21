@@ -3,7 +3,8 @@
 실행: python query_link.py <엑셀> --plan table_plan.json --results explain_results.json --table <표 이름> --query-id <번호>
         --response response.json --key <엑셀 열> <응답 열> [--key ...] [--map 엑셀열=응답열[:변환] ...] [--args args.json] [--accept]
         --out-plan table_plan.json --out-registry upsert_excel_registry.json
-response.json 은 searching-winus 로 받은 한 기준일의 응답 행 목록이다. 대기가 풀릴 때만 두 파일을 쓴다.
+response.json 은 한 기준일의 응답 행 목록이다. 인자 이름은 이 스킬의 copies/skills/searching-winus/scripts/fetch_manifest.py
+--detail 로 확인하고, 응답은 templates/backend/winus.py 의 fetch 로 받는다(SKILL.md 8단계). 대기가 풀릴 때만 두 파일을 쓴다.
 열 대응은 스크립트가 찾지 않는다. 대응이 빠진 열이 있으면 엑셀 값과 응답 값 몇 개를 보이므로, Claude 가 보고 대응을 제안한다.
 """
 import argparse

@@ -16,14 +16,14 @@ PreToolUse(Bash·PowerShell) 입력을 표준 입력으로 받는다. 판정하�
 push 규칙과 고쳐 실행하기는 origin 이 KiwoomAX 인 코드 저장소에만 적용한다. 검토 요청의 branch 삭제 옵션, KiwoomAX 코드 저장소
 삭제, 공개 설정 변경, 회사 GitHub 의 branch·태그를 바꾸는 요청은 명령을 실행하는 폴더와 무관하게 판정한다.
 
-명령 해석 코드는 b96e54f 의 git_guard.py 와 push_args.py 를 복사해 옮겼다(계획 2026-12-16 단위 2). 그 파일을 불러오지 않는다.
+명령 해석 코드는 b96e54f 의 git_guard.py 와 push_args.py 를 복사해 옮겼다(2026-12-16 재건축 설계 5.1). 그 파일을 불러오지 않는다.
 판정 방식(설계 2026-12-15 「표기를 통일하고 고쳐서 실행하기」)도 같다.
 
 - git push 인자는 git 이 옵션을 읽는 규칙 그대로 한 번 풀어(_parse_push) 그 결과만 보고 판정한다.
 - 터미널 주석(따옴표 밖에서 단어 첫 글자로 나온 # 부터 그 줄 끝까지)은 지운 읽기와 지우지 않은 읽기로 모두 판정해 하나라도
   거부하면 거부한다.
 - git push 와 gh pr merge·close 조각에 역슬래시나 백틱이 있으면 터미널이 어떻게 읽을지 알 수 없어 고치지 않고 거부한다.
-- 고쳐 실행하기는 원래 명령을 거부하면서 이유에 고친 명령 전체를 적는다(2026-12-15 계획 Task 1 결론 방식 B). 클로드가 그
+- 고쳐 실행하기는 원래 명령을 거부하면서 이유에 고친 명령 전체를 적는다(2026-12-15 설계 「고쳐서 실행하기」 방식). 클로드가 그
   명령으로 다시 실행하므로 다시 실행한 명령도 사용자의 권한 설정을 그대로 거친다. 허용(allow)·확인(ask) 결정과 바꾼 도구
   입력은 내지 않는다. 고친 명령은 다시 판정해 통과할 때만 알린다.
 
@@ -60,7 +60,7 @@ ESCAPE_REASON = ("역슬래시(\\)나 백틱(`)이 든 push(업로드)와 검토
 REWRITTEN_REASON = "이 명령은 다음처럼 고쳐 실행해야 합니다. 다시 실행해 주세요: "
 OTHERS_REASON = "GitHub 의 이 branch 에 다른 사람이 만든 commit 이 있어 덮어쓰지 않습니다. 그 commit 을 합친 뒤 올려 주세요."
 HOOKS_PATH_REASON = "git 검사 폴더(core.hooksPath)를 바꾸는 명령은 차단됩니다."
-REF_API_REASON = "GitHub 의 branch·태그를 API 로 만들거나 바꾸는 요청은 차단됩니다. branch 는 git push 로 올려 주세요."
+REF_API_REASON = "GitHub 의 branch·태그를 API 로 만들거나 바꾸는 요청은 차단됩니다. branch 는 `git push` 로 push(업로드)해 주세요."
 REPO_REASON = "KiwoomAX 코드 저장소 삭제와 코드 저장소 공개 설정 변경은 차단됩니다. AX팀에 문의해 주세요."
 DELETE_BRANCH_REASON = ("검토 요청을 처리할 때 branch 를 함께 지우는 옵션은 차단됩니다. "
                         "처리한 뒤 `git push origin --delete refs/heads/<branch>` 로 branch 이름을 적어 지워 주세요.")
@@ -438,8 +438,8 @@ def _blank_comments(command):
 
 # Bash 도구 입력인가. main 이 훅 입력의 tool_name 으로 정한다. heredoc 본문은 Bash 도구 입력에서만 비운다.
 # PowerShell 도구 입력이나 tool_name 이 없는 입력은 비우지 않는다. 아래 heredoc 처리는 저장 흐름 가드
-# (kw-build 의 save_guard.py)의 _heredoc_open·_blank_heredocs 와 같은 규칙이다(결정 기록 2026-12-17 「단위 6a 판정 불합격
-# 3회 — 리더 결정」·「단위 6a 네 번째 판정 불합격 — 리더 결정」). 두 파일을 함께 고친다.
+# (kw-build 의 save_guard.py)의 _heredoc_open·_blank_heredocs 와 같은 규칙이다(2026-12-17
+# 결정). 두 파일을 함께 고친다.
 _BASH_INPUT = [False]
 
 # 본문을 비우는 heredoc 의 여는 줄에 들어가면 안 되는 글자다. 파이프·명령 나누기·백그라운드 실행·묶음·명령 치환·프로세스

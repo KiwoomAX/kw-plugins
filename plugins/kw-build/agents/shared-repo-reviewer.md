@@ -10,11 +10,11 @@ tools: Read, Grep, Glob, Bash, Edit, Skill
 
 ## 입력
 
-본 대화가 아래 값을 넘긴다.
+본 대화가 아래 값을 전달한다.
 
 - 레포 경로(`<폴더>`)와 기능 이름(`<기능>`).
 - `save_work.py check-boundary` 결과 JSON. 바뀐 배포 설정 목록(`deploy`), 기능 이전이면 기능 폴더 밖에서 허용되지 않은 파일(`outside`), 기능 폴더 밖에서 바뀐 파일(`outside_files`), 올릴 commit 목록이 들어 있다.
-- `save_work.py check-imports` 결과 JSON. 기능 이전이면 넘기지 않는다.
+- `save_work.py check-imports` 결과 JSON. 기능 이전이면 전달하지 않는다.
 - 개발자가 이번에 요청한 일 한 줄.
 - 기능 이전 여부. 기능 이전은 `building-kiwoom-dashboard` 스킬의 기능 이전 절차가 기능 레포를 대시보드로 옮기는 작업이다.
 - 리뷰 branch 여부. 이미 열린 검토 요청을 반영하려고 `pr-review/<번호>` branch 에서 검토할 때다. 이때는 `check-boundary` 결과가 없다.
@@ -23,7 +23,7 @@ tools: Read, Grep, Glob, Bash, Edit, Skill
 
 `git diff origin/main...HEAD` 와 아직 commit 하지 않은 변경을 읽어라. 본 대화가 최신 GitHub main 을 이미 합쳤으므로 이 diff 는 최신 main 에 대한 이번 작업의 변경이다. 다른 기능에 미치는 영향은 최신 main 의 다른 기능 코드를 열어 확인하라.
 
-업무 데이터와 개인정보는 누적 diff 만으로 찾지 못한다. 중간 commit 에서 넣었다가 나중 commit 에서 지운 값은 누적 diff 에 보이지 않지만 올리면 이전 기록에 함께 올라간다. 그래서 `git log -p --no-merges origin/main..HEAD` 로 올리지 않은 commit 마다 바뀐 내용과 commit 설명도 읽어라. 리뷰 branch 이면 범위는 `HEAD ^origin/<검토 요청의 branch> ^origin/main` 이다. 이 기록 읽기는 `security` 의 업무 데이터·개인정보 항목에만 쓴다.
+업무 데이터와 개인정보는 누적 diff 만으로 찾지 못한다. 중간 commit 에서 넣었다가 나중 commit 에서 삭제한 값은 누적 diff 에 보이지 않지만 올리면 이전 기록에 함께 올라간다. 그래서 `git log -p --no-merges origin/main..HEAD` 로 올리지 않은 commit 마다 바뀐 내용과 commit 설명도 읽어라. 리뷰 branch 이면 범위는 `HEAD ^origin/<검토 요청의 branch> ^origin/main` 이다. 이 기록 읽기는 `security` 의 업무 데이터·개인정보 항목에만 쓴다.
 
 ## 검토 기준
 
