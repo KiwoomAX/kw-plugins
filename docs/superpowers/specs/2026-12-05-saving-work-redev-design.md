@@ -1,5 +1,7 @@
 # saving-work 재개발 설계
 
+> 2026-12-16 재건축 설계(`2026-12-16-rebuild-design.md`)로 바뀐 내용이 있다.
+
 목적·출발점·차이 목록은 내러티브 `docs/superpowers/narratives/2026-12-05-saving-work-redev.md` 에 있다. 이 문서는 구간별로 무엇을 어떻게 바꾸는지만 적는다.
 
 ## 의도
