@@ -1,5 +1,5 @@
 ﻿{
-  "_comment": "이 파일이 목록이다. 무엇을 설치하고 무엇을 정리할지는 이 파일을 기준으로 한다. 새 플러그인을 추가하는 일은 여기에 한 줄을 추가해 main 에 병합하는 것이다. release_AX 에 릴리즈하면 각 PC에서 다음 세션이 시작할 때 세션 점검 훅이 그 변경을 찾아 즉시 동기화한다. 마켓플레이스의 ref 는 PC 가 받을 브랜치다.",
+  "_comment": "이 파일이 목록이다. 무엇을 설치하고 무엇을 정리할지는 이 파일을 기준으로 한다. 새 플러그인을 추가하는 일은 여기에 한 줄을 추가해 main 에 병합하는 것이다. release_AX 에 릴리즈하면 각 PC에서 다음 세션이 시작할 때 세션 점검 훅이 그 변경을 찾아 즉시 동기화한다. 마켓플레이스의 ref 는 PC 가 받을 브랜치다. 이 목록은 사내 모든 직원 PC 에 적용된다. 이 파일의 주석은 개발자가 아닌 직원도 읽는다고 보고 쓴다.",
 
   "marketplaces": [
     { "name": "kiwoom-ax", "repo": "KiwoomAX/kw-plugins", "ours": true, "ref": "release_AX" },
@@ -12,21 +12,19 @@
 
   "releaseBranchRepos": ["KiwoomAX/", "chshin84/disciplined-coder"],
 
-  "_required_comment": "disciplined-coder 는 답변 원칙과 한국어 금지어 목록을 CLAUDE.md 에 넣는다. 컨트롤 타워가 같은 내용의 복사본을 따로 가지고 사람이 직접 원본과 같게 고치던 일을 없애려고 필수로 넣었다(2026-10-05 사용자 결정). 그 플러그인의 훅은 Git Bash 와 PowerShell 7 과 파이썬을 쓰며, 설치기가 3가지를 모두 설치한다. kw-design 은 사내 웹 화면의 기본 디자인 스킬이다. 사내 지침이 화면을 그릴 때 이 스킬을 읽으라고 하므로 모든 PC 에 있어야 하고, 서버에 접속하지 않아 외부망 PC 에서도 쓸 수 있어 필수로 넣었다(2026-10-21 사용자 결정). 대시보드 스킬 kw-dashboard 는 권장으로 둔다. kw-github 는 이 목록이 설치되는 PC 가 모두 개발자 PC 이고, 회사 코드가 검사 없이 GitHub 에 올라가지 않게 하는 장치라 필수로 둔다. 기능 코드 저장소(.kiwoom-feature 가 있는 폴더) 밖에서는 아무것도 막지 않는다(2026-10-22 사용자 결정).",
+  "_required_comment": "disciplined-coder 는 답변 원칙과 한국어 금지어 목록을 CLAUDE.md 에 넣는다. 컨트롤 타워가 같은 내용의 복사본을 따로 가지고 사람이 직접 원본과 같게 고치던 일을 없애려고 필수로 넣었다(2026-10-05 사용자 결정). 그 플러그인의 훅은 Git Bash 와 PowerShell 7 과 파이썬을 쓰며, 설치기가 3가지를 모두 설치한다. kw-office 는 모든 직원이 쓰는 문서·엑셀 스킬이라 필수다. kw-build 는 사내 웹 화면의 기본 디자인 스킬과 작업 폴더 등록·저장 스킬을 포함한다. 사내 지침이 화면을 그릴 때와 기능 코드를 만들 때 이 스킬을 쓰라고 하므로 모든 직원 PC 에 있어야 해 필수로 둔다(2026-10-21·2026-10-22 사용자 결정을 이어받음). 사내 서버에 접속하는 단계만 외부망 PC 에서 동작하지 않고, 파일을 쓰는 단계는 외부망 PC 에서도 동작한다. git 기록 보호(보호 브랜치 기록 덮어쓰기·삭제 같은 되돌릴 수 없는 작업 거부)는 kw-control-tower 가 모든 KiwoomAX 코드 저장소에 적용하고, 저장 전 검사를 건너뛰지 않게 하는 저장 흐름 규칙은 kw-build 가 적용한다. document-skills 는 kw-office 가 기반으로 하는 기본 스킬이라 필수다(2026-09-30 사용자 결정).",
 
   "required": [
-    "kw-doc-formats@kiwoom-ax",
+    "kw-office@kiwoom-ax",
+    "kw-build@kiwoom-ax",
     "document-skills@anthropic-agent-skills",
-    "disciplined-coder@chshin-tools",
-    "kw-design@kiwoom-ax",
-    "kw-github@kiwoom-ax"
+    "disciplined-coder@chshin-tools"
   ],
 
-  "_suggested_comment": "kw-devops 는 사내망 서버에만 접속하므로 외부망 PC 에서는 쓸 수 없다. 필수에 두면 사용자가 비활성화해도 동기화가 매 세션 다시 활성화한다. 그래서 권장으로 두어 한 번만 설치하고, 사용자가 비활성화한 것은 그대로 둔다(2026-09-29 사용자 결정). kw-dashboard 는 배포를 kw-devops 에 맡기므로 마찬가지로 권장에 둔다. document-skills 는 kw-doc-formats 가 기반으로 하는 기본 스킬이라 필수로 옮겼다(2026-09-30 사용자 결정). 권장 플러그인은 플러그인마다 한 번 설치하고 상태 파일의 suggestedDone 에 적는다. 설치되어 있으면 활성화 여부와 관계없이, 최신 버전이 아닐 때 동기화가 업데이트한다.",
+  "_suggested_comment": "kw-data 는 사내망 서버에만 접속하므로 외부망 PC 에서는 쓸 수 없다. 필수에 두면 사용자가 비활성화해도 동기화가 매 세션 다시 활성화한다. 그래서 권장으로 두어 한 번만 설치하고, 사용자가 비활성화한 것은 그대로 둔다(2026-09-29 사용자 결정). 권장 플러그인은 플러그인마다 한 번 설치하고 상태 파일의 suggestedDone 에 적는다. 설치되어 있으면 활성화 여부와 관계없이, 릴리즈된 버전이 아닐 때 동기화가 업데이트한다. follows 를 적은 항목은 이전 플러그인에 대한 사용자의 뜻을 이어받는다. kw-data 는 이전 kw-devops 를 따라간다. 사용자가 kw-devops 를 제거했으면 kw-data 도 설치하지 않고, 비활성화해 두었으면 kw-data 를 설치한 뒤 비활성화한다.",
 
   "suggested": [
-    "kw-devops@kiwoom-ax",
-    "kw-dashboard@kiwoom-ax",
+    { "id": "kw-data@kiwoom-ax", "follows": "kw-devops@kiwoom-ax" },
     "superpowers@claude-plugins-official",
     "playwright@claude-plugins-official",
     "frontend-design@claude-plugins-official"
@@ -42,10 +40,15 @@
 
   "_retired_comment": "폐기 목록에는 언제 넣었는지(since)를 함께 적는다. 2년이 지나면 삭제한다. 그때까지 한 번도 동기화하지 않은 PC 는 처음부터 다시 설정하는 편이 빠르다. 폐기 목록이 계속 늘어나기만 하면 새 PC 도 설치한 적 없는 것을 매번 확인하게 된다.",
 
-  "_retiredPlugins_comment": "replacedBy 를 적으면 그 플러그인이 설치된 것을 확인한 뒤에만 이전 플러그인을 제거한다. 먼저 제거하고 설치가 실패하면 그 플러그인이 아예 없는 PC 가 된다. 2026-09-06 에 이 PC 에서 실제로 그렇게 되었다.",
+  "_retiredPlugins_comment": "replacedBy 를 적으면 그 플러그인이 설치된 것을 확인한 뒤에만 이전 플러그인을 제거한다. 먼저 제거하고 설치가 실패하면 그 플러그인이 아예 없는 PC 가 된다. 2026-09-06 에 이 PC 에서 실제로 그렇게 되었다. 이전 플러그인 하나가 새 플러그인 둘로 나뉘면 replacedBy 를 배열로 적고, 배열의 플러그인이 모두 설치된 것을 확인한 뒤에만 이전 플러그인을 제거한다. 그래서 kw-data 를 설치하지 않은 PC 에는 kw-devops 가 남는다. kw-doc-formats·kw-dashboard·kw-devops·kw-design·kw-github 는 2026-12 재구성에서 kw-office·kw-data·kw-build 로 옮겼다. since 는 이 항목을 넣은 날이다.",
 
   "retiredPlugins": [
-    { "id": "kw-doc-formats@kw-doc-formats", "replacedBy": "kw-doc-formats@kiwoom-ax", "since": "2026-09-07" }
+    { "id": "kw-doc-formats@kw-doc-formats", "replacedBy": "kw-office@kiwoom-ax", "since": "2026-09-07" },
+    { "id": "kw-doc-formats@kiwoom-ax", "replacedBy": "kw-office@kiwoom-ax", "since": "2026-12-21" },
+    { "id": "kw-dashboard@kiwoom-ax", "replacedBy": ["kw-office@kiwoom-ax", "kw-build@kiwoom-ax"], "since": "2026-12-21" },
+    { "id": "kw-devops@kiwoom-ax", "replacedBy": ["kw-data@kiwoom-ax", "kw-build@kiwoom-ax"], "since": "2026-12-21" },
+    { "id": "kw-design@kiwoom-ax", "replacedBy": "kw-build@kiwoom-ax", "since": "2026-12-21" },
+    { "id": "kw-github@kiwoom-ax", "replacedBy": "kw-build@kiwoom-ax", "since": "2026-12-21" }
   ],
 
   "_retiredMarketplaces_comment": "kw-doc-formats 마켓플레이스는 그 플러그인이 kiwoom-ax 에 포함되어 더 이상 필요하지 않다. 제거하는 것은 등록뿐이고 KiwoomAX/KW-doc-formats 코드 저장소 자체는 남긴다. 아직 동기화를 실행하지 않은 PC 가 그 마켓플레이스에서 이전 플러그인을 내려받고 있기 때문이다.",
@@ -55,7 +58,7 @@
   ],
 
   "retiredSkills": [
-    { "name": "document-formats",    "replacedBy": "kw-doc-formats@kiwoom-ax",   "since": "2026-09-06" },
+    { "name": "document-formats",    "replacedBy": "kw-office@kiwoom-ax",        "since": "2026-09-06" },
     { "name": "register-corp-certs", "replacedBy": "kw-control-tower@kiwoom-ax", "since": "2026-09-06" }
   ],
 

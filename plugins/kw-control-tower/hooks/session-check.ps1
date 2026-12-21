@@ -661,32 +661,7 @@ try {
         Add-Note 1 '내려받은 마켓플레이스를 14일 넘게 업데이트하지 않았습니다.'
     }
 
-    # --- 질문 13. 사내 GitHub 로그인이 되어 있나 ---------------------------
-    # 화면에 알리지 않고 클로드에게만 전달한다(2026-12-14 사용자 결정). kw-plugins 는 공개 코드 저장소라 설치와
-    # 업데이트에 로그인이 필요 없고, 코드를 올리거나 비공개 코드 저장소를 받을 때만 필요하다.
-    #
-    # 파일로 알 수 있는 것은 "로그인한 적 있다" 까지다. 토큰이 만료되거나 취소되어도 파일은
-    # 남는다. 그것까지 확인하려면 gh 를 실행하고 네트워크에 나가야 한다.
-    $script:Budget.Files++
-    $ghHosts = Join-PathText (Join-PathText $env:APPDATA 'GitHub CLI') 'hosts.yml'
-    $loggedIn = $false
-    if (Test-Exists $ghHosts) {
-        foreach ($line in [System.IO.File]::ReadAllLines($ghHosts, $script:U8)) {
-            if ($line -match '^\s*github\.com\s*:') { $loggedIn = $true; break }
-        }
-    }
-    # 클로드가 대신 실행하면 gh 가 브라우저를 열지 않으므로 코드 입력 페이지를 start 로 먼저
-    # 연다. 두 명령을 ; 로 이었으므로 cmd 에서는 동작하지 않는다. 근거는 설계 문서의 「로그인
-    # 명령은 코드 입력 페이지를 먼저 연다」에 있다.
-    $loginCommand = 'start https://github.com/login/device; gh auth login --web --git-protocol https --skip-ssh-key --clipboard'
-
-    # 로그인은 사람이 브라우저에서 승인할 때까지 끝나지 않아, 도구의 기본 제한 시간 2분으로는 끊긴다(PR #42 리뷰).
-    $browserHint = "먼저 '열리는 브라우저 페이지에 Ctrl+V 로 코드를 붙여 넣고 승인하십시오'라고 본문에 알리고, 제한 시간을 10분으로 두고 실행하라."
-    if (-not $loggedIn) {
-        $hint = 'GitHub 에 로그인되어 있지 않다. 플러그인 설치와 업데이트에는 로그인이 필요 없으니 로그인하라고 하지 마라. ' +
-                "코드를 GitHub 에 올리거나 비공개 코드 저장소를 받을 때만 로그인을 안내하라. 명령은 $loginCommand 이다. 대신 실행할 때는 $browserHint"
-        Add-QuietRule $hint
-    }
+    # 질문 13(GitHub 로그인 안내)은 kw-build 의 기능 저장 훅으로 옮겼다. 업로드하는 사람에게만 필요한 안내이기 때문이다.
 
     # --- 질문 14. 전역 설정에 outputStyle 항목이 있나 ------------------------
     # 항목이 없을 때만 목록과 다르다고 본다. 값이 무엇이든 항목이 있으면 사용자가 정한 것이라 말하지 않는다.
