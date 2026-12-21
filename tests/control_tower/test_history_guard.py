@@ -183,6 +183,10 @@ def _isolated_env(home):
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["PYTHONIOENCODING"] = "utf-8"
+    # 저장 흐름 가드는 세션 표시 기록(kiwoom-sessions)을 임시 폴더에 쓴다. 검사 폴더 안을 가리켜 끝에 함께 지운다.
+    tmp = Path(home) / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env["TEMP"] = env["TMP"] = str(tmp)
     return env
 
 

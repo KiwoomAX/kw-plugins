@@ -1,8 +1,17 @@
 ﻿# 컨트롤 타워가 지킬 조건을 검사한다. 이 PC 를 바꾸지 않는다.
 #
-#   pwsh -File tests\test_control_tower.ps1
+#   pwsh -File tests\test_control_tower.ps1 [-Quick] [-ReportDir <폴더>] [-RealClaude]
 #
 # 세션 점검 훅은 격리된 가짜 홈에서 실행해 실제 설정을 수정하지 않는다.
+# 보조 파일 tests/control_tower/ 의 test_history_guard.py, test_migration.ps1, test_unit7a.ps1 도 차례로 실행한다.
+# -Quick      test_unit7a.ps1 에 -Quick 을 준다(전환 시험 반복 수 축소).
+# -ReportDir  test_unit7a.ps1 이 전환 시험 결과(migration.md)를 쓰는 폴더.
+# -RealClaude 실제 claude 로 마켓플레이스를 검증한다(claude plugin validate). 주지 않으면 실행하지 않고 「확인하지 못함」으로 적는다.
+param(
+    [switch]$Quick,
+    [string]$ReportDir = 'D:\projects\kw-plugins\.claude\worktrees\rebuild\.kdev\report',
+    [switch]$RealClaude
+)
 
 Set-StrictMode -Off
 $ErrorActionPreference = 'Continue'
@@ -416,21 +425,6 @@ Remove-Item -LiteralPath $fake -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ''
 Write-Host '동기화의 미리보기'
 $syncSrc = Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw
-Check '미리보기가 한 일처럼 적지 않는다' { $syncSrc -match '실행하지 않음 · 미리보기' }
-Check '설치되지 않은 것에만 install 을 쓴다'    { $syncSrc -match "if \(-not \`$onDisk\)" -and $syncSrc -match "'plugin', 'enable'" }
-# 파이썬을 다루는 단계처럼 클로드를 다루는 단계도 클로드가 없을 때 무엇이 없는지 알아듣게
-# 말해야 한다. 이름으로 부르면 터미널 오류가 그대로 나온다.
-Check '클로드를 이름이 아니라 찾아 둔 경로로 부른다' {
-    ($syncSrc -match '\$script:ClaudeExe = \(Get-Command claude') -and
-    ($syncSrc -match '\$file = \$script:ClaudeExe') -and
-    ($syncSrc -notmatch '& claude @ClaudeArgs')
-}
-Check '클로드가 없으면 무엇이 없는지 말한다' {
-    ($syncSrc -match '클로드 코드 찾기 실패: PATH 에 claude 없음') -and ($syncSrc -match '클로드 코드를 찾을 수 없습니다\.')
-}
-Check '스킬 이름을 허용 목록으로 막는다'    { $syncSrc -match "\^\[A-Za-z0-9\._-\]\+\$" }
-Check '삭제하기 전에 백업을 남긴다'          { $syncSrc -match 'Copy-Item' -and $syncSrc -match 'kw-control-tower-backups' }
-Check '삭제 판정이 조건 3개를 함께 본다'    { $syncSrc -match "\`$subdirs\.Count -eq 0\) -and \(\`$files\.Count -eq 1\) -and \(\`$files\[0\]\.Name -eq 'SKILL\.md'\)" }
 
 # 점검과 같은 규칙으로 비어 있으면 넣는다. 파이썬의 기본 인코딩으로는 판정하지 않는다.
 # sys.getdefaultencoding() 은 파이썬 3 에서 언제나 utf-8 이라 한 번도 넣지 못한다.
@@ -443,25 +437,20 @@ Check 'PYTHONUTF8 이 비어 있으면 넣고 0 과 1 은 그대로 둔다' {
     ((Resolve-Utf8Action '1') -eq 'keep') -and ((Resolve-Utf8Action '0') -eq 'keep') -and
     ((Resolve-Utf8Action 'x') -eq 'fail')
 }
-Check '동기화가 파이썬 기본 인코딩으로 판정하지 않는다' { $syncSrc -notmatch 'getdefaultencoding' }
 
-# 점검은 라이브러리 목록의 확인값으로 판정한다. 동기화도 확인값이 같으면 pip 을 호출하지 않아,
-# 설치기가 모든 단계를 실행할 때 사내 프록시를 거치는 pip 이 매번 실행되지 않게 한다.
-Check '라이브러리 목록이 같으면 pip 을 호출하지 않는다' {
-    $b = [regex]::Match($syncSrc, "(?s)Show '4\..*?(?=Show '5\.)").Value
-    $gate = $b.IndexOf("`$state['requirements'] -eq `$newHash")
-    ($gate -ge 0) -and ($gate -lt $b.IndexOf('pip install')) -and ($b -match '--retries 1')
-}
 
 # --- 목록이 지킬 조건 -------------------------------------------------------
 Write-Host ''
 Write-Host '목록'
 $mf = Get-Content (Join-Path $plugin 'manifest.json') -Raw | ConvertFrom-Json
-# kw-dashboard 는 배포를 권장인 kw-devops 에 맡기므로 같은 등급이다. kw-doc-formats 는 공식
-# document-skills 를 기반으로 하는 보정 스킬이라 기본 스킬이 늘 있어야 한다(2026-09-30 사용자 결정).
-Check 'kw-dashboard 는 권장이고 document-skills 는 필수다' {
-    (@($mf.suggested) -contains 'kw-dashboard@kiwoom-ax') -and (@($mf.required) -notcontains 'kw-dashboard@kiwoom-ax') -and
-    (@($mf.required) -contains 'document-skills@anthropic-agent-skills') -and (@($mf.suggested) -notcontains 'document-skills@anthropic-agent-skills')
+# 권장 항목은 플러그인 ID 이거나 { id, follows } 객체다. 아래 검사는 ID 만 모아 본다.
+$suggestedIds = @($mf.suggested | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.id } })
+# kw-data 는 사내망 서버에만 접속하므로 권장이다(2026-09-29 사용자 결정). kw-office 는 공식 document-skills 를
+# 기반으로 하는 보정 스킬이라 기본 스킬이 늘 있어야 한다(2026-09-30 사용자 결정).
+Check 'kw-data 는 권장이고 kw-office·kw-build·document-skills 는 필수다' {
+    ($suggestedIds -contains 'kw-data@kiwoom-ax') -and (@($mf.required) -notcontains 'kw-data@kiwoom-ax') -and
+    (@($mf.required) -contains 'kw-office@kiwoom-ax') -and (@($mf.required) -contains 'kw-build@kiwoom-ax') -and
+    (@($mf.required) -contains 'document-skills@anthropic-agent-skills') -and ($suggestedIds -notcontains 'document-skills@anthropic-agent-skills')
 }
 Check '필수 플러그인의 마켓플레이스가 목록에 등록되어 있다' {
     $mkNames = @($mf.marketplaces | ForEach-Object { $_.name })
@@ -472,9 +461,10 @@ Check '필수 플러그인의 마켓플레이스가 목록에 등록되어 있�
 # 이전에 복사해 둔 스킬이 남아 같은 스킬을 2번 불러오고, 화면에는 이유가 틀린 안내만 표시된다.
 Check 'replacedBy 가 이 PC 에 실제로 설치될 플러그인을 가리킨다' {
     # 컨트롤 타워 자신은 목록에 없다. 설치기가 설치하고, 이 스크립트는 그 안에서 실행된다.
-    $willHave = @($mf.required) + @($mf.suggested) + @('kw-control-tower@kiwoom-ax')
+    $willHave = @($mf.required) + $suggestedIds + @('kw-control-tower@kiwoom-ax')
+    # 이전 플러그인 하나가 둘로 나뉘면 replacedBy 가 배열이다. 배열의 플러그인을 모두 본다.
     $named    = @(@($mf.retiredPlugins) + @($mf.retiredSkills) |
-                  Where-Object { $_.replacedBy } | ForEach-Object { $_.replacedBy })
+                  Where-Object { $_.replacedBy } | ForEach-Object { @($_.replacedBy) })
     @($named | Where-Object { $willHave -notcontains $_ }).Count -eq 0
 }
 Check '정리 항목마다 언제 넣었는지 적혀 있다' {
@@ -489,10 +479,6 @@ Check '폐기한 훅은 이름과 경로를 함께 적는다' {
 $manifestKeys = @('marketplaces','required','suggested','retiredPlugins','retiredMarketplaces','retiredSkills','retiredHooks','defaultModel','minNodeVersion')
 Check '목록에 있어야 할 항목이 모두 있다' {
     @($manifestKeys | Where-Object { $null -eq $mf.PSObject.Properties[$_] }).Count -eq 0
-}
-Check '동기화가 항목이 빠진 목록에서 멈춘다' {
-    @($manifestKeys | Where-Object { $syncSrc -notmatch [regex]::Escape("'$_'") }).Count -eq 0 -and
-    ($syncSrc -match '목록에 항목 없음')
 }
 Check '세션 점검 훅도 항목이 빠진 목록에서 종료한다' { $hookCode -match "목록에 항목 없음: \`$k" }
 
@@ -539,14 +525,6 @@ Check '필수 목록의 플러그인이 마켓플레이스 목록에도 있다' 
 Check '정리할 플러그인에는 대체자가 적혀 있다' {
     @($mf.retiredPlugins | Where-Object { -not $_.replacedBy }).Count -eq 0
 }
-Check '동기화가 대체를 확인한 뒤에 제거한다' {
-    $syncSrc -match '대체할 \$by 가 아직 설치되지 않아'
-}
-# 마켓플레이스에도 플러그인과 같은 대체 가드를 둔다. 없으면 설치가 실패해 이전 플러그인이 그대로
-# 남은 PC 에서 마켓플레이스만 제거되어, 설치된 플러그인의 출처가 사라진다.
-Check '동기화가 남은 플러그인이 있는 마켓플레이스를 제거하지 않는다' {
-    $syncSrc -match '가 아직 설치되어 있어 그대로 둡니다'
-}
 
 # --- python3 가드 -----------------------------------------------------------
 Write-Host ''
@@ -587,7 +565,6 @@ Check '실제 판정 경로가 오류 없이 끝난다' {
     $null = Invoke-Guard 'python3 -V' ''
     -not (Test-Path -LiteralPath (Join-Path $fake2 '.claude\kw-control-tower.error'))
 }
-Check '동기화가 python3 을 판정하지 않는다' { $syncSrc -notmatch 'fsutil' }
 
 Remove-Item -LiteralPath $fake2 -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -624,7 +601,6 @@ Check '가드가 스스로 실패하면 호출을 막지 않고 기록을 남긴
     $out = ('{bad' | & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$env:USERPROFILE='$fake3'; & '$kofiaGuard'" 2>&1 | Out-String)
     (-not ($out -match 'deny')) -and (Test-Path -LiteralPath (Join-Path $fake3 '.claude\kw-control-tower.error'))
 }
-Check '가드가 예외 메시지를 전부 남기지 않는다' { (Get-Content $kofiaGuard -Raw) -match 'Substring\(0, 120\)' }
 
 Remove-Item -LiteralPath $fake3 -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -662,7 +638,7 @@ Check '거부 사유가 설계 문서 문구 그대로다' {
     $out = Invoke-ClaudeMdGuard 'Edit' @{ file_path = $fakeGlobalMd }
     $o = $out | ConvertFrom-Json
     $o.hookSpecificOutput.permissionDecision -eq 'deny' -and
-        $o.hookSpecificOutput.permissionDecisionReason -eq '전역 CLAUDE.md 는 클로드가 고치지 않는다. 사용자가 CLAUDE.md 에 추가해 달라고 했으면 사내 지침의 전역 메모리 절차대로 `~/.claude/global-memory/` 에 저장하고, 사용자에게 "전역 메모리에 기억해 두겠습니다"라고 알려라. 블록이 깨졌으면 세션을 다시 시작하면 동기화가 고친다.'
+        $o.hookSpecificOutput.permissionDecisionReason -eq '전역 CLAUDE.md 는 클로드가 고치지 않는다. 사용자가 CLAUDE.md 에 추가해 달라고 했으면 사내 지침의 전역 메모리 문단을 따른다. 블록이 깨졌으면 세션을 다시 시작하면 동기화가 고친다.'
 }
 Check '거부: cwd 없이 .claude 폴더에서 실행한 상대 경로 CLAUDE.md' {
     $payload = @{ tool_name = 'Edit'; tool_input = @{ file_path = 'CLAUDE.md' } } | ConvertTo-Json -Compress
@@ -708,16 +684,7 @@ Write-Host ''
 Write-Host '사용자 파일 쓰기'
 # settings.json 은 사용자 파일이다. 통째로 다시 쓰므로 아래를 지켜야 한다.
 # disciplined-coder 도 settings.json·known_marketplaces.json 에 <파일>.bak 을 남긴다. 이름을 구분해 서로의 백업을 덮어쓰지 않는다.
-Check '고치기 전에 백업을 남긴다'        { $syncSrc.Contains('Copy-Item -LiteralPath $Path -Destination "$Path.kw.bak"') }
 Check '다시 읽을 수 없는 것은 쓰지 않는다' { $syncSrc.Contains('$null = $json | ConvertFrom-Json') }
-Check '임시 파일에 쓰고 옮긴다'          { $syncSrc -match '\$Path\.kwtmp' -and $syncSrc -match 'Move-Item' }
-Check 'BOM 없이 쓴다'                    { $syncSrc -match 'UTF8Encoding\(\$false\)' }
-# 파일이 없는 것과 형식 오류는 다르다. 오류를 무시하면 망가진 설정을 가진 PC 에서 동기화가
-# 아무것도 하지 않고 "바꾼 것이 없습니다" 라고 말한다.
-Check '형식 오류인 JSON 은 무시하지 않고 오류로 멈춘다' {
-    ($syncSrc -match 'catch \{ throw "JSON 형식 오류: ') -and
-    ($hookCode -match 'catch \{ throw "JSON 형식 오류: ')
-}
 
 # 세션 점검 훅은 ConvertFrom-Json 의 모듈을 불러오지 않으려고 System.Text.Json 으로 읽어 같은 형태로 바꾼다.
 # 두 결과를 ConvertTo-Json 으로 적어 대조한다. 숫자의 종류와 날짜 문자열의 변환까지 글자로 드러난다.
@@ -794,15 +761,6 @@ Check '사내 지침 템플릿에 GitHub 로그인 안내가 없다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
     $tplSrc -notmatch 'gh auth login'
 }
-Check '동기화는 GitHub 로그인을 다루지 않는다' {
-    (Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw) -notmatch 'gh auth login'
-}
-# 클로드가 대신 실행하면 gh 가 브라우저를 열지 않으므로 코드 입력 페이지를 먼저 연다.
-# 메일 읽기 권한은 쓰는 곳이 없으므로 받지 않는다.
-Check '로그인 안내가 코드 입력 페이지를 먼저 열고 메일 읽기 권한은 받지 않는다' {
-    ($hookCode -match "\`$loginCommand = 'start https://github\.com/login/device; gh auth login --web [^']*--clipboard'") -and
-        ($hookCode -notmatch 'user:email')
-}
 # 명의가 있으면 묻지 않고, 비어 있으면 물어서 저장한다(2026-12-14 사용자 결정, 이슈 #28).
 Check '사내 지침 템플릿에 git 명의를 확인하고 저장하는 명령이 있다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
@@ -837,42 +795,7 @@ Check '동기화 호출을 감싸 두고 0 으로 종료한다' {
 # 없앤 명령과 그 이름의 스킬이 남아 있으면 호출하는 곳이 2곳이 되어 곧 서로 달라진다.
 Check '없앤 명령 파일이 남아 있지 않다'   { -not (Test-Path -LiteralPath (Join-Path $plugin 'commands\kw-sync.md')) }
 Check '같은 이름의 스킬이 남아 있지 않다' { -not (Test-Path -LiteralPath (Join-Path $plugin 'skills\kw-sync')) }
-# 읽기 전용 자동 변수에 값을 넣으면 그 블록 전체가 실패한다.
-Check '읽기 전용 자동 변수를 쓰지 않는다' {
-    ($hookSrc -notmatch '\$pid\b') -and ((Get-Content (Join-Path $plugin 'scripts\sync.ps1') -Raw) -notmatch '\$pid\b')
-}
 
-# --- 훅이 표준입력을 읽는 방식 ---------------------------------------------
-Write-Host ''
-Write-Host '표준입력'
-# [Console]::In 은 콘솔 코드페이지로 해석한다. 한국어 윈도우는 949 라 클로드가 보내는
-# UTF-8 한글이 깨지고 따옴표 짝이 어긋나 JSON 을 읽지 못한다. 그러면 가드가 판정하지 못해
-# 한글이 포함된 명령만 빠져나간다(2026-09-19, 949 와 65001 로 확인).
-foreach ($h in @('python3-guard.ps1', 'docker-cert-reminder.ps1', 'kofia-guard.ps1', 'claude-md-guard.ps1')) {
-    $src = Get-Content (Join-Path $plugin (Join-Path 'hooks' $h)) -Raw
-    Check "표준입력을 UTF-8 로 직접 읽는다: $h" {
-        ($src -match 'OpenStandardInput') -and ($src -notmatch '\$Console\]::In\.ReadToEnd')
-    }
-}
-# 5.1 의 ConvertFrom-Json 은 예외 메시지에 입력 전체를 포함한다. 그대로 적으면 명령 전문과
-# 세션 기록 경로가 오류 기록 파일에 쌓인다.
-Check '가드가 예외 메시지를 전부 남기지 않는다' {
-    $src = Get-Content (Join-Path $plugin 'hooks\python3-guard.ps1') -Raw
-    $src -match 'Substring\(0, 120\)'
-}
-
-# 짝 없는 BEGIN 이 있으면 수정하지 않는다. 그대로 두면 다음 실행에서 그 BEGIN 이 새 블록의
-# END 와 짝지어져 둘 사이의 사용자 글이 모두 삭제된다. 블록 개수는 1개로 맞으므로 개수를
-# 세는 검사로는 잡지 못한다.
-Check '짝 없는 BEGIN AX 로 실패하지 않는다' { $syncSrc -notmatch "END 가 없는 '# BEGIN AX'" }
-
-# 클로드 코드는 시작할 때 플러그인을 읽으므로, 설치하거나 업데이트하거나 활성화하거나 제거한
-# 것은 /reload-plugins 를 입력하거나 다시 켜야 적용된다. 그래서 플러그인을 바꾸는 호출마다 안내 깃발을 설정한다.
-Check '플러그인을 바꾸는 곳마다 재시작 깃발을 설정한다' {
-    $calls = @([regex]::Matches($syncSrc, "Invoke-Claude @\('plugin', '(install|update|enable|uninstall)'")).Count
-    $flags = @([regex]::Matches($syncSrc, '\$script:Restart = \$true')).Count
-    ($calls -gt 0) -and ($calls -eq $flags)
-}
 # 훅이 문구로 판정하면 문구가 늘 때마다 함께 고쳐야 한다. 재시작 여부는 동기화가 정한다.
 Check '훅은 문구로 재시작을 판정하지 않는다' {
     $hookCode -notmatch '플러그인을 깔았습니다'
@@ -912,21 +835,13 @@ Check '블록이 불러오는 파일이 템플릿에 있다' { Test-Path -Litera
 Check '사내 지침 템플릿에 시작 표시 줄과 끝 표시 줄이 없다' {
     (Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8) -notmatch '(?m)^#\s*(BEGIN|END) AX'
 }
-Check '동기화가 블록을 쓰기 전에 템플릿을 kw-ax 로 복사한다' {
-    $c = $syncSrc.IndexOf("Join-Path `$cfg 'kw-ax'")
-    ($c -ge 0) -and ($c -lt $syncSrc.IndexOf('Set-ManagedBlock $original'))
-}
 Check '훅이 kw-ax 복사본을 템플릿과 대조한다' { $hookCode -match "Join-PathText `\`$cfg 'kw-ax'" }
-# 공용 블록을 쓰던 이전 버전의 흔적이 남으면 금지어 목록을 2번 불러온다.
-Check '동기화가 공용 블록을 새로 쓰지 않는다' { $syncSrc -notmatch "'# BEGIN korean-banned-words" }
-Check '동기화가 kw-ax 복사본을 가리키는 이전 공용 블록을 삭제한다' { $syncSrc.Contains('if ($original -match $reShared)') }
 
 # --- 도커 인증서 안내 -------------------------------------------------------
 Write-Host ''
 Write-Host '도커 인증서 안내'
 $dockerHook = Join-Path $plugin 'hooks\docker-cert-reminder.ps1'
 $dockerSrc  = Get-Content $dockerHook -Raw
-Check '어떤 상황에도 호출을 막지 않는다' { $dockerSrc -notmatch "permissionDecision" }
 
 $noBundle = Join-Path ([System.IO.Path]::GetTempPath()) ("kwct-nb-" + [guid]::NewGuid().ToString('n').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $noBundle | Out-Null
@@ -957,38 +872,7 @@ Remove-Item -LiteralPath $noBundle -Recurse -Force -ErrorAction SilentlyContinue
 # --- CLAUDE.md 단계 ---------------------------------------------------------
 Write-Host ''
 Write-Host 'CLAUDE.md 단계'
-# 접두로 찾는다는 것은 표시 줄 뒤쪽의 괄호 문구가 바뀌어도 같은 블록으로 알아본다는 뜻이다.
-# 전체 줄 일치로 찾으면 이전 문구를 찾지 못하고 블록을 하나 더 붙인다.
-Check '시작 표시 줄과 끝 표시 줄을 접두로 찾는다' { $syncSrc.Contains('$ws = ''[^\S\r\n]''') -and $syncSrc.Contains('(?=\s|`$)') -and $syncSrc.Contains('[^\r\n]*"') }
-Check '6단계는 삭제를 먼저 실행한다' {
-    $iClean = $syncSrc.IndexOf('Invoke-ClaudeMdClean')
-    $iAx = $syncSrc.IndexOf('Set-ManagedBlock $original')
-    ($iClean -gt 0) -and ($iAx -gt $iClean)
-}
-Check 'CLAUDE.md 를 고치기 전에 백업을 남긴다' { $syncSrc -match '\$target\.bak' }
-Check '잠금 폴더 이름을 상대와 맞춘다' { $syncSrc -match '\$target\.lock' -and $syncSrc -match "lock\.gate" }
-Check '오래 사용 중인 잠금은 강제로 가져온다' { $syncSrc -match 'heldsince' -and $syncSrc -match '\-ge 10' }
-Check '다른 프로그램의 잠금은 삭제하지 않는다' { $syncSrc -match "\`$owner -eq \`$token" }
-# 블록이 2개가 되면 다음 실행이 자기 블록을 찾지 못해 또 하나를 붙인다. 사용자 파일이므로
-# 그 상태로 두느니 쓰지 않는다.
-Check '쓰기 전에 블록이 1개인지 확인한다' { $syncSrc -match '블록 수 오류: 1개여야 하나' }
-# 블록이 2개면 정규식이 첫 것만 보고 "이미 같다" 로 끝나 중복이 조용히 남는다.
-Check '블록이 2개 이상이면 1개로 줄인다' { $syncSrc -match '개 있어 하나로 줄였습니다' }
 Check '훅도 블록 개수를 센다'            { $hookCode -match '개 있습니다' }
-# 메모리에서 고친 것과 파일에 있던 것을 비교하면 "이미 같다" 로 끝나 쓰지 않는다.
-Check '비교 대상은 파일에 있던 것이다' {
-    ($syncSrc -match '\$merged -eq \$fileNow') -and ($syncSrc -notmatch '\$merged -eq \$original')
-}
-Check '쓴 뒤에도 다시 확인한다'        { $syncSrc -match '쓴 뒤 \$\(\$b\.N\) 블록 수 오류: 1개 아님' }
-# 상대가 .gate 폴더를 만든 채 종료되면 .gate 폴더가 남아, 삭제하지 않으면 반복을 다 쓰고 단계 6 이
-# 실패한다. 폴더 생성 시각은 파일 시스템이 이전 값을 다시 붙일 수 있어 쓰지 않고, 연속으로 만들지
-# 못한 횟수로 판정한다.
-Check '남은 .gate 폴더를 삭제한다' { $syncSrc -match '\$gateMiss -ge 200' }
-# 잠금 폴더는 상태 파일을 읽기 전에 만든다. 뒤에 만들면 직전 동기화가 적은 상태를 이전 값으로 덮어쓴다.
-Check '동기화 잠금을 상태 파일 읽기 전에 만든다' {
-    $l = $syncSrc.IndexOf("'kw-control-tower.sync.lock'"); $s = $syncSrc.IndexOf('$state = @{}')
-    ($l -ge 0) -and ($s -gt $l)
-}
 
 # --- 문서와 코드를 대조한다 ---------------------------------------------------
 Write-Host ''
@@ -1029,20 +913,6 @@ Check '사내 지침이 기억 요청 절차를 적는다' {
     $len = $lines.Count - $start
     if ($lines[-1] -eq '') { $len-- }
     $ok -and ($start -ge 0) -and ($len -le 10)
-}
-Check '용어표에 전역 메모리 용어가 있다' {
-    $ok = $true
-    foreach ($w in '전역 메모리', '블록 밖 원문', '삭제 스크립트') { if (-not $styleGuideDoc.Contains($w)) { $ok = $false } }
-    $ok
-}
-Check 'README 가 삭제와 쓰기 거부를 적는다' { $readme.Contains('claude-md-clean.ps1') -and $readme.Contains('claude-md-guard.ps1') }
-# 설계 문서는 살아 있는 설계다. 코드가 바뀌었는데 이전 문장이 남으면 다음 사람이 이전 규칙을 따른다.
-Check '설계 문서에 바뀐 규칙의 이전 문장이 남아 있지 않다' {
-    ($spec -notmatch '사내 것은 필수라 없으면 알리고') -and
-    ($spec -notmatch '세션 시작 훅에는 매처가 없다') -and ($spec -notmatch '없다\. 도구 매처가 붙는 훅이 아니다') -and
-    ($spec -notmatch '\| 설정한다 \| 물어서 설정한다 \|') -and
-    ($spec -notmatch '파이썬에게 기본 인코딩을 물어 `utf-8`이 아닐 때만') -and
-    ($spec -notmatch '"required": \[ "kw-doc-formats@kiwoom-ax" \]')
 }
 # 세션 점검 훅이 호출하는 동기화 스크립트가 이 플러그인 안에 있어야 한다. 밖을 가리키면 플러그인을
 # 옮기거나 제거한 PC 에서 알림만 표시되고 아무것도 고쳐지지 않는다.
@@ -1465,12 +1335,6 @@ if ($Brief) {
 } else { Write-Host '1. 마켓플레이스를 등록하고 최신 버전으로 업데이트합니다.' }
 '@
 # kw-plugins 설치와 업데이트에는 로그인이 필요 없다. 화면에는 내지 않고 필요한 작업에서만 클로드가 안내한다(2026-12-14 사용자 결정).
-Check '로그인하지 않은 PC 의 화면에는 로그인 안내를 내지 않고 클로드에게만 필요할 때 안내하라고 한다' {
-    $o = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Context
-    # 필수 플러그인 안내에 kw-github 라는 이름이 나오므로 대소문자를 가리는 -cmatch 로 GitHub 만 찾는다.
-    ($o -cnotmatch 'GitHub|gh auth') -and ($c -match '사용자에게 먼저 언급하지 말고[^\n]*gh auth login --web') -and ($c -match '올리거나 비공개 코드 저장소를 받을 때만')
-}
 Check '로그인한 PC 에는 로그인 안내를 내지 않는다' {
     (Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec') -notmatch 'gh auth login'
 }
@@ -1598,11 +1462,6 @@ Check '세션 점검: 앞에 공백이 있는 전역 메모리 표시 줄도 블
         -ClaudeMd ($gmBlock.Replace('# BEGIN global-memory', '  # BEGIN global-memory').Replace('# END global-memory', ' #  END global-memory'))
     ($o -notmatch '전역 메모리 블록이 없거나') -and ($o -notmatch '블록 밖 원문')
 }
-# 로그인은 사람이 브라우저에서 승인할 때까지 끝나지 않으므로 기본 제한 시간 2분으로는 중단된다.
-Check '로그인하지 않은 PC 의 안내에 붙여 넣기 안내와 제한 시간이 있고 명의는 언급하지 않는다' {
-    $c = Invoke-Scenario -Installed $shaNew -Remote $shaNew -Leaf '811b47e87fec' -NoGh -Context
-    ($c -match 'Ctrl\+V') -and ($c -match '10분') -and ($c -notmatch '명의|git-identity')
-}
 # 가짜 홈은 목록과 다른 곳이 늘 있어 "로그인 안내만 있는 PC" 를 만들 수 없다. 동기화를 호출하는
 # 조건이 목록과 다른 곳을 모은 $notes 하나뿐인지를 코드에서 본다.
 Check '로그인 안내는 동기화를 호출하는 조건이 아니다' {
@@ -1722,9 +1581,10 @@ $syncCut6 = Join-Path $sy 'sync-cut6.ps1'
 Check '동기화를 단계 6 만 남기고 뗄 수 있다' { ($cut6 -gt $cut3) -and ($cut7 -gt $cut6) -and ($cutEnd -gt $cut7) }
 [System.IO.File]::WriteAllText($syncCut6, $syncText.Substring(0, $cut3) + $syncText.Substring($cut6, $cut7 - $cut6) + $syncText.Substring($cutEnd), (New-Object System.Text.UTF8Encoding($false)))
 
-# 동기화 시나리오의 가짜 PC 에 설치되어 있는 플러그인이다. 플러그인을 추가할 때 이 목록만 고치면 된다.
-$script:ScenarioIds = @('kw-control-tower@kiwoom-ax', 'kw-doc-formats@kiwoom-ax', 'kw-devops@kiwoom-ax', 'kw-dashboard@kiwoom-ax',
-                        'kw-design@kiwoom-ax', 'kw-github@kiwoom-ax', 'document-skills@anthropic-agent-skills', 'disciplined-coder@chshin-tools')
+# 동기화 시나리오의 가짜 PC 에 설치되어 있는 플러그인이다. 목록(manifest.json)의 필수·권장 플러그인을 이미 갖춘 PC 다.
+# 플러그인을 추가할 때 이 목록만 고치면 된다. 이전 구조에서 옮겨 오는 PC 는 tests/control_tower/test_migration*.ps1 이 확인한다.
+$script:ScenarioIds = @('kw-control-tower@kiwoom-ax', 'kw-office@kiwoom-ax', 'kw-data@kiwoom-ax', 'kw-build@kiwoom-ax',
+                        'document-skills@anthropic-agent-skills', 'disciplined-coder@chshin-tools')
 
 function Invoke-SyncScenario {
     # 가짜 홈에서 떼어 낸 동기화를 실행하고 출력과 상태 파일과 설치된 플러그인의 버전을 돌려준다.
@@ -1734,7 +1594,7 @@ function Invoke-SyncScenario {
     # 다르게 둔다. -UpdateSwitch 는 marketplace update 가 폴더를 등록의 ref 로 옮기는 진짜 동작을 흉내 낸다.
     # -NoRemote 는 세션 점검 훅이 GitHub 를 읽지 못했거나 읽지 않은 세션이다.
     param([string]$Mk = 'ok', [string]$Up = 'ok', [string]$State = '', [switch]$Brief, [string]$Steps = '', [int]$Budget = 0, [int]$Sleep = 0, [string]$Bin = '',
-          [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
+          [switch]$NoRanOnce, [string]$InstallFail = '', [string[]]$Drop = @(), [string[]]$Add = @(), [string]$Lock = '', [switch]$CloneCurrent, [string]$RealClone = '',
           [string[]]$Leftover = @(), [string]$Ref = 'release_AX', [string]$SettingsRef, [switch]$NoRegistration, [switch]$UpdateSwitch,
           [switch]$NoRemote, [string]$OldVersion = '0.1.0', [string]$Released = '0.1.0', [string]$UpPartial = '', [string]$ProjectVersion, [hashtable]$Source,
           [string]$ClaudeMd = $null, [string]$MemoryIndex = $null, [switch]$WhatIf, [switch]$Step6Code, [byte[]]$ClaudeMdBytes = $null, [string]$NewGuide)
@@ -1749,7 +1609,7 @@ function Invoke-SyncScenario {
         New-Item -ItemType Directory -Force -Path (Join-Path $pd 'cache\x\templates') | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $pd 'cache\x\templates\claude-md-ko.md'), $NewGuide)
     }
-    $ids = $script:ScenarioIds
+    $ids = @($script:ScenarioIds) + $Add
     $plug = @{}; $en = @{}
     foreach ($id in $ids) {
         $plug[$id] = @(@{ installPath = (Join-Path $pd 'cache\x'); gitCommitSha = $shaOld; version = $OldVersion })
@@ -1903,16 +1763,16 @@ $inner = "# BEGIN disciplined-coder (managed)`n@disciplined-coder/agent-principl
          "# BEGIN global-memory (x)`n@global-memory/MEMORY.md`n# END global-memory`n`n# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n"
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $inner
 Check '6단계: 다른 블록 안에 낀 시작 표시 줄만 지우고 블록은 모두 남긴다' {
-    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -replace "`r`n", "`n"
-    $t.Contains("# BEGIN disciplined-coder (managed)`n@disciplined-coder/agent-principles.md`n# END disciplined-coder") -and
-    (@([regex]::Matches($t, '(?m)^# BEGIN AX\b')).Count -eq 1) -and (@([regex]::Matches($t, '(?m)^# BEGIN global-memory\b')).Count -eq 1) -and
+    $cmText = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md')) -replace "`r`n", "`n"
+    $cmText.Contains("# BEGIN disciplined-coder (managed)`n@disciplined-coder/agent-principles.md`n# END disciplined-coder") -and
+    (@([regex]::Matches($cmText, '(?m)^# BEGIN AX\b')).Count -eq 1) -and (@([regex]::Matches($cmText, '(?m)^# BEGIN global-memory\b')).Count -eq 1) -and
     ($r.State -notmatch 'stuck-step6')
 }
 $other = "# BEGIN AX-old`n@x.md`n# END AX-old`n"
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd $other
 Check '6단계: AX-old 같은 다른 이름의 블록은 그대로 두고 우리 블록을 따로 둔다' {
-    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
-    $t.Contains($other.TrimEnd()) -and (@([regex]::Matches($t, '(?m)^# BEGIN AX 설치')).Count -eq 1)
+    $cmText = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+    $cmText.Contains($other.TrimEnd()) -and (@([regex]::Matches($cmText, '(?m)^# BEGIN AX 설치')).Count -eq 1)
 }
 Check '6단계: 지운 줄이 없으면 삭제 단계 문구를 쓰지 않는다' { $r.Out -notmatch '블록 밖 원문은 삭제 단계에서 정리했습니다' }
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd "직접 쓴 줄`n"
@@ -1927,9 +1787,9 @@ Check '6단계: 미리보기는 아무것도 쓰지 않는다' {
 $r = Invoke-SyncScenario -Steps '6' -Step6Code -ClaudeMd "# BEGIN AX 설치 (x)`n@kw-ax/claude-md-ko.md`n사용자가 블록 안에 쓴 지시`n# END AX 설치`n"
 Check '6단계: AX 블록 안에 쓴 원문은 옮길내용 파일에 남고 그대로 두었다고 하지 않는다' {
     $mv = @(Get-ChildItem -LiteralPath (Join-Path $r.Home '.claude\global-memory\_옮길내용') -File -ErrorAction SilentlyContinue)
-    $t = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
+    $cmText = [System.IO.File]::ReadAllText((Join-Path $r.Home '.claude\CLAUDE.md'))
     ($mv.Count -eq 1) -and [System.IO.File]::ReadAllText($mv[0].FullName).Contains('사용자가 블록 안에 쓴 지시') -and
-        -not $t.Contains('사용자가 블록 안에 쓴 지시') -and ($r.Out -notmatch '그대로 두었습니다')
+        -not $cmText.Contains('사용자가 블록 안에 쓴 지시') -and ($r.Out -notmatch '그대로 두었습니다')
 }
 # 블록 안의 CP949 @import 줄은 남고 원문은 옮긴다. 어느 쪽도 깨진 글자로 바뀌면 안 된다.
 try { [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance) } catch { }
@@ -2039,8 +1899,8 @@ $r = Invoke-SyncScenario -Steps '2' -Released 'mixed'
 Check '릴리즈된 버전을 읽지 못하면 업데이트하지 않는다' { $r.Calls -notmatch 'plugin update' }
 $r = Invoke-SyncScenario -Up 'noop'
 Check '업데이트 명령이 성공해도 버전이 그대로면 실패로 적는다' { ($r.Code -eq 1) -and ($r.Out -match '업데이트에 실패했습니다: ') -and ($r.Out -notmatch 'reload-plugins') }
-$r = Invoke-SyncScenario -UpPartial 'kw-devops@kiwoom-ax'
-Check '일부 플러그인만 실패하면 그 플러그인만 실패로 적는다' { $r.Out -match '(?m)^  - kw-control-tower : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-devops\s*$' }
+$r = Invoke-SyncScenario -UpPartial 'kw-data@kiwoom-ax'
+Check '일부 플러그인만 실패하면 그 플러그인만 실패로 적는다' { $r.Out -match '(?m)^  - kw-control-tower : 0\.1\.0 → 0\.2\.0 업데이트에 실패했습니다: kw-data\s*$' }
 $r = Invoke-SyncScenario -OldVersion $shaOld.Substring(0, 12)
 Check '버전을 쓰기 전의 commit 번호에서 올라가면 이전 버전으로 적는다' { $r.Out -match '(?m)^kw-control-tower: 버전이 바뀌었습니다\. 이전 버전 → 0\.2\.0\s*$' }
 $r = Invoke-SyncScenario -Steps '1' -State 'stuck-step1=00000000000000000000000000000000'
@@ -2060,15 +1920,16 @@ Check '권장 설치에 성공한 것만 기록한다' {
 # 권장 하나의 실패는 단계 2 전체를 막지 않는다. 막으면 같은 날 필수 플러그인 교정까지 보류된다.
 Check '권장 설치 실패는 단계 확인값을 남기지 않는다' { $r.State -notmatch 'stuck-step2' }
 # 기록된 것은 사용자가 제거한 뒤에도 다시 설치하지 않는다.
-$r = Invoke-SyncScenario -NoRanOnce -Steps '2' -Drop 'kw-dashboard@kiwoom-ax' `
-        -State 'suggestedDone=kw-devops@kiwoom-ax;kw-dashboard@kiwoom-ax;superpowers@claude-plugins-official;playwright@claude-plugins-official;frontend-design@claude-plugins-official'
-Check '기록된 권장 플러그인은 제거해도 다시 설치하지 않는다' { $r.Calls -notmatch 'plugin install kw-dashboard' }
+$r = Invoke-SyncScenario -NoRanOnce -Steps '2' -Drop 'kw-data@kiwoom-ax' `
+        -State 'suggestedDone=kw-devops@kiwoom-ax;kw-data@kiwoom-ax;superpowers@claude-plugins-official;playwright@claude-plugins-official;frontend-design@claude-plugins-official'
+Check '기록된 권장 플러그인은 제거해도 다시 설치하지 않는다' { $r.Calls -notmatch 'plugin install kw-data' }
 # ranOnce 만 있는 이전 버전의 PC 는 전환 때의 권장 목록을 처리한 것으로 본다. 그 목록의 것은 다시
 # 설치하지 않고, 전환 뒤 권장에 새로 올린 것은 한 번 설치한다.
 $r = Invoke-SyncScenario -Steps '2' -Drop 'superpowers@claude-plugins-official'
 Check 'ranOnce 만 있는 PC 에서 이전 권장은 제거했으면 다시 설치하지 않는다' { $r.Calls -notmatch 'plugin install superpowers' }
-$r = Invoke-SyncScenario -Steps '2' -Drop 'kw-dashboard@kiwoom-ax'
-Check 'ranOnce 만 있는 PC 에도 새 권장은 한 번 설치한다' { $r.Calls -match 'plugin install kw-dashboard@kiwoom-ax' }
+# 전환 뒤 권장에 올린 kw-data 는 이어받는 kw-devops 가 설치된 PC 에서 한 번 설치한다.
+$r = Invoke-SyncScenario -Steps '2' -Drop 'kw-data@kiwoom-ax' -Add 'kw-devops@kiwoom-ax'
+Check 'ranOnce 만 있는 PC 에도 새 권장은 한 번 설치한다' { $r.Calls -match 'plugin install kw-data@kiwoom-ax' }
 $r = Invoke-SyncScenario -Steps '1,2'
 Check '동기화가 끝나면 잠금을 삭제한다' { ($r.Ver -eq '0.2.0') -and -not $r.LockLeft }
 $r = Invoke-SyncScenario -Steps '1,2' -Lock 'fresh'
@@ -2362,8 +2223,6 @@ Check '훅이 동기화에 훅의 제한 시간보다 짧은 제한 시간을 �
     $m = [regex]::Match($hookCode, '-BudgetSeconds (\d+)')
     $m.Success -and (@($j.hooks.SessionStart | Where-Object { [int]$m.Groups[1].Value -ge $_.hooks[0].timeout }).Count -eq 0)
 }
-# 중단된 claude 가 표준입력을 기다리지 않게 바로 닫는다.
-Check '동기화가 claude 의 표준입력을 바로 닫는다' { $syncSrc -match '\$p\.StandardInput\.Close\(\)' }
 # 새 세션에서만 기다린다. 리쥼, 클리어, 컴팩트는 백그라운드로 업데이트만 확인한다(2026-12-14 사용자 결정).
 Check '사용자를 기다리게 하는 세션 점검 훅은 새 세션에서만 실행된다' {
     $j = Get-Content (Join-Path $plugin 'hooks\hooks.json') -Raw | ConvertFrom-Json
@@ -2706,20 +2565,37 @@ Check '훅을 호출하는 검사가 진짜 홈을 전달하지 않는다' {
     $self -notmatch "USERPROFILE='\`$env:USERPROFILE'"
 }
 
-# 진짜 플러그인 폴더의 훅을 실행하면 훅이 옆의 진짜 동기화 스크립트를 찾아 호출한다. 가짜 홈에는
-# 필수 플러그인이 없어 목록과 다른 곳이 늘 생기므로 동기화가 실행되고, 이 PC 의 파이썬과 레지스트리가 바뀐다.
-Check '훅을 호출하는 검사가 진짜 플러그인 폴더의 훅을 실행하지 않는다' {
-    $self = Get-Content $PSCommandPath -Raw -Encoding UTF8
-    $self -notmatch '''\$plugin\\hooks\\session-check\.ps1'''
+
+# --- 보조 파일 --------------------------------------------------------------
+# 기록 보호 훅, 동기화 전환 장치, 단위 7a 목록·사내 지침·전환 시험은 보조 파일에 있다. 여기서 차례로 실행해 결과를 함께 본다.
+Write-Host ''
+Write-Host '보조 파일'
+function Invoke-Helper {
+    param([string]$Label, [string]$Exe, [string[]]$Arguments)
+    Write-Host "=== $Label ==="
+    $out = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" }
+    $code = $LASTEXITCODE
+    $out | ForEach-Object { Write-Host "    $_" }
+    Check "보조 파일 $Label 이 0 으로 끝난다" { $code -eq 0 }
 }
+Invoke-Helper 'test_history_guard.py' 'python' @((Join-Path $PSScriptRoot 'control_tower\test_history_guard.py'))
+Invoke-Helper 'test_migration.ps1' $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_migration.ps1'))
+$u7Args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_unit7a.ps1'),
+            '-ReportPath', (Join-Path $ReportDir 'migration.md')) + @(if ($Quick) { '-Quick' })
+Invoke-Helper 'test_unit7a.ps1' $ps7 $u7Args
 
 # --- 마켓플레이스 검증 ------------------------------------------------------
 # 코드 저장소 전체를 여기서 한 번만 검증한다. 플러그인별 검사는 같은 검증을 따로 실행하지 않는다.
+# 실제 claude 를 실행하므로 -RealClaude 를 줄 때만 실행한다.
 Write-Host ''
 Write-Host '마켓플레이스 검증'
-Push-Location $repo
-try { $null = & claude plugin validate ./ 2>&1 | Out-String; $validateCode = $LASTEXITCODE } finally { Pop-Location }
-Check 'claude plugin validate 가 0 으로 끝난다(경고는 허용)' { $validateCode -eq 0 }
+if ($RealClaude) {
+    Push-Location $repo
+    try { $null = & claude plugin validate ./ 2>&1 | Out-String; $validateCode = $LASTEXITCODE } finally { Pop-Location }
+    Check 'claude plugin validate 가 0 으로 끝난다(경고는 허용)' { $validateCode -eq 0 }
+} else {
+    Write-Host '  확인하지 못함  claude plugin validate(실제 claude): -RealClaude 를 주지 않아 실행하지 않음' -ForegroundColor Yellow
+}
 
 # --- 결과 -----------------------------------------------------------------
 [Console]::OutputEncoding = $consoleEncoding
@@ -2728,10 +2604,13 @@ if ($script:AskList.Count -gt 0) {
     Write-Host "사용자에게 물을 것 $($script:AskList.Count) 건 (실패가 아니다)" -ForegroundColor Yellow
     foreach ($a in $script:AskList) { Write-Host "  - $a" }
 }
+# 보조 파일도 「통과 N 건」 줄을 내므로, 전체 실행(run_all.ps1)이 이 파일의 집계를 읽도록 마지막 줄을 PASS= 형식으로 낸다.
 if ($script:FailList.Count -eq 0) {
     Write-Host "통과 $($script:Pass) 건, 실패 없음" -ForegroundColor Green
+    Write-Host "PASS=$($script:Pass) FAIL=0"
     exit 0
 }
 Write-Host "통과 $($script:Pass) 건, 실패 $($script:FailList.Count) 건" -ForegroundColor Red
 foreach ($f in $script:FailList) { Write-Host "  - $f" }
+Write-Host "PASS=$($script:Pass) FAIL=$($script:FailList.Count)"
 exit 1

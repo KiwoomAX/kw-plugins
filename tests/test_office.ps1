@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # kw-office 플러그인 검사(재건축 단위 4의 완료 기준).
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_office.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_office.ps1 [-RealClaude]
 #
 # kw-office 는 kw-doc-formats 의 스킬 6개와 kw-dashboard 의 엑셀 스킬 2개를 복사해 모은 플러그인이다.
 # 검사는 스킬 스크립트를 임시 폴더의 엑셀로 실제 실행해 결과를 본다. 문구 검사는 설계 9절의 예외
@@ -9,8 +9,10 @@
 # 사내 공용 폴더의 출처 대응표는 읽지 않는다. tests/office/run_offline.py 가 검사용 대응표(tests/office/rules.json)를 대신 읽게 한다.
 #
 # -PluginDir 로 다른 폴더를 검사할 수 있다(기본값 plugins/kw-office).
+# -RealClaude 를 주면 실제 claude 로 플러그인을 불러와 확인한다(임시 CLAUDE_CONFIG_DIR). 주지 않으면 그 항목은 실행하지 않고
+# 확인하지 못함으로 출력한다. 실제 claude 확인은 승인을 받은 뒤 tests/test_real_claude.ps1 -Run 으로 한다.
 
-param([string]$PluginDir = '')
+param([string]$PluginDir = '', [switch]$RealClaude)
 
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -105,7 +107,11 @@ foreach ($n in $Skills.Keys) {
 }
 
 Write-Host '--- 복사본과 원본 ---'
-# 스크립트와 화면 파일은 동작을 바꾸지 않고 복사한다. SKILL.md 는 다른 스킬을 가리키는 줄만 바뀔 수 있다.
+# 스크립트와 화면 파일은 동작을 바꾸지 않고 복사한다. 옮긴 뒤 일부러 고친 파일만 아래 목록에 이유와 함께 적는다.
+# 이전 플러그인 폴더는 다음 릴리즈에 삭제하므로 고치지 않는다.
+$fixedAfterCopy = @{
+    'extracting-excel-queries/scripts/_ooxml.py' = '자체 점검이 임시 폴더를 남기던 결함을 고침(2026-12-21)'
+}
 foreach ($n in $Skills.Keys) {
     $src = Join-Path $Repo $Skills[$n]
     $dst = Join-Path $skillRoot $n
@@ -119,15 +125,17 @@ foreach ($n in $Skills.Keys) {
     Assert "$n 의 SKILL.md 밖 파일 목록이 원본과 같다($($files.Count)개)" ((Test-Path -LiteralPath $dst) -and $diff.Count -eq 0) ($diff -join '; ')
     $changed = @(foreach ($f in $files) {
         $d = Join-Path $dst $f
+        if ($fixedAfterCopy.ContainsKey("$n/$($f -replace '\\', '/')")) { continue }
         if (-not (Test-Path -LiteralPath $d) -or (Get-FileHash -LiteralPath (Join-Path $src $f)).Hash -ne (Get-FileHash -LiteralPath $d).Hash) { $f }
     })
     Assert "$n 의 스크립트·화면 파일 내용이 원본과 같다" ((Test-Path -LiteralPath $dst) -and $changed.Count -eq 0) ($changed -join '; ')
 
-    # 원본 SKILL.md 에서 플러그인 이름 붙은 스킬 참조가 없는 줄은 새 SKILL.md 에 그대로 남아야 한다(내용 누락 방지).
+    # 원본 SKILL.md 에서 플러그인 이름 붙은 스킬 참조가 없는 줄이 새 SKILL.md 에 그대로 있는지 본다. 2026-12 문구 정리(docs/style-guide.md)가
+    # 줄을 일부러 고쳤으므로 실패로 세지 않고, 바뀐 줄 수만 참고로 출력한다.
     $orig = (Read-TextOrEmpty (Join-Path $src 'SKILL.md')) -split '\r?\n'
     $new  = [Collections.Generic.HashSet[string]]::new([string[]]((Read-TextOrEmpty (Join-Path $dst 'SKILL.md')) -split '\r?\n'))
     $lost = @($orig | Where-Object { $_.Trim() -ne '' -and -not ($_ -match "$OwnPlugins`:") -and -not $new.Contains($_) })
-    Assert "$n SKILL.md 가 참조 줄 밖의 원본 줄을 모두 유지한다" ((Test-Path -LiteralPath $dst) -and $lost.Count -eq 0) ("빠진 줄 $($lost.Count)개, 첫 줄: " + (Short ($lost | Select-Object -First 1)))
+    Write-Host "참고  $n SKILL.md 에서 원본과 달라진 줄(참조 줄 제외) $($lost.Count)개"
 }
 
 Write-Host '--- 문구 정리 규칙 ---'
@@ -269,8 +277,13 @@ try {
 Write-Host '--- 실제 클로드 코드로 불러오기 ---'
 # claude --plugin-dir 로 불러와 스킬 목록을 본다. 모델 호출 없이 끝나는 「plugin details」 명령을 쓴다.
 # 사용자 설정을 바꾸지 않도록 CLAUDE_CONFIG_DIR 를 임시 폴더로 지정한다.
-$claude = Get-Command claude -ErrorAction SilentlyContinue
-Assert 'claude 명령이 있다' ($null -ne $claude)
+if (-not $RealClaude) {
+    Write-Host '확인하지 못함  실제 claude 로 불러오기(plugin details·plugin validate): -RealClaude 를 주지 않아 실행하지 않음' -ForegroundColor Yellow
+    $claude = $null
+} else {
+    $claude = Get-Command claude -ErrorAction SilentlyContinue
+    Assert 'claude 명령이 있다' ($null -ne $claude)
+}
 if ($null -ne $claude) {
     $cfg = Join-Path ([IO.Path]::GetTempPath()) ("kw-office-claude-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $cfg | Out-Null

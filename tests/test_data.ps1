@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # kw-data 플러그인 검사.
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_data.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_data.ps1 [-RegistrySelfcheck]
 #
 # kw-data 는 kw-devops 의 searching-winus·searching-document·managing-sandbox 를 옮기고, DBGateway 주소·접근 키·
 # 사내 인증서(AX2_CA) 처리를 lib/gateway.py 와 reference/gateway.md 로 모은다. 사내 서버와 닿는 통로는 바꾸지 않는다.
@@ -9,6 +9,11 @@
 # 사내 서버에는 요청을 보내지 않는다. 파이썬은 tests/data/fake_net.py 가 urllib·httpx 를 가짜로 바꾸고 소켓 연결·
 # 브라우저 열기·레지스트리 읽기를 막는다. 리포트 검색(pwsh)은 Invoke-RestMethod·Invoke-WebRequest 를 같은 이름의 함수로
 # 가리고, 혹시 실제 명령이 실행되어도 나가지 못하게 프록시를 127.0.0.1:9 로 둔다.
+#
+# -RegistrySelfcheck 를 주면 fetch_manifest.py --selfcheck 도 실행한다. 그 자체 점검은 HKCU\Environment 에 값을 잠깐 만들었다
+# 삭제하므로(레지스트리 쓰기) 기본 실행에서는 실행하지 않고 확인하지 못함으로 출력한다. sandbox.py --selfcheck 는 레지스트리를
+# 쓰지 않아 늘 실행한다.
+param([switch]$RegistrySelfcheck)
 
 $ErrorActionPreference = 'Stop'
 $Repo     = Split-Path -Parent $PSScriptRoot
@@ -261,7 +266,10 @@ try {
     $u2 = Invoke-Fake 'utf8-sandbox' @{ KIWOOM_ACCESS_KEY = 'kwam_test_key'; PYTHONIOENCODING = 'cp949' } $SandboxRules @('script', $Paths.new.Sandbox, 'describe', '--schema', 'BS', '--table', 't')
     Assert 'sandbox.py 는 CP949 출력 설정에서도 − 를 출력함' ($u2.Exit -eq 0 -and $u2.Out.Contains('−'))
     $script:AllRuns.Add($u1); $script:AllRuns.Add($u2)
-    foreach ($s in @(@{ n = 'fetch_manifest.py'; p = $Paths.new.Fetch }, @{ n = 'sandbox.py'; p = $Paths.new.Sandbox })) {
+    $selfTargets = @(@{ n = 'sandbox.py'; p = $Paths.new.Sandbox })
+    if ($RegistrySelfcheck) { $selfTargets = @(@{ n = 'fetch_manifest.py'; p = $Paths.new.Fetch }) + $selfTargets }
+    else { Write-Host '확인하지 못함  fetch_manifest.py --selfcheck(레지스트리 HKCU\Environment 쓰기): -RegistrySelfcheck 를 주지 않아 실행하지 않음' -ForegroundColor Yellow }
+    foreach ($s in $selfTargets) {
         $self = if (Test-Path $s.p) { Invoke-WithEnv @{ PYTHONDONTWRITEBYTECODE = '1'; PYTHONIOENCODING = 'utf-8' } { & python $s.p --selfcheck 2>&1 | Out-String } } else { '' }
         Assert "$($s.n) --selfcheck 통과" ((Test-Path $s.p) -and $LASTEXITCODE -eq 0 -and $self -match 'selfcheck ok')
     }

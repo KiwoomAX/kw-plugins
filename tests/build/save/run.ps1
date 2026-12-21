@@ -12,7 +12,8 @@
 #                         반응하지 않는지, 실제 금지 명령은 계속 거부하는지(빈틈 점검표 「훅↔입력」). 저장 흐름 가드 항목만
 #                         이 단위의 합격 조건이다. 기록 보호 훅 항목은 결과 끝에 「단위 7a 에서 고침」으로 따로 적고 세지 않는다
 #   2. moved_github.ps1   tests/test_github.ps1 의 동작 검사를 새 경로(plugins/kw-build)로 옮긴 검사
-#   3. save_timing.ps1    실패 조건 4·5 시간 판정, 결과를 timing.md 끝에 덧붙임(-SkipTiming 이면 실행하지 않고 실패로 센다)
+#   3. save_timing.ps1    실패 조건 4·5 시간 판정, 결과를 timing.md 끝에 덧붙임(-SkipTiming 이면 실행하지 않고 확인하지 못함으로 출력한다.
+#                         빠른 실행 tests/test_build.ps1 -Quick 이 쓴다)
 #   4. 리더 작업 공간(D:\projects\kw-plugins\.claude\worktrees\rebuild) 의 git status 가 비어 있음
 #   5. 이 실행이 임시 폴더에 만든 kwbs-* 폴더가 남지 않음(남았으면 실패로 세고 지운다)
 # 실제 claude 명령, 실제 홈·레지스트리·사용자 환경 변수 변경, GitHub·사내 서버 접속이 없다.
@@ -94,7 +95,7 @@ Add-Result 'moved_github.ps1' ($psCode -eq 0 -and $sum.Success -and $sum.Groups[
 
 Write-Host '=== 3. save_timing.ps1 ==='
 if ($SkipTiming) {
-    Add-Result 'save_timing.ps1' $false '(-SkipTiming 으로 실행하지 않음: 실패 조건 4·5 확인하지 못함)'
+    Write-Host '참고  save_timing.ps1 확인하지 못함(-SkipTiming 으로 실행하지 않음: 실패 조건 4·5 시간 판정)'
 } else {
     & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'save_timing.ps1') -ReportPath $ReportPath 2>&1 | ForEach-Object { "$_" } | Write-Host
     Add-Result 'save_timing.ps1' ($LASTEXITCODE -eq 0) "(기록: $ReportPath)"

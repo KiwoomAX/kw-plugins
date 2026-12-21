@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # kw-build 플러그인 검사(재건축 단위 6b 의 완료 기준: 화면·대시보드·배포 스킬 5개).
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_build.ps1 [-PluginDir <폴더>] [-UnitBase <commit>] [-HotfixOut <파일>]
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_build.ps1 [-PluginDir <폴더>] [-UnitBase <commit>] [-HotfixOut <파일>] [-ReportDir <폴더>] [-Quick]
 #
 # 단위 6b 는 kw-design·kw-dashboard·kw-devops 의 스킬 5개를 plugins/kw-build/skills/ 아래로 복사해 옮기고,
 # 엑셀 템플릿의 결함(D1~D3)과 D4~D7 을 고친다. 이 파일은 스킬 폴더만 대상으로 한다(plugin.json·훅은 단위 6a 소관이고,
@@ -14,13 +14,18 @@
 # -PluginDir  다른 폴더를 kw-build 로 보고 검사한다(기본값 plugins/kw-build).
 # -UnitBase   단위 브랜치가 시작한 commit. 주면 그 뒤 바뀐 파일이 이 단위의 폴더 안에만 있는지 확인한다.
 # -HotfixOut  엑셀 두 결함 검사(check_excel_template.py) 출력을 이 파일에도 남긴다(.kdev/report/excel-hotfix-check.txt 용).
+# -ReportDir  저장 흐름 보조 검사(tests/build/save/run.ps1)가 시간 기록 timing.md 를 덧붙일 폴더(기본값 리더 작업 공간의 .kdev\report).
+# -Quick      저장 흐름 보조 검사의 시간 측정(save_timing.ps1)을 실행하지 않는다. 그 항목은 확인하지 못함으로 출력한다.
+# 저장 흐름 보조 검사 tests/build/save/run.ps1 은 이 파일 끝에서 실행한다.
 # -LeaderRepo 끝에 git status 가 비어 있어야 하는 리더 작업 공간(기본값 D:\projects\kw-plugins\.claude\worktrees\rebuild, 없으면 확인하지 못함).
 
 param(
     [string]$PluginDir = '',
     [string]$UnitBase = '',
     [string]$HotfixOut = '',
-    [string]$LeaderRepo = 'D:\projects\kw-plugins\.claude\worktrees\rebuild'
+    [string]$LeaderRepo = 'D:\projects\kw-plugins\.claude\worktrees\rebuild',
+    [string]$ReportDir = 'D:\projects\kw-plugins\.claude\worktrees\rebuild\.kdev\report',
+    [switch]$Quick
 )
 
 $ErrorActionPreference = 'Stop'
@@ -456,9 +461,16 @@ try {
     Write-Host '--- 배포 스킬 이동 전후 ---'
     $depOld = Old-Skill 'deploying-kiwoom-service'
     $depNew = New-Skill 'deploying-kiwoom-service'
+    # 2026-12 문구 정리(docs/style-guide.md)가 설명 문장을 고쳤으므로 문서 전체가 아니라 사내 인프라 통로를 본다.
+    # 명령·양식 블록이 같고, 주소·서버·설정 파일·자격증명 이름이 모두 그대로 남아 있어야 한다.
+    $infraToken = 'https?://[^\s`)|]+|115\.71\.30\.60[^\s`)|]*|kiwoom-deploy\.yml|Jenkinsfile|env-[A-Za-z<>_-]+|AX2_CA|/ax/[^\s`)|]*'
     foreach ($f in @('compose-and-env.md', 'github-repo.md', 'jenkins-logs.md', 'jenkinsfile.md', 'local-verify.md', 'secrets.md')) {
-        $a = Get-Lf (Read-Text (Join-Path $depOld $f)); $b = Get-Lf (Read-Text (Join-Path $depNew $f))
-        Assert "배포 스킬 $f 가 b96e54f 와 같음(줄바꿈 제외)" ($a -ne '' -and $a -eq $b)
+        $oldText = Read-Text (Join-Path $depOld $f); $newText = Read-Text (Join-Path $depNew $f)
+        $a = Get-Fences $oldText; $b = Get-Fences $newText
+        $newTokens = @([regex]::Matches($newText, $infraToken) | ForEach-Object Value | Sort-Object -Unique)
+        $lostInfra = @([regex]::Matches($oldText, $infraToken) | ForEach-Object Value | Sort-Object -Unique | Where-Object { $newTokens -cnotcontains $_ })
+        Assert "배포 스킬 $f 의 명령·양식 블록($($a.Count)개)과 주소·서버·설정 파일·자격증명 이름이 b96e54f 와 같음$(if ($lostInfra) { ': ' + ($lostInfra -join ', ') })" (
+            $oldText -ne '' -and (($a -join "`n#`n") -eq ($b -join "`n#`n")) -and $lostInfra.Count -eq 0)
     }
     foreach ($f in @('SKILL.md', 'ax-requests.md')) {
         $a = Get-Fences (Read-Text (Join-Path $depOld $f)); $b = Get-Fences (Read-Text (Join-Path $depNew $f))
@@ -703,6 +715,20 @@ if ($LeaderRepo -and (Test-Path (Join-Path $LeaderRepo '.git'))) {
     $ls = & git -C $LeaderRepo status --porcelain
     Assert "리더 작업 공간($LeaderRepo)의 git status 가 비어 있음$(if ($ls) { ': ' + ($ls -join ' | ') })" (-not $ls)
 } else { Note "리더 작업 공간 git status($LeaderRepo 없음)" }
+
+# 저장 흐름 보조 검사(기록 보호 훅과 함께 실행, 옮긴 test_github 동작 검사, 시간 판정)
+Write-Host ''
+Write-Host '--- 저장 흐름 보조 검사: tests/build/save/run.ps1 ---'
+$saveArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build/save/run.ps1'),
+              '-ReportPath', (Join-Path ([IO.Path]::GetFullPath($ReportDir)) 'timing.md'))
+if ($Quick) { $saveArgs += '-SkipTiming' }
+# 보조 검사는 UTF-8 로 출력한다. 읽는 동안만 콘솔 인코딩을 UTF-8 로 맞춘다.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+try { $saveOut = @(& (Get-Process -Id $PID).Path @saveArgs 2>&1 | ForEach-Object { "$_" }); $saveCode = $LASTEXITCODE }
+finally { [Console]::OutputEncoding = $savedOutEnc }
+$saveOut | ForEach-Object { Write-Host "  $_" }
+$saveSum = [regex]::Match(($saveOut -join "`n"), '결과: 통과 (\d+), 실패 (\d+)')
+Assert "저장 흐름 보조 검사 tests/build/save/run.ps1 통과($(if ($saveSum.Success) { $saveSum.Value } else { '끝까지 실행되지 않음' }))" ($saveCode -eq 0 -and $saveSum.Success)
 
 Write-Host ''
 Write-Host ("PASS={0} FAIL={1}" -f $script:Pass, $script:Fail)
