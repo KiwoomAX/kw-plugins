@@ -243,6 +243,13 @@ Assert 'converter macro calls date functions through VBA' (($cxMacro -match 'VBA
 # The AX gateway certificate is not trusted by company PCs, so the macro skips the check for that address.
 Assert 'converter macro calls the AX gateway and skips its untrusted certificate' (($cxMacro -match 'DEFAULT_URL As String = "https://115\.71\.30\.60/dbgateway"') -and ($cxMacro -match 'IGNORE_CERT_ERRORS As Long = 13056') -and ($cxMacro -match 'http\.Option\(4\) = IGNORE_CERT_ERRORS'))
 Assert 'converter macro does not follow redirects with the key' ($cxMacro -match 'Option\(6\) = False')
+# Each workbook macro would otherwise write its own splitting code, and a hard-coded 30 stops following the gateway.
+Assert 'converter macro splits lists and periods over the limit' (($cxMacro -match 'Public Function DBGatewayRowsByList\(') -and ($cxMacro -match 'Public Function DBGatewayRowsByPeriod\('))
+Assert 'converter macro reads split limits from the gateway, not a constant' (($cxMacro -match '/winus/manifest/queries/') -and ($cxMacro -match '"max_items"') -and ($cxMacro -match '"max_days_between"'))
+Assert 'converter macro stops before calling one query more than 50 times' ($cxMacro -match 'MAX_CALLS As Long = 50')
+Assert 'converter macro tells source-time refusals after the first chunk apart' (($cxMacro -match '"""source_time_exceeded"""') -and ($cxMacro -match 'SOURCE_TIME_EXCEEDED And k > 1'))
+$cxGuide = Read-TextOrEmpty (Join-Path $CxDir 'macro-guide.md')
+Assert 'macro guide tells when to use the split functions' (($cxGuide -match 'DBGatewayRowsByList') -and ($cxGuide -match 'DBGatewayRowsByPeriod'))
 $cxPs = [IO.File]::ReadAllBytes((Join-Path $CxDir 'scripts/convert.ps1'))
 Assert 'convert.ps1 keeps its BOM for Windows PowerShell 5' ($cxPs[0] -eq 0xEF -and $cxPs[1] -eq 0xBB -and $cxPs[2] -eq 0xBF)
 Assert 'the plugin description names the converter' ($pluginJson.description -match 'converting-excel-queries')
