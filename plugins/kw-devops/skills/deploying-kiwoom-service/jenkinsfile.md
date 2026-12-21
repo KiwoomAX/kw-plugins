@@ -9,7 +9,7 @@ SKILL.md 의 3단계에서 연다. 소속 조직에 따라 쓰는 파일이 다�
 
 ## KiwoomAX — `kiwoom-deploy.yml`
 
-KiwoomAX 저장소의 `Jenkinsfile` 은 실행되지 않는다. Jenkins 의 `Kiwoom-AX1` » `KiwoomAX` 조직 폴더가 공통 파이프라인을 직접
+KiwoomAX 저장소의 `Jenkinsfile` 은 실행되지 않는다. Jenkins 의 `Kiwoom-AX1` » `본부 대시보드` 조직 폴더가 공통 파이프라인을 직접
 실행하고, 저장소에서는 저장소 최상위의 `kiwoom-deploy.yml` 값만 읽는다. **`Jenkinsfile` 을 만들지 않는다.**
 
 ```yaml
