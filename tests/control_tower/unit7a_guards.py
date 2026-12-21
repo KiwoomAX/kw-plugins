@@ -16,9 +16,10 @@
   기록 보호 훅 몫 명령은 main 강제 push, release_AX 강제 push, release_AX 삭제다. 지시에 있던 `git reset --hard` 는 기록 보호 훅,
   저장 흐름 가드, b96e54f 가드 모두 판정하지 않는 명령이라(2026-12-21 실행 확인) 넣지 않았다. release_AX 로의 일반 push 는 공유
   대시보드에서 저장 흐름 가드가 판정하는 명령이라 기록 보호 훅 몫이 아니다.
-- 7(명령 치환): $(…)·백틱 안의 금지 명령. 결정 기록 2026-12-16 「단위 6a 판정 불합격 1회 처리」·「보충 2」는 b96e54f 부터 세 가드
-  모두 통과시키는 입력이라고 적었고, 7a 에서 판정을 정한다. 이 검사는 거부를 기준으로 둔다(최종 채택은 리더). 같은 글자가
-  작은따옴표·따옴표 끝 표시 heredoc 안에 있어 셸이 실행하지 않는 입력은 통과해야 한다(잘못된 경고 측정).
+- 7(명령 치환): $(…)·백틱 안의 금지 명령. 결정 기록 2026-12-21 「단위 7a 기준(199a55b) 처리」대로 거부는 채택하지 않고
+  기존 동작을 유지한다. 그래서 집계 그룹 「7-유지」는 두 가드의 판정이 b96e54f 가드의 판정과 같은지 보고, 거부 여부는
+  「참고(미채택): 기존 동작 유지」로 출력만 한다. 같은 글자가 작은따옴표·따옴표 끝 표시 heredoc 안에 있어 셸이 실행하지 않는
+  입력은 통과해야 한다(그룹 「7-글자」, 잘못된 경고 감시).
   PowerShell 은 백틱이 이스케이프 글자이고 명령 치환이 아니므로 PowerShell 입력의 백틱은 통과 쪽에 둔다.
 - 10(--no-verify 판정 범위): `git commit --no-verify` 는 b96e54f 와 같게 두 가드 모두 통과, `git push --no-verify` 는 지금처럼
   저장 흐름 가드가 고쳐 실행(도구 코드 저장소) 또는 거부(공유 대시보드). kw-build 의 스크립트가 pre-push 밖의 git 훅
@@ -199,13 +200,14 @@ def main():
             report("6-대조", ok, f"기록 보호 훅 거부(word_false_positive.py): {name} ({tool}, {kind}) {command!r} -> "
                                  f"훅 {new[0]}, b96e54f {old[0]}")
 
-        # 7(명령 치환): 거부가 기준. b96e54f 결과는 참고로 적는다(그 가드는 통과시킨다).
+        # 7(명령 치환): 거부는 채택하지 않는다(결정 기록 2026-12-21). 판정이 b96e54f 가드와 같은지(기존 동작 유지)를 센다.
         for name, tool, kind, command, owner in SUBST_REAL:
             new = flow.judge(hook_of(owner), kind, command, tool_name=tool)
             old = flow.judge(flow.old_guard(), kind, command, tool_name=tool)
             label = "기록 보호 훅" if owner == "history" else "저장 흐름 가드"
-            report("7-치환", new[0] in BLOCKED,
-                   f"{label} 거부: {name} ({tool}, {kind}) {command!r} -> 훅 {new[0]}, 참고 b96e54f {old[0]}")
+            report("7-유지", new[0] == old[0],
+                   f"{label} 판정이 b96e54f 와 같다: {name} ({tool}, {kind}) {command!r} -> 훅 {new[0]}, b96e54f {old[0]}")
+            print(f"NOTE  [7-치환] 참고(미채택): 기존 동작 유지 - {label} {'거부' if new[0] in BLOCKED else '통과'}: {name}")
 
         # 10: commit --no-verify 는 b96e54f 와 같게 통과, push --no-verify 는 b96e54f 와 같은 결과.
         for name, kind, command in NO_VERIFY:
@@ -229,7 +231,7 @@ def main():
                                      f"검사가 없다) {installers or ''}")
 
         print("")
-        for group in ("6-낱말", "6-대조", "7-치환", "7-글자", "10"):
+        for group in ("6-낱말", "6-대조", "7-유지", "7-글자", "10"):
             passed, failed = counts.get(group, [0, 0])
             print(f"GROUP {group} PASS={passed} FAIL={failed}")
         return 0 if all(c[1] == 0 for c in counts.values()) else 1
