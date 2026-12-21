@@ -437,13 +437,13 @@ def _blank_comments(command):
 
 
 # Bash 도구 입력인가. main 이 훅 입력의 tool_name 으로 정한다. heredoc 본문은 Bash 도구 입력에서만 비운다.
-# PowerShell 도구 입력이나 tool_name 이 없는 입력은 비우지 않는다. 아래 heredoc 처리는 저장 흐름 가드
-# (kw-build 의 save_guard.py)의 _heredoc_open·_blank_heredocs 와 같은 규칙이다(2026-12-17
-# 결정). 두 파일을 함께 고친다.
+# PowerShell 도구 입력이나 tool_name 이 없는 입력은 비우지 않는다.
+# 아래 heredoc 처리는 저장 흐름 가드(kw-build 의 save_guard.py)의 _heredoc_open·_blank_heredocs 와
+# 같은 규칙이다(2026-12-17 결정). 두 파일을 함께 고친다.
 _BASH_INPUT = [False]
 
-# 본문을 비우는 heredoc 의 여는 줄에 들어가면 안 되는 글자다. 파이프·명령 나누기·백그라운드 실행·묶음·명령 치환·프로세스
-# 치환($(·<(·>( 는 괄호로 잡는다)·역슬래시·백틱이 있으면 본문이 셸에 넘어갈 수 있다.
+# 본문을 비우는 heredoc 의 여는 줄에 들어가면 안 되는 글자다(2026-12-16 결정). 파이프·명령 나누기·백그라운드 실행·묶음·
+# 명령 치환·프로세스 치환($(·<(·>( 는 괄호로 잡는다)·역슬래시·백틱이 있으면 본문이 셸에 넘어갈 수 있다.
 HEREDOC_LINE_FORBIDDEN = set("|&;{}()`\\")
 HEREDOC_OPS = ("<<<", "<<-", "<<", ">>", ">")
 HEREDOC_OPEN = ("<<", "<<-")
