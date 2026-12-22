@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "kw-data",
+  "displayName": "KW Data",
+  "description": "사내 데이터를 조회하고 저장하는 스킬. searching-winus 는 DBGateway 에 등록된 쿼리를 찾아 WINUS·우리펀드서비스 데이터를 직접 조회하거나, 쿼리 id 와 인자로 호출하는 코드를 쓴다. searching-document 는 사내 리포트 검색으로 fnguide 리포트를 키워드와 기간으로 찾아 보여 주고 원문 PDF 를 받는다. managing-sandbox 는 접근 키로 DBGateway 샌드박스에 테이블을 만들고 행을 조회·삽입·수정·삭제한다. DBGateway 주소·접근 키·사내 인증서 처리는 lib/gateway.py 한 곳에서 정한다. 사내망과 파이썬을 전제한다.",
+  "author": { "name": "KiwoomAX" },
+  "license": "UNLICENSED",
+  "keywords": ["kiwoom", "query-gateway", "winus", "sandbox", "fnguide"]
+}

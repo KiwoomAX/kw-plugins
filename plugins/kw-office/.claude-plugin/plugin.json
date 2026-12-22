@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "kw-office",
+  "displayName": "KW Office",
+  "description": "모든 직원이 쓰는 업무 문서·엑셀 이해 스킬 모음. 한글·PDF·발표자료·엑셀·워드 파일을 읽고 만드는 스킬 6개와, 업무 엑셀의 계산 과정을 설명하고 엑셀이 읽어 오는 쿼리를 꺼내고 DB 직접 접속 엑셀을 DBGateway 조회 매크로로 바꾸는 스킬 3개가 있다.",
+  "author": { "name": "KiwoomAX" },
+  "license": "UNLICENSED",
+  "keywords": ["documents", "hwp", "pdf", "pptx", "xlsx", "docx", "excel", "korean"]
+}

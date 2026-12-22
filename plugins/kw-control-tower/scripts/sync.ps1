@@ -548,7 +548,7 @@ if (-not $WhatIfOnly) {
 try {
 
 # 상태 파일에는 단계가 기억해야 하는 것만 적는다. 라이브러리 목록 확인값(requirements), 마켓플레이스를 업데이트한 시각
-# (refreshed), 권장 기록(suggestedDone), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
+# (refreshed), 권장 기록(suggestedDone), 비활성화를 다시 시도할 권장 플러그인(followsOff), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
 # 다른 마켓플레이스는 이름마다 업데이트를 마친 commit 번호(synced-), 하루 실패 횟수와 실패한 플러그인(fails-), 제한 시간에 걸려
 # 남은 업데이트(partial-), GitHub 를 확인하지 못한 날짜(unchecked-)를 적는다.
 # 이전 버전이 적은 ranOnce 는 권장 기록으로 전환할 때만 읽는다.
@@ -719,9 +719,10 @@ try {
             # 판정되기 때문이다. 그때 사용자가 이전 플러그인 ID 를 비활성화해 두었다면 install 이 그 뜻을 조용히
             # 뒤집는다. 활성화 자체는 회사가 필수로 정했으니 맞지만, 알리지 않고 지나가면 아래
             # '다시 활성화한 것' 이 비어 사용자가 자기 결정이 뒤집힌 줄 모른다.
+            # replacedBy 는 플러그인 ID 하나이거나 여러 개(배열)다. 여러 개면 그 가운데 이 플러그인이 있는지 본다.
             $wasOff = $false
             foreach ($rp in @($manifest.retiredPlugins)) {
-                if ((Get-Prop $rp 'replacedBy') -ne $id) { continue }
+                if (@(Get-Prop $rp 'replacedBy') -notcontains $id) { continue }
                 $oldId = Get-Prop $rp 'id'
                 if ($oldId -and (Get-Prop $enabled $oldId) -eq $false) { $wasOff = $true }
             }
@@ -746,24 +747,121 @@ try {
     # 권장은 플러그인마다 한 번만 설치한다. 설치했거나 이미 있던 것은 suggestedDone 에 적고, 사용자가
     # 나중에 제거해도 다시 설치하지 않는다. uninstall 은 흔적을 모두 삭제해 제거한 것과 처음 보는 것이
     # 구별되지 않으므로 이 기록이 유일한 근거다. 설치에 실패한 것만 다음에 다시 시도한다.
+    #
+    # 권장 항목은 플러그인 ID 이거나 { "id": <플러그인 ID>, "follows": <이전 플러그인 ID> } 다. follows 는 이전 권장
+    # 플러그인을 이어받는 새 플러그인에 적고, 사용자가 이전 플러그인에 내린 결정을 새 플러그인에도 그대로 적용한다.
+    # 이전 플러그인을 제거했으면(suggestedDone 에 있고 설치되어 있지 않음) 새 플러그인도 설치하지 않고 처리한 것으로 적는다.
+    # 이전 플러그인을 비활성화해 두었으면 새 플러그인을 설치한 뒤 비활성화한다(2026-09-29 사용자 결정: 비활성화한 권장 플러그인은 그대로 둔다).
+    #
+    # 이전 플러그인이 설치되어 있는지는 설치 기록의 설치 폴더가 실제로 있는지로 본다(필수·폐기 판정과 같은 기준).
+    # 설치 기록 파일(installed_plugins.json)이 아예 없으면 판정 근거가 없으므로 이번에는 설치하지 않고 suggestedDone 에도 적지 않는다.
+    #
+    # 새 플러그인을 설치한 뒤 비활성화에 실패하면 suggestedDone 에 적지 않고 플러그인 ID 를 followsOff 에 적는다.
+    # 이전 플러그인은 단계 3 이 곧 제거하므로, 다음 동기화는 이전 플러그인을 다시 보지 않고 이 기록만 보고 비활성화를 다시 시도한다.
     $done = @(Get-SuggestedDone $state)
-    foreach ($id in @(if (-not $UpdateOnly) { $manifest.suggested })) {
-        if ($done -contains $id) { continue }
+    $offLeft = @(if ($state.ContainsKey('followsOff')) { $state['followsOff'].Split(';') | Where-Object { $_ } })
+    $ipFileHere = Test-Path -LiteralPath (Join-Path $pluginsDir 'installed_plugins.json')
+    foreach ($item in @(if (-not $UpdateOnly) { $manifest.suggested })) {
+        if ($item -is [string]) { $id = $item; $follows = '' }
+        else { $id = "$(Get-Prop $item 'id')"; $follows = "$(Get-Prop $item 'follows')" }
+        if (-not $id) { continue }
+        if ($done -contains $id) { $offLeft = @($offLeft | Where-Object { $_ -ne $id }); continue }
+        if ($offLeft -contains $id) {
+            # 지난 동기화에서 비활성화하지 못한 플러그인이다. 설치 기록 파일이 아예 없으면 제거했는지 알 수 없으므로
+            # 이번에는 판단하지 않고 followsOff 에 남긴다.
+            if (-not $ipFileHere) {
+                Say "$id : 설치 기록 파일이 없어 설치 여부를 알 수 없습니다. 다음 동기화에서 다시 판단합니다."
+                continue
+            }
+            # 설치 폴더가 실제로 없으면 사용자가 제거한 것으로 보고, 사용자가 이미 비활성화해 두었으면 그대로 두고 처리한 것으로 적는다.
+            $here = $false
+            foreach ($scope in @(Get-Prop $installedOf $id)) {
+                $p = Get-Prop $scope 'installPath'
+                if ($p -and (Test-Path -LiteralPath $p)) { $here = $true }
+            }
+            if (-not $here -or (Get-Prop $enabled $id) -eq $false) {
+                $done += $id
+                $offLeft = @($offLeft | Where-Object { $_ -ne $id })
+                continue
+            }
+            if (Invoke-Claude @('plugin', 'disable', $id) -Optional) {
+                Note "이어받는 $follows 를 비활성화해 두셔서 권장 플러그인도 비활성화했습니다: $id"
+                $script:Restart = $true
+                $done += $id
+                $offLeft = @($offLeft | Where-Object { $_ -ne $id })
+            }
+            else { Fail '2' "권장 플러그인을 비활성화하지 못했습니다: $id. 직접 비활성화하려면 claude plugin disable $id 를 실행해 주십시오." -NoStuck }
+            continue
+        }
         if ($null -ne (Get-Prop $installedOf $id)) { $done += $id; continue }
+        $keepOff = $false
+        if ($follows) {
+            if (-not $ipFileHere) {
+                Say "$id : 설치 기록 파일이 없어 이어받는 $follows 의 설치 여부를 알 수 없습니다. 다음 동기화에서 다시 판단합니다."
+                continue
+            }
+            $prevHere = $false
+            foreach ($scope in @(Get-Prop $installedOf $follows)) {
+                $p = Get-Prop $scope 'installPath'
+                if ($p -and (Test-Path -LiteralPath $p)) { $prevHere = $true }
+            }
+            if (-not $prevHere -and $done -contains $follows) {
+                Say "$id : 이어받는 $follows 를 제거해 두셔서 설치하지 않습니다."
+                $done += $id
+                continue
+            }
+            $keepOff = $prevHere -and ((Get-Prop $enabled $follows) -eq $false)
+        }
         if (Invoke-Claude @('plugin', 'install', $id) -Optional) {
             Note "권장 플러그인을 설치했습니다: $id"
             $script:Restart = $true
-            $done += $id
+            if ($keepOff) {
+                if (Invoke-Claude @('plugin', 'disable', $id) -Optional) {
+                    Note "이어받는 $follows 를 비활성화해 두셔서 권장 플러그인도 비활성화했습니다: $id"
+                    $done += $id
+                }
+                else {
+                    # 다시 설치하지 않도록 followsOff 에 적고, 다음 동기화가 비활성화만 다시 시도한다.
+                    $offLeft += $id
+                    Fail '2' "권장 플러그인을 비활성화하지 못했습니다: $id. 직접 비활성화하려면 claude plugin disable $id 를 실행해 주십시오." -NoStuck
+                }
+            }
+            else { $done += $id }
         }
         else { Fail '2' "권장 플러그인 설치에 실패했습니다: $id" -NoStuck }
     }
-    if (-not $WhatIfOnly) { $state['suggestedDone'] = ($done -join ';') }
+    # 권장 목록에서 빠진 플러그인은 다시 시도하지 않는다. 업데이트만 하는 동기화는 목록을 보지 않았으므로 줄이지 않는다.
+    if (-not $UpdateOnly) {
+        $listed = @(foreach ($item in @($manifest.suggested)) { if ($item -is [string]) { $item } else { "$(Get-Prop $item 'id')" } })
+        $offLeft = @($offLeft | Where-Object { $listed -contains $_ })
+    }
+    if (-not $WhatIfOnly) {
+        $state['suggestedDone'] = ($done -join ';')
+        if ($offLeft.Count) { $state['followsOff'] = (@($offLeft | Select-Object -Unique) -join ';') } else { $state.Remove('followsOff') }
+    }
 
     # 우리 마켓플레이스에서 온 플러그인의 설치된 버전이 릴리즈된 버전보다 낮으면 업데이트한다. 자동 업데이트가 해 주기로 되어
     # 있는 일인데 실제로는 멈추는 것을 확인했다. install 은 이미 설치된 것에 쓰지 않는다.
     # 사용자가 비활성화해 둔 값을 true 로 덮기 때문이고, 버전만 바꾸는 것은 update 다.
     $ipPath = Join-Path $pluginsDir 'installed_plugins.json'
     $ipOf = Get-Prop (Read-Json $ipPath) 'plugins'
+    function Test-ReplacedOnDisk([string]$Id) {
+        # 폐기 목록의 이 플러그인 항목에 적힌 대체 플러그인이 모두 설치 폴더에 있으면 $true 다. 단계 3 과 같은 기준이다.
+        $rp = @($manifest.retiredPlugins | Where-Object { (Get-Prop $_ 'id') -eq $Id }) | Select-Object -First 1
+        if ($null -eq $rp) { return $false }
+        $by = @(Get-Prop $rp 'replacedBy' | Where-Object { $_ })
+        if ($by.Count -eq 0) { return $false }
+        $ipNowOf = Get-Prop (Read-Json $ipPath) 'plugins'
+        foreach ($b in $by) {
+            $onDisk = $false
+            foreach ($scope in @(Get-Prop $ipNowOf $b)) {
+                $pth = Get-Prop $scope 'installPath'
+                if ($pth -and (Test-Path -LiteralPath $pth)) { $onDisk = $true }
+            }
+            if (-not $onDisk) { return $false }
+        }
+        return $true
+    }
     foreach ($mk in @($manifest.marketplaces)) {
         if ((Get-Prop $mk 'ours') -ne $true) { continue }
         $mkName = Get-Prop $mk 'name'
@@ -778,6 +876,10 @@ try {
             $old = @(Get-Prop $ipOf $pluginId | Where-Object { @($null, 'user') -contains (Get-Prop $_ 'scope') } |
                      ForEach-Object { "$(Get-Prop $_ 'version')" } | Where-Object { Test-OlderVersion $_ $released })
             if ($old.Count -eq 0) { continue }
+            # 폐기 목록에 있고 대체 플러그인이 모두 설치 폴더에 있는 이전 플러그인은 업데이트하지 않는다. 단계 3 이 곧바로
+            # 제거하고, 마켓플레이스에서 빠진 뒤에는 업데이트가 실패해 같은 실패를 세션마다 다시 알리게 되기 때문이다
+            # (설계 2026-12-16 8.3 「다음 릴리즈 전까지 동기화하지 않은 PC」). 대체가 아직 없으면 지금처럼 업데이트한다.
+            if (Test-ReplacedOnDisk $pluginId) { continue }
             $ok = Invoke-Claude @('plugin', 'update', $pluginId, '--scope', 'user')
             if ($WhatIfOnly) { continue }
             # 명령의 성공 여부가 아니라 설치 기록의 버전으로 확인한다. 명령이 성공했으면 기록이 바뀔 때까지 3초까지 기다리고,
@@ -845,17 +947,21 @@ try {
 
         # 대체가 확인된 뒤에만 제거한다. 먼저 제거하고 설치가 실패하면 그 플러그인이 아예
         # 없는 PC 가 된다(2026-09-06 이 PC 에서 문서 스킬이 그렇게 사라졌다).
-        $by = Get-Prop $p 'replacedBy'
-        if ($by) {
-            $ipNow = Read-Json (Join-Path $pluginsDir 'installed_plugins.json')
-            $entryNow = Get-Prop (Get-Prop $ipNow 'plugins') $by
-            $replacedOnDisk = $false
-            foreach ($scope in @($entryNow)) {
-                $pth = Get-Prop $scope 'installPath'
-                if ($pth -and (Test-Path -LiteralPath $pth)) { $replacedOnDisk = $true }
-            }
-            if (-not $replacedOnDisk) {
-                Say "$id : 대체할 $by 가 아직 설치되지 않아 그대로 둡니다."
+        # replacedBy 는 플러그인 ID 하나이거나 여러 개(배열)다. 기능이 둘로 나뉜 플러그인은 여러 개를 적고,
+        # 그 플러그인이 모두 설치 폴더에 있을 때만 제거한다. 하나라도 없으면 그 기능이 빠진 PC 가 된다.
+        $by = @(Get-Prop $p 'replacedBy' | Where-Object { $_ })
+        if ($by.Count -gt 0) {
+            $ipNowOf = Get-Prop (Read-Json (Join-Path $pluginsDir 'installed_plugins.json')) 'plugins'
+            $notYet = @($by | Where-Object {
+                $onDisk = $false
+                foreach ($scope in @(Get-Prop $ipNowOf $_)) {
+                    $pth = Get-Prop $scope 'installPath'
+                    if ($pth -and (Test-Path -LiteralPath $pth)) { $onDisk = $true }
+                }
+                -not $onDisk
+            })
+            if ($notYet.Count -gt 0) {
+                Say "$id : 대체할 $($notYet -join ', ') 가 아직 설치되지 않아 그대로 둡니다."
                 continue
             }
         }

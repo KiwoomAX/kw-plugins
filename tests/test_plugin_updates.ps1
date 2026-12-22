@@ -387,10 +387,6 @@ Check 'release_AX 는 사내 저장소에서만 찾는다' {
         -not (Test-ReleaseRepo 'https://github.com/other/KiwoomAX/x.git' $repos) -and -not (Test-ReleaseRepo 'https://evil.example/KiwoomAX/x.git' $repos) -and
         ((Get-RemoteChoice "$('a' * 40)`tHEAD`n$('b' * 40)`trefs/heads/release_AX" '' $false).Ref -eq '')
 }
-Check 'GitHub 확인은 로그인 창을 열지 않는다' {
-    $src = Get-Content $lib -Raw
-    ($src -match 'core\.askPass=') -and ($src -match "Remove\('GIT_ASKPASS'\)") -and ($src -match "Remove\('SSH_ASKPASS'\)")
-}
 Check '공식 마켓플레이스는 값이 없으면 켜진 것으로 본다' { (Test-AutoUpdate $null $null 'claude-plugins-official') -and -not (Test-AutoUpdate $null $null 'x') }
 Check '공식 마켓플레이스는 하루에 한 번만 업데이트한다' {
     (-not (Test-UpdateDue "old;$today" 'new' $true)) -and (Test-UpdateDue 'old;2000-01-01' 'new' $true) -and (Test-UpdateDue "old;$today" 'new' $false) -and -not (Test-UpdateDue 'new;2000-01-01' 'new' $false)

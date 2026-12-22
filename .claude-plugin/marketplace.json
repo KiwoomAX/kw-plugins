@@ -9,7 +9,7 @@
       "name": "kw-control-tower",
       "source": "./plugins/kw-control-tower",
       "version": "0.1.4",
-      "description": "사내 플러그인 목록을 들고 이 PC를 그 목록에 맞춘다. 세션이 시작할 때 어긋난 곳을 찾고, 어긋난 곳이 있을 때만 맞춤을 돌려 고친다."
+      "description": "이 PC를 목록(manifest.json)에 맞게 고친다. 세션이 시작할 때 목록과 다른 곳을 찾고, 다른 곳이 있을 때만 동기화를 실행해 고친다."
     },
     {
       "name": "kw-doc-formats",
@@ -40,6 +40,24 @@
       "source": "./plugins/kw-github",
       "version": "0.1.4",
       "description": "git·GitHub 를 모르는 사무직 직원이 Claude Code 로 만든 기능 코드를 회사 GitHub(KiwoomAX)에 남기게 하는 플러그인. 작업 폴더를 준비하고, 기능 단위가 끝나면 묻지 않고 commit 하며, push(업로드)는 바뀐 내용을 검토 화면으로 보여 드리고 개발자가 확인한 작업만 한다. 올리기 전에 비밀값과 데이터 파일을 걸러 낸다. 파이썬과 GitHub CLI(gh)를 전제한다."
+    },
+    {
+      "name": "kw-office",
+      "source": "./plugins/kw-office",
+      "version": "0.1.4",
+      "description": "모든 직원이 쓰는 업무 문서·엑셀 이해 스킬 모음. 한글·PDF·발표자료·엑셀·워드 파일을 읽고 만드는 스킬 6개와, 업무 엑셀의 계산 과정을 설명하고 엑셀이 읽어 오는 쿼리를 꺼내고 DB 직접 접속 엑셀을 DBGateway 조회 매크로로 바꾸는 스킬 3개가 있다."
+    },
+    {
+      "name": "kw-data",
+      "source": "./plugins/kw-data",
+      "version": "0.1.4",
+      "description": "사내 데이터를 조회하고 저장하는 스킬. searching-winus 는 DBGateway 에 등록된 쿼리를 찾아 WINUS·우리펀드서비스 데이터를 직접 조회하거나, 쿼리 id 와 인자로 호출하는 코드를 쓴다. searching-document 는 사내 리포트 검색으로 fnguide 리포트를 키워드와 기간으로 찾아 보여 주고 원문 PDF 를 받는다. managing-sandbox 는 접근 키로 DBGateway 샌드박스에 테이블을 만들고 행을 조회·삽입·수정·삭제한다. DBGateway 주소·접근 키·사내 인증서 처리는 lib/gateway.py 한 곳에서 정한다. 사내망과 파이썬을 전제한다."
+    },
+    {
+      "name": "kw-build",
+      "source": "./plugins/kw-build",
+      "version": "0.1.4",
+      "description": "git·GitHub 를 모르는 사무직 직원이 클로드 코드로 만든 기능 코드를 회사 GitHub(KiwoomAX)에 남기게 하는 도구 만들기 플러그인. 작업 폴더를 등록하고, 기능 단위가 끝나면 묻지 않고 commit 하며, push(업로드)는 바뀐 내용을 검토 화면으로 보여 드리고 개발자가 확인한 작업만 한다. 올리기 전에 비밀값과 데이터 파일을 걸러 낸다. 파이썬과 GitHub CLI(gh)를 전제한다."
     }
   ]
 }

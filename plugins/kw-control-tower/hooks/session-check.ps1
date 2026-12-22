@@ -389,6 +389,11 @@ try {
     if ($disabled.Count -gt 0) {
         Add-Note 2 "필수 플러그인이 비활성화되어 있습니다: $($disabled -join ', ')"
     }
+    # 지난 동기화가 권장 플러그인을 설치한 뒤 비활성화에 실패하면 상태 파일의 followsOff 에 적는다. 동기화 단계 2 가 다시 시도한다.
+    $offLeft = @("$($kwState['followsOff'])" -split ';' | Where-Object { $_ })
+    if ($offLeft.Count -gt 0) {
+        Add-Note 2 "권장 플러그인 비활성화를 다시 시도합니다: $($offLeft -join ', ')"
+    }
 
     # --- 질문 3. 폐기한 플러그인이 남았나 ----------------------------------
     $staleP = [System.Collections.ArrayList]::new()
@@ -656,32 +661,7 @@ try {
         Add-Note 1 '내려받은 마켓플레이스를 14일 넘게 업데이트하지 않았습니다.'
     }
 
-    # --- 질문 13. 사내 GitHub 로그인이 되어 있나 ---------------------------
-    # 화면에 알리지 않고 클로드에게만 전달한다(2026-12-14 사용자 결정). kw-plugins 는 공개 코드 저장소라 설치와
-    # 업데이트에 로그인이 필요 없고, 코드를 올리거나 비공개 코드 저장소를 받을 때만 필요하다.
-    #
-    # 파일로 알 수 있는 것은 "로그인한 적 있다" 까지다. 토큰이 만료되거나 취소되어도 파일은
-    # 남는다. 그것까지 확인하려면 gh 를 실행하고 네트워크에 나가야 한다.
-    $script:Budget.Files++
-    $ghHosts = Join-PathText (Join-PathText $env:APPDATA 'GitHub CLI') 'hosts.yml'
-    $loggedIn = $false
-    if (Test-Exists $ghHosts) {
-        foreach ($line in [System.IO.File]::ReadAllLines($ghHosts, $script:U8)) {
-            if ($line -match '^\s*github\.com\s*:') { $loggedIn = $true; break }
-        }
-    }
-    # 클로드가 대신 실행하면 gh 가 브라우저를 열지 않으므로 코드 입력 페이지를 start 로 먼저
-    # 연다. 두 명령을 ; 로 이었으므로 cmd 에서는 동작하지 않는다. 근거는 설계 문서의 「로그인
-    # 명령은 코드 입력 페이지를 먼저 연다」에 있다.
-    $loginCommand = 'start https://github.com/login/device; gh auth login --web --git-protocol https --skip-ssh-key --clipboard'
-
-    # 로그인은 사람이 브라우저에서 승인할 때까지 끝나지 않아, 도구의 기본 제한 시간 2분으로는 끊긴다(PR #42 리뷰).
-    $browserHint = "먼저 '열리는 브라우저 페이지에 Ctrl+V 로 코드를 붙여 넣고 승인하십시오'라고 본문에 알리고, 제한 시간을 10분으로 두고 실행하라."
-    if (-not $loggedIn) {
-        $hint = 'GitHub 에 로그인되어 있지 않다. 플러그인 설치와 업데이트에는 로그인이 필요 없으니 로그인하라고 하지 마라. ' +
-                "코드를 GitHub 에 올리거나 비공개 코드 저장소를 받을 때만 로그인을 안내하라. 명령은 $loginCommand 이다. 대신 실행할 때는 $browserHint"
-        Add-QuietRule $hint
-    }
+    # 질문 13(GitHub 로그인 안내)은 kw-build 의 기능 저장 훅으로 옮겼다. 업로드하는 사람에게만 필요한 안내이기 때문이다.
 
     # --- 질문 14. 전역 설정에 outputStyle 항목이 있나 ------------------------
     # 항목이 없을 때만 목록과 다르다고 본다. 값이 무엇이든 항목이 있으면 사용자가 정한 것이라 말하지 않는다.
@@ -900,7 +880,7 @@ function Send-Hook {
         $ctx += '다음 규칙은 사용자에게 먼저 언급하지 말고, 해당하는 작업을 할 때만 지켜라. ' + ($quietRules -join ' ')
     }
     if ($pending.Count -gt 0) {
-        $ctx += '전역 CLAUDE.md 에서 지운 원문이 `{0}` 에 있다. 사용자의 첫 요청을 처리하기 전에 먼저 파일 이름 끝에 `.처리중` 을 붙여 다른 세션이 같은 파일을 처리하지 않게 하라. 이름을 바꾸지 못하면 다른 세션이 맡은 것이니 처리하지 마라. 파일을 읽고, 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리와 같은 행동을 같은 방향으로 지시하는 내용만 버려라. 플러그인 지시와 다르거나 플러그인 지시에 예외를 두는 내용은 사용자의 결정이므로 남겨라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 지운 줄이 `@파일` 이면 연결만 지운 것이고 연결된 파일은 그대로 있다. 그 파일(상대 경로는 `~/.claude/` 기준)을 읽어 같은 기준으로 판단하고, 남길 내용이 있으면 파일 경로와 언제 열어야 하는지를 적은 전역 메모리 항목을 만들어라. 그 파일은 고치거나 지우지 마라. 끝나면 이름 끝을 `.done` 으로 바꿔라. 무엇을 옮겼는지, 무엇을 어떤 근거(파일과 행)로 버렸는지 사용자에게 표로 알려라.' -f ($pending -join ', ')
+        $ctx += '전역 CLAUDE.md 에서 지운 원문이 `{0}` 에 있다. 사용자의 첫 요청을 처리하기 전에 먼저 파일 이름 끝에 `.처리중` 을 붙여 다른 세션이 같은 파일을 처리하지 않게 하라. 이름을 바꾸지 못하면 다른 세션이 맡은 것이니 처리하지 마라. 파일을 읽고, 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리가 이미 같은 지시를 하는 내용만 버려라. 플러그인 지시와 다르거나 플러그인 지시에 예외를 두는 내용은 사용자의 결정이므로 남겨라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 지운 줄이 `@파일` 이면 연결만 지운 것이고 연결된 파일은 그대로 있다. 그 파일(상대 경로는 `~/.claude/` 기준)을 읽어 같은 기준으로 판단하고, 남길 내용이 있으면 파일 경로와 언제 열어야 하는지를 적은 전역 메모리 항목을 만들어라. 그 파일은 고치거나 지우지 마라. 끝나면 이름 끝을 `.done` 으로 바꿔라. 무엇을 옮겼는지, 무엇을 어떤 근거(파일과 행)로 버렸는지 사용자에게 표로 알려라.' -f ($pending -join ', ')
     }
     $out.hookSpecificOutput.additionalContext = $ctx -join "`n`n"
     [System.Text.Json.JsonSerializer]::Serialize($out, [hashtable], (Get-JsonOption))

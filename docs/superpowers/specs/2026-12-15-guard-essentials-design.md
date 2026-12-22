@@ -1,5 +1,7 @@
 # kw-github 가드를 꼭 지킬 것만 막도록 줄이는 설계
 
+> 2026-12-16 재건축 설계(`2026-12-16-rebuild-design.md`)로 바뀐 내용이 있다.
+
 ## 왜 바꾸는가
 
 `kw-github` 의 가드 훅(`plugins/kw-github/hooks/git_guard.py`)은 KiwoomAX 코드 저장소 전체를 넓게 막는다. 그런데 막은 작업을
