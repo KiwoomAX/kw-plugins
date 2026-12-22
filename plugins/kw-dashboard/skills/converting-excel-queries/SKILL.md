@@ -27,6 +27,8 @@ uv run --system-certs --no-project --with-requirements "<스킬>\..\extracting-e
 powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\convert.ps1" -Action install -Plan "<작업 폴더>\plan.json"
 # 시험. -Tests 를 빼면 계획의 시험을 모두 차례로 실행한다
 powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\convert.ps1" -Action test -Plan "<작업 폴더>\plan.json" -TestCopy "<작업 폴더>\same.xlsm" -Tests "같은 조건"
+# 받은 응답을 시험에 다시 쓰게 저장. 저장한 응답으로 시험할 때는 위 명령에 -Replies "<작업 폴더>\replies" 를 붙인다
+uv run --system-certs --no-project python "<스킬>\scripts\save_reply.py" --id 12 --args "<작업 폴더>\args.json" --reply "<작업 폴더>\reply.json" --out "<작업 폴더>\replies"
 # 비교
 uv run --system-certs --no-project --with-requirements "<스킬>\..\extracting-excel-queries\scripts\requirements.txt" python "<스킬>\scripts\compare.py" "<원본>" "<작업 폴더>\same.xlsm" --key "표 이름=열1,열2" --out "<작업 폴더>\compare.json"
 # 연결 삭제. 이름이 여러 개면 | 로 구분한다
@@ -70,11 +72,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\convert.ps
 - `not_converted`의 매크로 안 SQL, 파워쿼리, OLE DB 연결은 이 스킬이 바꾸지 않는다. 무엇이 남는지 종류와 위치를 알린다.
 - DB 계정으로 직접 접속하는 조회는 어느 시스템의 데이터인지 구분하지 않고 모두 전환 대상으로 본다.
 
+- 결과마다 `state`를 본다. 필터와 요약 행은 공통 함수가 처리하므로 알리기만 한다. 시트 보호와 숨긴 머리글은 매크로가 값을 넣지 못하므로 해제해도 되는지 묻는다. 수식 열에 직접 넣은 값은 조회할 때 수식으로 바뀌므로 남겨야 하는 값인지 묻는다.
+
 찾은 조회를 표로 보인다. 열은 연결 이름, 무엇을 조회하는지, 조건 칸, 결과 시트, 결과를 사용하는 곳이다.
 
 ## 4. 등록 쿼리 확인
 
-`searching-winus`로 연결마다 SQL이 읽는 테이블을 모두 사용하는 등록 쿼리를 찾는다. 이름이나 설명만으로 정하지 않고, 엑셀에 저장된 조건(`saved_value`)으로 한 번 조회해 저장된 값과 비교한다. 조건을 바꿔 가며 여러 번 조회하지 않는다. 날짜별로 쌓이는 결과(시계열 데이터)면 저장된 값의 마지막 날짜를 끝으로 한 최근 기간만 한 번 조회해 비교한다. 기간은 쿼리 한 번에 받을 수 있는 한도 안에서 정한다.
+`searching-winus`로 연결마다 SQL이 읽는 테이블을 모두 사용하는 등록 쿼리를 찾는다. 이름이나 설명만으로 정하지 않고, 엑셀에 저장된 조건(`saved_value`)으로 한 번 조회해 저장된 값과 비교한다. 조건을 바꿔 가며 여러 번 조회하지 않는다. 날짜별로 쌓이는 결과(시계열 데이터)면 저장된 값의 마지막 날짜를 끝으로 한 최근 기간만 한 번 조회해 비교한다. 기간은 쿼리 한 번에 받을 수 있는 한도 안에서 정한다. 이때 받은 응답은 7단계의 시험에 다시 쓰도록 `save_reply.py`로 저장한다. 인자는 매크로에서 붙일 순서대로 적는다.
 
 | 판정 | 기준 | 다음 |
 |---|---|---|
@@ -124,6 +128,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\convert.ps
      "modules": [{ "name": "FruitSales", "file": "FruitSales.bas" }],
      "sheet_events": [{ "sheet": "조건", "file": "condition-sheet.txt" }],
      "buttons": [{ "sheet": "조건", "cell": "D1", "name": "btnUpdateFruit", "caption": "매출 조회", "macro": "UpdateFruit" }],
+     "tables": ["표_과일"],
      "tests": [
        { "name": "같은 조건", "run": "UpdateFruit" },
        { "name": "다른 날짜", "set": [{ "sheet": "조건", "cell": "B1", "value": "20300103" }] },
@@ -132,10 +137,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\convert.ps
    }
    ```
 
+   `tables`에는 매크로가 값을 넣는 표를 모두 적는다. 표 없이 시트에 바로 넣으면 `결과!A2`처럼 시트와 첫 칸을 적는다.
+
 3. 보안 설정을 승인받는다. 매크로를 넣으려면 엑셀의 "VBA 프로젝트 개체 모델에 안전하게 액세스"를 잠시 켜야 한다고 알리고, 승인하면 `install`에 `-AllowVbaAccess`를 붙인다. 스크립트가 끝나면서 원래 값으로 되돌린다.
 4. `install`을 실행한다. 여러 번 실행하면 같은 이름의 매크로와 버튼을 바꿔 넣는다.
-5. `test`를 "같은 조건"만으로 실행하고 `compare.py`로 원본과 비교한다. `--key`에는 조회 결과 표마다 행을 구분하는 열을 적는다.
-6. `test`를 다른 조건과 잘못된 조건으로 실행한다. 시험 사본은 5번과 다른 이름으로 만든다. 다른 조건은 연결마다 하나만 하고, 시계열 데이터면 기준일을 며칠만 뒤로 옮겨 적은 행만 받게 한다. 잘못된 조건은 요청하기 전에 멈추는 조건(빈칸, 없는 날짜)으로만 하고, 이전 값이 남는지 확인한다. 자동 조회가 걸린 칸에 값을 넣는 시험에는 `run`을 함께 적지 않는다.
+5. `test`를 "같은 조건"만으로 실행하고 `compare.py`로 원본과 비교한다. 4단계에서 저장한 응답이 있으면 `-Replies`를 붙여 같은 조회를 다시 보내지 않는다. 모든 표에 값을 넣어 본다. 결과의 `tables_not_tested`에 표가 남으면 그 표를 넣는 시험을 추가한다. 남아 있으면 `unlink`가 연결을 삭제하지 않는다. `--key`에는 조회 결과 표마다 행을 구분하는 열을 적는다.
+6. `test`를 다른 조건과 잘못된 조건으로 실행한다. 시험 사본은 5번과 다른 이름으로 만든다. 다른 조건은 저장한 응답 없이 실제로 요청하는 시험이다. 접근 키와 통신을 확인하도록 행이 적은 조회 하나로 하고, 한 매크로가 여러 조회를 함께 부르면 보낼 횟수를 먼저 알린다. 조건을 받는 방법이 연결마다 다르면 다른 방법마다 하나씩 한다. 시계열 데이터면 기준일을 며칠만 뒤로 옮겨 적은 행만 받게 한다. 잘못된 조건은 요청하기 전에 멈추는 조건(빈칸, 없는 날짜)으로만 하고, 이전 값이 남는지 확인한다. 자동 조회가 걸린 칸에 값을 넣는 시험에는 `run`을 함께 적지 않는다.
    나눠 받는 매크로가 시험에서 2번째 이후 묶음에 원본 사용 한도를 넘었다는 오류로 멈추면, 전환을 마치지 않고 그 조건과 오류를 사용자에게 알린다. 평소 사용에서도 같은 자리에서 멈추므로 한도 확장이나 쿼리 등록이 필요하다.
 7. 값이 같은 연결을 `unlink`로 삭제한다. 사용자가 사용하기로 한 "일부 다름" 연결도 삭제한다.
 

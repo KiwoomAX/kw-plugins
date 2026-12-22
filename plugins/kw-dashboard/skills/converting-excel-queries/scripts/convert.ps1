@@ -5,10 +5,13 @@
 #
 #   convert.ps1 -Action check                                      보안 설정의 지금 값을 보인다
 #   convert.ps1 -Action install -Plan plan.json [-AllowVbaAccess]  전환본에 매크로 · 자동 조회 · 버튼을 넣는다
-#   convert.ps1 -Action test    -Plan plan.json -TestCopy <경로> [-Tests 'a|b'] [-TestSeconds 300]
+#   convert.ps1 -Action test    -Plan plan.json -TestCopy <경로> [-Tests 'a|b'] [-Replies <폴더>] [-TestSeconds 300]
 #                                                                  전환본의 사본에서 조건을 바꾸고 매크로를 실행한다. 이름을 적으면 그 시험만 한다
+#                                                                  Replies 를 적으면 쿼리를 DBGateway 에 요청하지 않고 그 폴더에 저장한 응답(save_reply.py)을 쓴다
+#                                                                  값을 넣고 확인까지 마친 표를 계획 폴더의 written-tables.json 에 적는다
 #                                                                  시험 하나가 TestSeconds 초를 넘기면 작업용 엑셀을 끝내고, 시험이 하나라도 실패하면 남은 시험은 하지 않는다
 #   convert.ps1 -Action unlink  -Plan plan.json -Connections 'a|b' 전환본에서 이름으로 고른 연결을 삭제한다. 값은 남는다. 이름은 | 로 구분한다
+#                                                                  시험에서 값을 넣어 보지 않은 표가 있으면 삭제하지 않는다
 #
 # 종료 코드: 0 성공 · 2 시작하기 전에 멈춤 · 3 작업 중 실패(전환본은 그대로) · 4 시험 매크로에 오류 있음 · 5 보안 설정을 켜도 되는지 승인 필요
 #            6 보안 설정을 원래 값으로 되돌리지 못함
@@ -17,6 +20,7 @@ param(
     [string]$Plan,
     [string]$TestCopy,
     [string]$Tests,
+    [string]$Replies,
     [string]$Connections,
     [switch]$AllowVbaAccess,
     [ValidateRange(10, 3600)] [int]$TestSeconds = 300
@@ -31,7 +35,7 @@ $SecurityKey = 'HKCU:\Software\Microsoft\Office\16.0\Excel\Security'
 $BlockStart = "' [DBGateway 자동 조회 시작]"
 $BlockEnd = "' [DBGateway 자동 조회 끝]"
 
-$result = [ordered]@{ ok = $false; action = $Action; output = $null; excel_pid = $null; vba_access_before = $null; vba_access_after = $null; done = @(); tests = @(); connections_left = @(); notes = @() }
+$result = [ordered]@{ ok = $false; action = $Action; output = $null; excel_pid = $null; vba_access_before = $null; vba_access_after = $null; done = @(); tests = @(); tables_not_tested = @(); connections_left = @(); notes = @() }
 
 function Write-Result([int]$code) {
     if ($Plan) {
@@ -67,7 +71,7 @@ function Read-Plan {
     if (-not (Test-Path -LiteralPath $Plan)) { Stop-Before "계획 파일 없음: $Plan" }
     try { $p = Get-Content -Raw -Encoding UTF8 -LiteralPath $Plan | ConvertFrom-Json } catch { Stop-Before "계획 파일 형식 오류: $($_.Exception.Message)" }
     foreach ($k in 'source', 'output') { if (-not $p.$k) { Stop-Before "계획에 $k 없음" } }
-    foreach ($k in 'modules', 'sheet_events', 'buttons', 'tests') { if (-not $p.$k) { $p | Add-Member $k @() -Force } }
+    foreach ($k in 'modules', 'sheet_events', 'buttons', 'tests', 'tables') { if (-not $p.$k) { $p | Add-Member $k @() -Force } }
     $p.source = [IO.Path]::GetFullPath($p.source); $p.output = [IO.Path]::GetFullPath($p.output)
     if ($p.source -eq $p.output) { Stop-Before '원본과 전환본 경로가 같음' }
     if ($p.output -notmatch '\.xlsm$') { Stop-Before '전환본 이름은 .xlsm 으로 끝나야 함' }
@@ -83,6 +87,22 @@ function Read-Plan {
     }
     foreach ($m in $p.modules) { if ($m.name -notmatch '^[A-Za-z]\w{0,30}$' -or $m.name -eq 'DBGatewayCommon') { Stop-Before "모듈 이름으로 쓸 수 없음: $($m.name). 영문으로 시작하는 31자 이내" } }
     return $p
+}
+
+# 시험에서 값을 넣고 확인까지 마친 표의 이름. 매크로를 다시 넣으면 처음부터 다시 시험한다.
+function Get-WrittenPath { Join-Path (Split-Path -Parent $Plan) 'written-tables.json' }
+function Get-WrittenTables {
+    $path = Get-WrittenPath
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    @((Get-Content -Raw -Encoding UTF8 -LiteralPath $path | ConvertFrom-Json).tables)
+}
+function Add-WrittenTables([string]$joined) {
+    $all = @(@(Get-WrittenTables) + @($joined -split '\|') | Where-Object { $_ } | Select-Object -Unique)
+    @{ tables = $all } | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Get-WrittenPath)
+}
+function Get-TablesNotTested($p) {
+    $have = @(Get-WrittenTables)
+    @($p.tables | Where-Object { $have -notcontains $_ })
 }
 
 function Test-FileInUse([string]$path) {
@@ -218,6 +238,7 @@ function Start-Watchdog([int]$excelId, [string]$out) {
 
 function Invoke-Tests($excel, $wb, $tests, [int]$excelId) {
     $all = @($tests)
+    if ($Replies) { [void]$excel.Run("'$($wb.Name)'!DBGatewayUseReplies", $Replies) }
     for ($i = 0; $i -lt $all.Count; $i++) {
         $t = $all[$i]
         $entry = [ordered]@{ name = $t.name; ok = $true; error = $null; seconds = $null; status = $null }
@@ -248,6 +269,7 @@ function Invoke-Tests($excel, $wb, $tests, [int]$excelId) {
             $failed = $status -like '조회 실패*'
             if ($entry.ok -and $failed -ne [bool]$t.expect_failure) { $entry.ok = $false; $entry.error = if ($failed) { $status } else { '실패해야 하는 조건인데 조회됨' } }
         }
+        if ($entry.ok) { Add-WrittenTables ([string]$excel.Run("'$($wb.Name)'!DBGatewayWritten", 0)) }
         $result.tests += $entry
         Write-Output "시험 $($t.name): $(if ($entry.ok) { '통과' } else { '실패. ' + $entry.error }) $($entry.seconds)초 $($entry.status)"
         # 시험은 같은 파일에서 이어지므로 앞 시험이 실패하면 뒤 시험의 결과를 믿을 수 없다.
@@ -283,9 +305,18 @@ if ($Action -eq 'test') {
         if ($p.tests.Count -ne $wanted.Count) { Stop-Before "계획의 tests 에서 이름을 찾지 못함: $Tests" }
     }
     if (-not @($p.tests).Count) { Stop-Before '계획에 tests 없음' }
+    if ($Replies) {
+        $Replies = [IO.Path]::GetFullPath($Replies)
+        if (-not (Test-Path -LiteralPath $Replies -PathType Container)) { Stop-Before "저장한 응답 폴더 없음: $Replies" }
+    }
 }
+if (@($p.modules).Count -and -not @($p.tables).Count) { Stop-Before '계획에 tables 없음. 매크로가 값을 넣는 표의 이름을 모두 적음. 표가 없으면 시트!첫 칸(예: 결과!A2)을 적음' }
 $names = @($Connections -split '\|' | ForEach-Object Trim | Where-Object { $_ })
 if ($Action -eq 'unlink' -and -not $names.Count) { Stop-Before '-Connections 에 삭제할 연결 이름을 적음' }
+if ($Action -eq 'unlink') {
+    $result.tables_not_tested = @(Get-TablesNotTested $p)
+    if ($result.tables_not_tested.Count) { Stop-Before "시험에서 값을 넣어 보지 않은 표가 있어 연결을 삭제하지 않음: $($result.tables_not_tested -join ', '). test 로 이 표에 값을 넣은 뒤 다시 실행" }
+}
 
 $hadKey = Test-Path -LiteralPath $SecurityKey
 $oldAccess = Get-VbaAccess
@@ -346,6 +377,8 @@ try {
         $excel.EnableEvents = $true
         Invoke-Tests $excel $wb $p.tests $ours[0]
         if (@($result.tests | Where-Object { -not $_.ok }).Count) { $code = 4 }
+        $result.tables_not_tested = @(Get-TablesNotTested $p)
+        if ($result.tables_not_tested.Count) { $result.notes += "아직 시험에서 값을 넣어 보지 않은 표: $($result.tables_not_tested -join ', ')" }
     }
 
     if ($script:excelGone) {
@@ -361,6 +394,7 @@ try {
         $wb.Close($false); $wb = $null
         $target = if ($Action -eq 'test') { $TestCopy } else { $p.output }
         Copy-Item -LiteralPath $file -Destination $target -Force
+        if ($Action -eq 'install') { Remove-Item -LiteralPath (Get-WrittenPath) -ErrorAction SilentlyContinue }
     }
     $result.ok = ($code -eq 0)
 } catch {
