@@ -35,7 +35,7 @@ from fastapi import APIRouter, Header, HTTPException
 from gateway import client, gateway_url
 
 GATEWAY_URL = gateway_url()
-# 사내 서버 인증서를 신뢰하고 리다이렉트를 따라가지 않는 연결. 접근 키는 쓰지 않는다.
+# 인증서 확인 설정은 gateway.py 가 정하고, 리다이렉트를 따라가지 않는 연결. 접근 키는 쓰지 않는다.
 CLIENT = client()
 
 router = APIRouter()
@@ -93,6 +93,6 @@ def get_monthly_sales(since: str, x_auth_access_token: str | None = Header(defau
     return monthly_sales(since, _login_token(x_auth_access_token))
 ```
 
-- `async def` 안에서는 `httpx.AsyncClient(verify=tls_context())`(`tls_context` 는 `gateway.py` 의 함수)를 쓰고 앱이 끝날 때 닫는다. `verify` 가 없으면 사내 서버 인증서를 믿지 않아 연결이 실패한다. 동기 호출은 이벤트 루프를 차단한다.
+- `async def` 안에서는 `httpx.AsyncClient(verify=tls_context())`(`tls_context` 는 `gateway.py` 의 함수)를 쓰고 앱이 끝날 때 닫는다. `verify` 가 없으면 PC 에서 사내 서버 인증서를 확인하지 못해 연결이 실패한다. 동기 호출은 이벤트 루프를 차단한다.
 - 결과가 1,000행을 넘으면 응답의 `truncated` 가 참이다. 그때는 `order_by` 를 그대로 두고 `offset` 을 늘려 다음 페이지를 받는다. `order_by` 에는 primary key 컬럼을 끝에 넣어 행의 순서가 하나로 정해지게 한다. 같은 값이 있는 컬럼으로만 정렬하면 페이지 사이에 행이 겹치거나 빠진다.
 - 테이블의 컬럼과 primary key 는 `POST /sandbox/table/describe` 로 확인한다.

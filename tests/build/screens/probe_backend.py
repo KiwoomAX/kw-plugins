@@ -4,12 +4,12 @@
 
 - httpx 의 Client·post·get·request 를 가짜로 바꾼다. 실제 요청은 나가지 않는다.
 - 연결을 만든 자리(호출한 템플릿 파일:줄. gateway.py 복사본 안의 틀은 건너뛴다), 인증서 관련 인자(verify·cert·trust_env·transport·mounts),
-  인증서 확인 설정(verify 가 SSLContext 이면 확인 방식·호스트 이름 확인·AX2_CA 신뢰·기본 신뢰 목록 포함 여부)과 리다이렉트 설정을 기록한다.
+  인증서 확인 설정(verify 가 SSLContext 이면 확인 방식·호스트 이름 확인·기본 신뢰 목록 포함 여부)과 리다이렉트 설정을 기록한다.
 - --sentinel: 템플릿의 gateway.py 복사본에서 gateway_url()·access_key() 를 표시 값을 돌려주게 바꾼 뒤 winus·store 를 불러,
   템플릿이 주소와 키를 그 두 함수로 얻는지 본다.
 - gateway.py 복사본의 client()·tls_context() 를 실행하면 기록한다.
 - --kwdata-lib: 같은 환경에서 kw-data 원본 gateway.py 의 gateway_url()·access_key() 결과(또는 오류 문구)와 client() 가 만드는
-  연결의 인증서·리다이렉트 설정을 함께 남긴다. AX2_CA 신뢰 여부도 원본의 AX2_CA 값으로 판정한다.
+  연결의 인증서·리다이렉트 설정을 함께 남긴다.
 """
 import importlib.util
 import json
@@ -27,13 +27,11 @@ sys.path.insert(0, backend)
 import httpx  # noqa: E402
 
 KWDATA = None
-AX2_DER = None
 if kwdata_lib:
     # 원본 gateway.py. 템플릿 복사본(gateway)과 이름이 겹치지 않게 파일에서 바로 불러온다.
     _spec = importlib.util.spec_from_file_location("kwdata_gateway", os.path.join(kwdata_lib, "gateway.py"))
     KWDATA = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(KWDATA)
-    AX2_DER = ssl.PEM_cert_to_DER_cert(KWDATA.AX2_CA)
 
 CERT_KEYS = ("verify", "cert", "trust_env", "transport", "mounts")
 STATE = {"clients": [], "requests": [], "tls_calls": [], "error": None, "kwdata": None}
@@ -63,8 +61,7 @@ def tls_of(kw):
     if isinstance(v, ssl.SSLContext):
         ders = v.get_ca_certs(binary_form=True)
         out = {"kind": "context", "verify_mode": v.verify_mode.name, "check_hostname": v.check_hostname,
-               "trusts_ax2": AX2_DER in ders if AX2_DER else None,
-               "default_store": any(d != AX2_DER for d in ders)}
+               "default_store": bool(ders)}
     elif v is True:
         out = {"kind": "default"}
     elif v is False:

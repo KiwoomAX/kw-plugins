@@ -37,7 +37,7 @@ $Helpers   = Join-Path $PSScriptRoot 'build/screens'
 $NetGuard  = Join-Path $Helpers 'netguard'
 $OfficeDir = Join-Path $Repo 'plugins/kw-office'
 $KwDataLib = Join-Path $Repo 'plugins/kw-data/lib'
-$Base      = 'b96e54f'   # 이전 플러그인 폴더가 그대로여야 하는 commit
+$Base      = 'fb6cb1e'   # 이전 플러그인 폴더가 그대로여야 하는 commit
 $Python    = (Get-Command python -ErrorAction Stop).Source
 
 # 이 단위의 스킬 5개와 옮겨 오기 전 위치
@@ -122,7 +122,7 @@ function New-RunDir($name) {
 }
 
 try {
-    # ── 옮기기 전 스킬(b96e54f) 꺼내기 ──
+    # ── 옮기기 전 스킬(fb6cb1e) 꺼내기 ──
     $Old = Join-Path $Work 'old'
     New-Item -ItemType Directory -Path $Old | Out-Null
     $zip = Join-Path $Work 'old.zip'
@@ -231,10 +231,10 @@ try {
     }
 
     # 인증서·리다이렉트: kw-data 데이터 스킬과 같음(2026-12-16 사내 인증서 신뢰 추가 승인).
-    # gateway.py 복사본의 client()(또는 tls_context())로 연결해 AX2_CA 를 기본 신뢰 목록에 추가하고, 인증서 확인을 켜고, 리다이렉트를 따라가지 않는다.
+    # gateway.py 복사본의 client()(또는 tls_context())로 연결하고, AX1 주소에서만 인증서 확인을 끄고(임시), 리다이렉트를 따라가지 않는다.
     function Get-TlsCanon($t) {
         if (-not $t) { return '<기록 없음>' }
-        return ([ordered]@{ kind = $t.kind; verify_mode = $t.verify_mode; check_hostname = $t.check_hostname; trusts_ax2 = $t.trusts_ax2
+        return ([ordered]@{ kind = $t.kind; verify_mode = $t.verify_mode; check_hostname = $t.check_hostname
                 default_store = $t.default_store; follow_redirects = $t.follow_redirects } | ConvertTo-Json -Compress)
     }
     foreach ($c in @(@{ n = 'winus'; r = $wDef }, @{ n = '샌드박스 저장'; r = $sDef })) {
@@ -243,15 +243,20 @@ try {
         $got = if ($r -and @($r.requests).Count -eq 1) { Get-TlsCanon $r.requests[0].tls } else { '<요청 기록 없음>' }
         Assert "$($c.n) 요청의 인증서·리다이렉트 설정이 kw-data gateway.client() 와 같음(kw-data $ref, 템플릿 $got)" ($ref -notmatch '^<' -and $ref -eq $got)
         $t = if ($r -and @($r.requests).Count -eq 1) { $r.requests[0].tls } else { $null }
-        Assert "$($c.n) 요청이 AX2_CA 와 기본 신뢰 목록을 함께 믿고 인증서 확인을 켬(CERT_REQUIRED·호스트 이름 확인), 리다이렉트를 따라가지 않음" (
-            $t -and $t.kind -eq 'context' -and $t.trusts_ax2 -and $t.default_store -and $t.verify_mode -eq 'CERT_REQUIRED' -and $t.check_hostname -and $t.follow_redirects -eq $false)
+        Assert "$($c.n) 요청이 AX1 기본 주소에서 인증서 확인을 끄고(임시) 리다이렉트를 따라가지 않음" (
+            $t -and $t.kind -eq 'context' -and $t.verify_mode -eq 'CERT_NONE' -and $t.follow_redirects -eq $false)
         Assert "$($c.n) 실행이 gateway.py 복사본의 client() 또는 tls_context() 를 거침(호출: $(@($r.tls_calls) -join ', '))" ($r -and @($r.tls_calls).Count -gt 0)
     }
-    $verifyOff = @(Get-ChildItem $Back -Filter *.py -File -ErrorAction SilentlyContinue | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'verify\s*=\s*False|CERT_NONE|check_hostname\s*=\s*False' })
-    Assert "templates/backend 에 인증서 확인을 끄는 코드(verify=False 등)가 없음$(if ($verifyOff) { ': ' + ($verifyOff.Name -join ', ') })" ((Test-Path $Back) -and $verifyOff.Count -eq 0)
+    $https = @{ QUERY_GATEWAY_URL = 'https://gw.test.invalid/dbgateway' }
+    foreach ($c in @(@{ n = 'winus'; r = (Invoke-Probe $Back 'winus' ($key + $https)) }, @{ n = '샌드박스 저장'; r = (Invoke-Probe $Back 'store' $https) })) {
+        $t = if ($c.r -and @($c.r.requests).Count -eq 1) { $c.r.requests[0].tls } else { $null }
+        Assert "$($c.n) 요청이 AX1 이 아닌 https 주소에서는 기본 신뢰 목록으로 인증서를 확인함" ($t -and $t.default_store -and $t.verify_mode -eq 'CERT_REQUIRED' -and $t.check_hostname)
+    }
+    $verifyOff = @(Get-ChildItem $Back -Filter *.py -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'gateway.py' -and [IO.File]::ReadAllText($_.FullName) -match 'verify\s*=\s*False|CERT_NONE|check_hostname\s*=\s*False' })
+    Assert "templates/backend 의 gateway.py 밖에 인증서 확인을 끄는 코드(verify=False 등)가 없음$(if ($verifyOff) { ': ' + ($verifyOff.Name -join ', ') })" ((Test-Path $Back) -and $verifyOff.Count -eq 0)
     $tplDocs = (@(Get-ChildItem $Tpl -Recurse -Filter *.md -File -ErrorAction SilentlyContinue | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n")
-    $certPara = @(($tplDocs -split "`n\s*`n") | Where-Object { $_ -match '인증서|AX2_CA' -and $_ -match '1년' -and $_ -match '교체' })
-    Assert '템플릿 문서(templates 아래 .md)가 사내 인증서의 유효기간(1년)과 교체가 필요하다는 것을 안내함' ($certPara.Count -gt 0)
+    $certPara = @(($tplDocs -split "`n\s*`n") | Where-Object { $_ -match '인증서' -and $_ -match '임시' -and $_ -match '교체' })
+    Assert '템플릿 문서(templates 아래 .md)가 AX1 주소의 인증서 확인을 임시로 끈 사실과 교체 방법을 안내함' ($certPara.Count -gt 0)
 
     # 연결 지점이 한 곳
     $sites = @($wDef, $sDef) | Where-Object { $_ } | ForEach-Object { $_.clients } | ForEach-Object { $_.site } | Sort-Object -Unique
@@ -463,21 +468,21 @@ try {
     $depNew = New-Skill 'deploying-kiwoom-service'
     # 2026-12 문구 정리(docs/style-guide.md)가 설명 문장을 고쳤으므로 문서 전체가 아니라 사내 인프라 통로를 본다.
     # 명령·양식 블록이 같고, 주소·서버·설정 파일·자격증명 이름이 모두 그대로 남아 있어야 한다.
-    $infraToken = 'https?://[^\s`)|]+|115\.71\.30\.60[^\s`)|]*|kiwoom-deploy\.yml|Jenkinsfile|env-[A-Za-z<>_-]+|AX2_CA|/ax/[^\s`)|]*'
+    $infraToken = 'https?://[^\s`)|]+|115\.71\.30\.60[^\s`)|]*|kiwoom-deploy\.yml|Jenkinsfile|env-[A-Za-z<>_-]+|/ax/[^\s`)|]*'
     foreach ($f in @('compose-and-env.md', 'github-repo.md', 'jenkins-logs.md', 'jenkinsfile.md', 'local-verify.md', 'secrets.md')) {
         $oldText = Read-Text (Join-Path $depOld $f); $newText = Read-Text (Join-Path $depNew $f)
         $a = Get-Fences $oldText; $b = Get-Fences $newText
         $newTokens = @([regex]::Matches($newText, $infraToken) | ForEach-Object Value | Sort-Object -Unique)
         $lostInfra = @([regex]::Matches($oldText, $infraToken) | ForEach-Object Value | Sort-Object -Unique | Where-Object { $newTokens -cnotcontains $_ })
-        Assert "배포 스킬 $f 의 명령·양식 블록($($a.Count)개)과 주소·서버·설정 파일·자격증명 이름이 b96e54f 와 같음$(if ($lostInfra) { ': ' + ($lostInfra -join ', ') })" (
+        Assert "배포 스킬 $f 의 명령·양식 블록($($a.Count)개)과 주소·서버·설정 파일·자격증명 이름이 fb6cb1e 와 같음$(if ($lostInfra) { ': ' + ($lostInfra -join ', ') })" (
             $oldText -ne '' -and (($a -join "`n#`n") -eq ($b -join "`n#`n")) -and $lostInfra.Count -eq 0)
     }
     foreach ($f in @('SKILL.md', 'ax-requests.md')) {
         $a = Get-Fences (Read-Text (Join-Path $depOld $f)); $b = Get-Fences (Read-Text (Join-Path $depNew $f))
-        Assert "배포 스킬 $f 의 명령·양식 블록($($a.Count)개)이 b96e54f 와 같음" ($a.Count -gt 0 -and (($a -join "`n#`n") -eq ($b -join "`n#`n")))
+        Assert "배포 스킬 $f 의 명령·양식 블록($($a.Count)개)이 fb6cb1e 와 같음" ($a.Count -gt 0 -and (($a -join "`n#`n") -eq ($b -join "`n#`n")))
     }
     $extraDep = @(Get-ChildItem $depNew -Recurse -File -ErrorAction SilentlyContinue | Where-Object { -not (Test-Path (Join-Path $depOld $_.FullName.Substring($depNew.Length + 1))) })
-    Assert "배포 스킬에 b96e54f 에 없던 파일이 없음$(if ($extraDep) { ': ' + ($extraDep.Name -join ', ') })" ((Test-Path $depNew) -and $extraDep.Count -eq 0)
+    Assert "배포 스킬에 fb6cb1e 에 없던 파일이 없음$(if ($extraDep) { ': ' + ($extraDep.Name -join ', ') })" ((Test-Path $depNew) -and $extraDep.Count -eq 0)
 
     # ══ 9. 기존 검사에서 옮긴 동작 검사 ══
     Write-Host '--- 기존 검사(test_design·test_dashboard·test_devops)에서 옮긴 항목 ---'
@@ -497,7 +502,7 @@ try {
     $tokSha  = if ($tokBody) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($tokBody))).Replace('-', '').ToLower() } else { '' }
     $tplSha  = ([regex]::Match($dash, 'name="kw-tokens-sha256" content="([0-9a-f]{64})"')).Groups[1].Value
     Assert 'designing-kiwoom-frontend: tokens.css 와 대시보드 목업이 같은 토큰에서 나옴(sha256)' ($tplSha -and $tokSha -eq $tplSha)
-    # 2026-12-17: tokens.css 는 dashboard-template 셸 원본의 복사본이라 고치지 않는다(주석 한 줄도). b96e54f 의 kw-design 원본과 같아야 한다.
+    # 2026-12-17: tokens.css 는 dashboard-template 셸 원본의 복사본이라 고치지 않는다(주석 한 줄도). fb6cb1e 의 kw-design 원본과 같아야 한다.
     $tokRel = 'templates/tokens.css'
     $tokNew = Join-Path $dsDir $tokRel
     $tokOld = Join-Path (Old-Skill 'designing-kiwoom-frontend') $tokRel
@@ -505,12 +510,12 @@ try {
                     ([Convert]::ToBase64String([IO.File]::ReadAllBytes($tokNew)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($tokOld)))
     $blobNew = if (Test-Path -LiteralPath $tokNew) { (& git -C $Repo hash-object -- $tokNew) } else { '' }
     $blobOld = & git -C $Repo rev-parse "${Base}:$($Moves['designing-kiwoom-frontend'])/$tokRel"
-    Assert "designing-kiwoom-frontend: tokens.css 가 b96e54f 의 kw-design 원본과 바이트 단위로 같음(저장 내용 $blobNew, 원본 $blobOld)" ($tokBytesSame -and $blobNew -and $blobNew -eq $blobOld)
+    Assert "designing-kiwoom-frontend: tokens.css 가 fb6cb1e 의 kw-design 원본과 바이트 단위로 같음(저장 내용 $blobNew, 원본 $blobOld)" ($tokBytesSame -and $blobNew -and $blobNew -eq $blobOld)
     $oldDash = Read-Text (Join-Path (Old-Skill 'designing-kiwoom-frontend') 'templates/dashboard-mockup.html')
     $oldTplSha = ([regex]::Match($oldDash, 'name="kw-tokens-sha256" content="([0-9a-f]{64})"')).Groups[1].Value
     $oldTokBody = ((Get-Lf (Read-Text $tokOld)) -split "\*/`n", 2)[1]
     $oldTokSha = if ($oldTokBody) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($oldTokBody))).Replace('-', '').ToLower() } else { '' }
-    Assert "designing-kiwoom-frontend: 대시보드 목업의 kw-tokens-sha256($tplSha)이 원본 tokens.css 의 해시($oldTokSha)·b96e54f 목업의 값($oldTplSha)과 같음" (
+    Assert "designing-kiwoom-frontend: 대시보드 목업의 kw-tokens-sha256($tplSha)이 원본 tokens.css 의 해시($oldTokSha)·fb6cb1e 목업의 값($oldTplSha)과 같음" (
         $tplSha -and $tplSha -eq $oldTokSha -and $tplSha -eq $oldTplSha)
     $feature = Get-Lf (Read-Text (Join-Path $dsDir 'templates/feature-mockup.html'))
     $featureOutside = @([regex]::Matches($feature, '(?:src|href)="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { -not ($_ -match '^(data:|#)') })
@@ -684,7 +689,7 @@ try {
     & git -C $Repo diff --quiet $Base -- @OldPlugins
     $sameTracked = ($LASTEXITCODE -eq 0)
     $extra = & git -C $Repo status --porcelain --untracked-files=all -- @OldPlugins
-    Assert "이전 플러그인 폴더($($OldPlugins -join ', '))가 b96e54f 와 같음" ($sameTracked -and -not $extra) ($extra -join ' ')
+    Assert "이전 플러그인 폴더($($OldPlugins -join ', '))가 fb6cb1e 와 같음" ($sameTracked -and -not $extra) ($extra -join ' ')
     if ($UnitBase) {
         $changed = @(& git -C $Repo diff --name-only $UnitBase -- .) + @(& git -C $Repo status --porcelain --untracked-files=all | ForEach-Object { $_.Substring(3) })
         $allowed = '^(plugins/kw-build/skills/(' + (($Moves.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')/|tests/test_build\.ps1$|tests/build/screens/)'

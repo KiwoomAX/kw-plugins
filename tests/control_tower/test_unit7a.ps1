@@ -5,7 +5,7 @@
 # 항목 번호는 단위 7a 기준 번호다.
 #   1  목록(manifest.json) 값이 계획 표와 같고, 단위 1 이 넓힌 형식(replacedBy 문자열·문자열 배열, suggested 의 follows 객체)을 지킨다.
 #      빈 replacedBy 배열과 retiredSkills 의 배열 replacedBy 는 형식 검사가 거부한다(결정 기록 2026-12-16 「단위 1 판정 지적 처리」).
-#   2  marketplace.json: 새 플러그인 3개 추가, 이전 플러그인 5개 항목은 b96e54f 그대로, 버전 값 변경 없음, 새 플러그인 설명 = plugin.json.
+#   2  marketplace.json: 새 플러그인 3개 추가, 이전 플러그인 5개 항목은 fb6cb1e 그대로, 버전 값 변경 없음, 새 플러그인 설명 = plugin.json.
 #   3  사내 지침 템플릿: 설계 6절 표대로 12문단, 스킬 이름만(플러그인 이름 없음), 적힌 스킬 이름이 새 플러그인 스킬 폴더에 있다.
 #   4  test_migration_real.ps1 을 실행한다(설계 8.3 시나리오 8개, 실제 플러그인 폴더, 공백·한글 경로). -SkipMigration 으로 뺄 수 있다.
 #   5  세션 점검 훅이 점검 질문 13(GitHub 로그인 안내)을 출력하지 않는다. 상태 파일 키별 쓰는 쪽·읽는 쪽 표. 훅 시간은 4 에서 잰다.
@@ -15,7 +15,7 @@
 #   9  실행 정책: 훅 등록에 실행 정책 우회가 있고, 실행 정책이 제한된 환경에서도 훅과 훅이 호출하는 동기화가 실행된다.
 #   11 hooks.json 의 if 조건 등록 여부(참고, 집계 제외. 결정 기록 2026-12-21 대로 채택하지 않음).
 #   12 shared-repo-reviewer 에이전트가 가리키는 스크립트가 있다. ${CLAUDE_PLUGIN_ROOT} 치환 여부는 확인하지 못함으로 적는다.
-#   13 이전 플러그인 5개 폴더가 b96e54f 와 같고, 리더 작업 공간과 원본 저장소의 git status 가 비어 있고, 실제 사용자 설정 파일 수정 시각이 그대로다.
+#   13 이전 플러그인 5개 폴더가 fb6cb1e 와 같고, 리더 작업 공간과 원본 저장소의 git status 가 비어 있고, 실제 사용자 설정 파일 수정 시각이 그대로다.
 #   D10 making-team-plugin 의 번호 목록이 1 부터 차례대로다.
 #
 # 실제 claude, 실제 동기화, 사내 서버, GitHub, 네트워크에 닿지 않는다. 세션 점검 훅은 동기화 파일을 기록만 하는 대체 파일로 바꾼
@@ -25,7 +25,7 @@ param(
     [switch]$Quick,
     [switch]$SkipMigration,
     [string]$ReportPath = 'D:\projects\kw-plugins\.claude\worktrees\rebuild\.kdev\report\migration.md',
-    [string]$OldCommit = 'b96e54f',
+    [string]$OldCommit = 'fb6cb1e',
     [string]$LeaderPath = 'D:\projects\kw-plugins\.claude\worktrees\rebuild',
     [string]$OriginPath = 'D:\projects\kw-plugins'
 )
@@ -168,7 +168,7 @@ Check 'retiredSkills: document-formats 는 kw-office 로, register-corp-certs �
     ($dfm.replacedBy -eq $office) -and ($dfm.since -eq '2026-09-06') -and ($rcc.replacedBy -eq $ctId) -and
         (@($mf.retiredSkills | Where-Object { $_.replacedBy -isnot [string] }).Count -eq 0) -and (@($mf.retiredSkills).Count -eq 2)
 }
-Check 'marketplaces·releaseBranchRepos·retiredMarketplaces·retiredHooks·defaultModel·minNodeVersion 은 b96e54f 그대로다' {
+Check 'marketplaces·releaseBranchRepos·retiredMarketplaces·retiredHooks·defaultModel·minNodeVersion 은 fb6cb1e 그대로다' {
     @('marketplaces', 'releaseBranchRepos', 'retiredMarketplaces', 'retiredHooks', 'defaultModel', 'minNodeVersion' | Where-Object {
         ($mf.$_ | ConvertTo-Json -Depth 10 -Compress) -ne ($mfBase.$_ | ConvertTo-Json -Depth 10 -Compress) }).Count -eq 0
 }
@@ -199,17 +199,17 @@ Write-Host '2. marketplace.json'
 $mk = Read-JsonFile (Join-Path $repo '.claude-plugin\marketplace.json')
 $mkBase = Read-JsonText (Show-Git "${OldCommit}:.claude-plugin/marketplace.json")
 $baseVersion = "$(@($mkBase.plugins)[0].version)"
-Check '플러그인 항목이 b96e54f 의 6개(컨트롤 타워와 이전 5개)에 kw-office·kw-data·kw-build 를 더한 9개다' {
+Check '플러그인 항목이 fb6cb1e 의 6개(컨트롤 타워와 이전 5개)에 kw-office·kw-data·kw-build 를 더한 9개다' {
     ((@($mk.plugins.name) | Sort-Object) -join ';') -eq ((@($mkBase.plugins.name) + $newNames | Sort-Object) -join ';')
 }
-Check '이전 플러그인 5개의 마켓플레이스 항목이 b96e54f 와 글자 그대로 같다' {
+Check '이전 플러그인 5개의 마켓플레이스 항목이 fb6cb1e 와 글자 그대로 같다' {
     @($oldNames | Where-Object {
         $n = $_
         (@($mk.plugins | Where-Object { $_.name -eq $n })[0] | ConvertTo-Json -Compress) -ne (@($mkBase.plugins | Where-Object { $_.name -eq $n })[0] | ConvertTo-Json -Compress)
     }).Count -eq 0
 }
-Check "모든 항목의 version 이 b96e54f 와 같은 $baseVersion 이다(이 단위에서 버전을 올리지 않는다)" { @($mk.plugins | Where-Object { "$($_.version)" -ne $baseVersion }).Count -eq 0 }
-Check '마켓플레이스의 name·owner 가 b96e54f 그대로다' { ($mk.name -eq $mkBase.name) -and (($mk.owner | ConvertTo-Json -Compress) -eq ($mkBase.owner | ConvertTo-Json -Compress)) }
+Check "모든 항목의 version 이 fb6cb1e 와 같은 $baseVersion 이다(이 단위에서 버전을 올리지 않는다)" { @($mk.plugins | Where-Object { "$($_.version)" -ne $baseVersion }).Count -eq 0 }
+Check '마켓플레이스의 name·owner 가 fb6cb1e 그대로다' { ($mk.name -eq $mkBase.name) -and (($mk.owner | ConvertTo-Json -Compress) -eq ($mkBase.owner | ConvertTo-Json -Compress)) }
 foreach ($n in $newNames) {
     Check "$n 항목: source 가 ./plugins/$n 이고 description 이 plugin.json 의 description 과 같다" {
         $e = @($mk.plugins | Where-Object { $_.name -eq $n })[0]
@@ -285,7 +285,7 @@ try {
     $pcOld = New-FakePc -Version '0.1.1' -Root (Join-Path $tmp 'q13 0.1.1 가짜 PC') -Source $oldTree
     $h13Old = Invoke-FakePcSessionCheck -Pc $pcOld -PluginRoot (New-StubCt (Join-Path $oldTree 'plugins\kw-control-tower') (Join-Path $tmp 'q13 ct 0.1.1'))
 } catch { Write-Host "  세션 점검 훅 실행 실패: $($_.Exception.Message)" -ForegroundColor Red }
-Check '검사 방법 확인: GitHub 로그인 기록이 없는 가짜 PC 에서 b96e54f 세션 점검 훅은 점검 질문 13 의 안내를 출력한다' { ($null -ne $h13Old) -and ($h13Old.Output -match $q13) }
+Check '검사 방법 확인: GitHub 로그인 기록이 없는 가짜 PC 에서 fb6cb1e 세션 점검 훅은 점검 질문 13 의 안내를 출력한다' { ($null -ne $h13Old) -and ($h13Old.Output -match $q13) }
 Check '같은 조건에서 이 작업 공간의 세션 점검 훅은 점검 질문 13 의 안내(gh auth login, GitHub 로그인 안내)를 출력하지 않는다' { ($null -ne $h13) -and ($h13.ExitCode -eq 0) -and -not $h13.Error -and ($h13.Output -notmatch $q13) }
 Check '그때 훅이 오류 기록 없이 끝나고 네트워크 확인(curl·git)을 시도하지 않는다(공백·한글 경로)' { ($null -ne $h13) -and -not $h13.Error -and ($h13.CurlCalls.Count -eq 0) }
 
@@ -336,9 +336,9 @@ $groups = @{}
 foreach ($m in [regex]::Matches($g.Out, '(?m)^GROUP (\S+) PASS=(\d+) FAIL=(\d+)')) { $groups[$m.Groups[1].Value] = @([int]$m.Groups[2].Value, [int]$m.Groups[3].Value) }
 $label = @{ '6-낱말' = '6 기록 보호 훅·저장 흐름 가드가 단어만 든 명령(heredoc 본문·인자)을 통과시킨다'
             '6-대조' = '6 기록 보호 훅이 셸이 실행하는 heredoc·G1~G7·${x@P}·$[y]·결정상 거부 입력의 금지 명령을 계속 거부한다'
-            '7-유지' = '7 $(…)·백틱 안의 금지 명령에 대한 두 가드의 판정이 b96e54f 와 같다(거부는 미채택, 기존 동작 유지)'
+            '7-유지' = '7 $(…)·백틱 안의 금지 명령에 대한 두 가드의 판정이 fb6cb1e 와 같다(거부는 미채택, 기존 동작 유지)'
             '7-글자' = '7 셸이 실행하지 않는 $(…)·백틱 글자는 두 가드가 통과시킨다(잘못된 경고 감시)'
-            '10' = '10 commit --no-verify 는 b96e54f 와 같게 통과, push --no-verify 는 b96e54f 와 같은 결과' }
+            '10' = '10 commit --no-verify 는 fb6cb1e 와 같게 통과, push --no-verify 는 fb6cb1e 와 같은 결과' }
 # 명령 치환 안의 금지 명령 거부는 채택하지 않았다(결정 기록 2026-12-21 「단위 7a 기준(199a55b) 처리」). 거부 여부는 참고로만 출력한다.
 $substNotes = @($g.Out -split "`n" | Where-Object { $_ -match '^NOTE  \[7-치환\]' })
 if ($substNotes) { Note "7 명령 치환 참고(미채택): 기존 동작 유지 - 거부 $(@($substNotes | Where-Object { $_ -match ' 거부: ' }).Count)건, 통과 $(@($substNotes | Where-Object { $_ -match ' 통과: ' }).Count)건" }

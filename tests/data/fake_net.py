@@ -4,11 +4,11 @@ urllib(https_open·http_open)과 httpx(HTTPTransport.handle_request)를 가짜�
 기록하고, 규칙 파일의 가짜 응답을 돌려준다. 소켓 연결·이름 조회·브라우저 열기·레지스트리 읽기도 막고 기록한다.
 
 사용:
-  python fake_net.py --log <기록.json> --rules <응답 규칙.json> --ax2 <AX2_CA.pem> [--probe <다른 인증서.pem>] <모드> ...
+  python fake_net.py --log <기록.json> --rules <응답 규칙.json> [--probe <다른 인증서.pem>] <모드> ...
 모드:
   script <파일> [인자...]                 파이썬 파일을 __main__ 으로 실행
   code <SKILL.md> <호출.json> [import 경로...]   SKILL.md 「## 코드」의 첫 python 블록을 실행한 뒤 호출 하나를 실행
-  gateway <lib 폴더> <동작>               gateway.py 의 gateway_url·access_key·client·AX2_CA 를 실행해 결과 기록
+  gateway <lib 폴더> <동작>               gateway.py 의 gateway_url·access_key·client 를 실행해 결과 기록
 """
 import argparse
 import io
@@ -33,10 +33,9 @@ def tls_of(ctx) -> dict | None:
     if ctx is None:
         return None
     ders = ctx.get_ca_certs(binary_form=True)
-    marks = {OPTIONS.ax2_der, OPTIONS.probe_der}
     return {"verify_mode": ctx.verify_mode.name, "check_hostname": ctx.check_hostname,
-            "trusts_ax2": OPTIONS.ax2_der in ders, "trusts_probe": OPTIONS.probe_der in ders,
-            "default_store": any(d not in marks for d in ders)}
+            "trusts_probe": OPTIONS.probe_der in ders,
+            "default_store": any(d != OPTIONS.probe_der for d in ders)}
 
 
 def body_of(raw) -> object:
@@ -173,8 +172,7 @@ def code_block(skill_md: str) -> str:
     block = re.search(r"(?s)```python\n(.*?)```", section.group(1))
     if not block:
         raise SetupError(f"「## 코드」 절에 python 블록 없음: {skill_md}")
-    # 이전 코드는 AX2_CA 값을 옮겨 적으라는 자리 표시를 둔다. 그 자리에 실제 값을 넣는다.
-    return re.sub(r'"""<[^>"]*AX2_CA[^>"]*>"""', lambda m: '"""' + OPTIONS.ax2_pem + '"""', block.group(1))
+    return block.group(1)
 
 
 def run_code(skill_md: str, call_file: str, paths: list[str]) -> None:
@@ -215,8 +213,6 @@ def run_gateway(lib: str, action: str) -> None:
         STATE["result"] = {"is_httpx_client": httpx is not None and isinstance(c, httpx.Client),
                            "follow_redirects": getattr(c, "follow_redirects", None),
                            "tls": tls_of(getattr(pool, "_ssl_context", None))}
-    elif action == "ax2":
-        STATE["result"] = {"same_as_b96e54f": gateway.AX2_CA == OPTIONS.ax2_pem}
 
 
 def main() -> None:
@@ -224,13 +220,10 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--log", required=True)
     p.add_argument("--rules", required=True)
-    p.add_argument("--ax2", required=True)
     p.add_argument("--probe", required=True)
     p.add_argument("mode")
     p.add_argument("rest", nargs=argparse.REMAINDER)
     OPTIONS = p.parse_args()
-    OPTIONS.ax2_pem = open(OPTIONS.ax2, encoding="utf-8").read()
-    OPTIONS.ax2_der = der_of(OPTIONS.ax2_pem)
     OPTIONS.probe_der = der_of(open(OPTIONS.probe, encoding="utf-8").read())
     RULES = json.load(open(OPTIONS.rules, encoding="utf-8"))
     code = 0

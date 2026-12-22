@@ -54,6 +54,10 @@
       {
         "item": "explaining-excel-cell(설명 스킬): 파일 목록·머리 형식·슬래시 명령 전용, 복사본이 원본과 같음",
         "to": "tests/test_office.ps1"
+      },
+      {
+        "item": "converting-excel-queries 스킬(kw-office 로 옮김): 파일 목록·머리 형식·슬래시 명령 전용, 매크로의 접근 키·주소·리다이렉트·나눠 받기·필터·값 확인 조건, convert.ps1 의 BOM 과 연결 삭제 조건",
+        "to": "tests/test_office.ps1"
       }
     ],
     "dropped": [
@@ -63,6 +67,10 @@
       },
       {
         "item": "플러그인 설명에 각 스킬 이름이 있음",
+        "reason": "문구 존재 검사(소스 글자를 대조할 뿐 동작을 실행하지 않음). 2026-12-16 재건축 설계 9절에 따라 버림"
+      },
+      {
+        "item": "converting-excel-queries 의 macro-guide.md 문구 확인(공통 함수로만 값 넣기, 나눠 받기 함수 안내)",
         "reason": "문구 존재 검사(소스 글자를 대조할 뿐 동작을 실행하지 않음). 2026-12-16 재건축 설계 9절에 따라 버림"
       }
     ]

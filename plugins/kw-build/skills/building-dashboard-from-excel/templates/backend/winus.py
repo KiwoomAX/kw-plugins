@@ -21,7 +21,7 @@ class WinusRefused(RuntimeError):
 
 def connect(timeout=TIMEOUT):
     """DBGateway 연결. WINUS 조회와 샌드박스 저장이 모두 이 함수로 연결한다.
-    사내 인증서(AX2_CA)를 기본 신뢰 목록에 추가해 인증서를 확인하고, 리다이렉트는 따라가지 않는다."""
+    인증서 확인 설정은 gateway.py 의 tls_context 가 정하고, 리다이렉트는 따라가지 않는다."""
     return gateway.client(timeout)
 
 

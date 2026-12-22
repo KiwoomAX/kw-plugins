@@ -21,7 +21,7 @@ SKILL.md 의 1단계에서 `git remote get-url origin` 이 주소를 내지 않�
 ## GitHub 조직에서 찾기
 
 두 조직의 저장소 이름 목록을 받아 후보와 비교한다. 대소문자와 `-`·`_` 차이는 무시한다
-(`Executive_dashboard` 와 `executive-dashboard` 는 같은 후보다). 이름만 보고 저장소 내용은 열지 않는다.
+(`My_dashboard` 와 `my-dashboard` 는 같은 후보다). 이름만 보고 저장소 내용은 열지 않는다.
 
 ```powershell
 gh repo list KiwoomAX --limit 1000 --json name,url,pushedAt

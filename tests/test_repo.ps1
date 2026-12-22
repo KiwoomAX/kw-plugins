@@ -11,7 +11,7 @@
 #   3  이전 플러그인 이름 금지(새 플러그인 4개, 예외는 rules.json 「old_names」).
 #   4  「이 플러그인의 ○○ 스킬」: 새 플러그인 스킬 이름과 이 PC 의 다른 마켓플레이스 스킬 이름의 겹침 표, 겹치는 이름을 이름만으로
 #      가리키는 줄 0.
-#   5  이전 플러그인 5개 폴더가 b96e54f 와 같음.
+#   5  이전 플러그인 5개 폴더가 fb6cb1e 와 같음.
 #   6  복사본 일치(git 저장 내용 해시): PROTECTED_BRANCHES, gateway.py, 엑셀 스킬 copies/ 전체, heredoc 처리 함수.
 #   8  검사 정리: 이전 검사 파일 5개 삭제, test_control_tower·test_plugin_updates 의 문구 검사 항목, 옮긴·버린 항목 목록
 #      (tests/moved_items.json), 실제 claude·레지스트리 항목을 켜는 인자.
@@ -26,11 +26,11 @@
 # 이 PC 의 ~/.claude 아래(설치된 플러그인, 사용자 설정, 전역 메모리)는 읽기만 한다. 네트워크·사내 서버·실제 claude 에 닿지 않는다.
 # 임시 폴더는 시스템 임시 폴더 아래 kw-repo-test-* 하나이고 끝에 지운다.
 #
-# -OldBase   이전 플러그인 폴더가 그대로여야 하는 commit(기본 b96e54f)
+# -OldBase   이전 플러그인 폴더가 그대로여야 하는 commit(기본 fb6cb1e)
 # -DocsBase  옛 문서 이동 전 commit(기본 74ed07c, 단위 7b 작업 공간을 만든 commit)
 # -RealHome  읽기만 할 사용자 폴더(기본 이 PC 의 사용자 폴더)
 param(
-    [string]$OldBase = 'b96e54f',
+    [string]$OldBase = 'fb6cb1e',
     [string]$DocsBase = '74ed07c',
     [string]$RealHome = [Environment]::GetFolderPath('UserProfile'),
     [switch]$Quick

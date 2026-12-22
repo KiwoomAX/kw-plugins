@@ -7,39 +7,15 @@
 """
 import os
 import ssl
+import urllib.parse
 
 URL_ENV = "QUERY_GATEWAY_URL"
 # PC 에서 쓰는 사내망 주소다. 서버에 배포한 서비스는 배포 설정이 QUERY_GATEWAY_URL 을 넣어 준다.
-DEFAULT_URL = "https://192.7.4.221/dbgateway"
+AX1_HOST = "115.71.30.60"
+DEFAULT_URL = f"https://{AX1_HOST}/dbgateway"
 KEY_ENV = "KIWOOM_ACCESS_KEY"
 # 접근 키 발급 화면.
 KEY_PAGE = "https://115.71.30.60/ax/access-key"
-# DBGateway 를 받는 AX2 서버의 인증서. 사내 서버가 스스로 발급한 공개 인증서라 PC 가 기본으로 믿지 않으므로,
-# 기본 신뢰 목록에 이 인증서를 추가해 https 주소를 확인한다.
-# 유효기간은 발급 뒤 1년이다(인증서의 notAfter). 서버 인증서를 갱신하면 이 값도 교체해야 조회가 계속된다.
-AX2_CA = """\
------BEGIN CERTIFICATE-----
-MIIDYzCCAkugAwIBAgIUZ/qbjN7nK4EfvlHisekMd+zOnfEwDQYJKoZIhvcNAQEL
-BQAwHDEaMBgGA1UEAwwRYWkyLmt3YW0uaW50ZXJuYWwwHhcNMjYxMjA0MDUwMjAw
-WhcNMjcxMjA0MDUwMjAwWjAcMRowGAYDVQQDDBFhaTIua3dhbS5pbnRlcm5hbDCC
-ASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAPGqS9jzkCbB5rodZicBaQrB
-BI29GsKZrHoNZo2rsrE8hUFUpHalPOOKgGnq9F2HPk0p0nV091fDJoyehTVaN0eR
-ZPaSNH5knqH4CTKCjqy6NOnh0kzNt+YvhZWBwXdpqeO82wii/klv6Fd5+zDMqYOA
-L/Zc2yAVaLtqUTEZhP3vDfYQVZUZ8xI+AWHWxMQ1juQYEm1ANPMVTNSL7Cq5tMV1
-660BfqLt/1KcbgHJ4CmNPddRn7KcCdKAXbGDGmJC+dDHxzBUFrXyPo65Zu7drr+r
-iddkdwjCBJQmUpMaj3DjR8EVoBRY8p4zBwlo9DEUkW392LBqFO5nnYeNVPq8O60C
-AwEAAaOBnDCBmTAdBgNVHQ4EFgQUnt7K1CV0EOaEfszDo4vcxbfF73MwHwYDVR0j
-BBgwFoAUnt7K1CV0EOaEfszDo4vcxbfF73MwDwYDVR0TAQH/BAUwAwEB/zBGBgNV
-HREEPzA9ghFhaTIua3dhbS5pbnRlcm5hbIIVYWkyLmtpd29vbWFtLmludGVybmFs
-ggtheDItZ2F0ZXdheYcEwAcE3TANBgkqhkiG9w0BAQsFAAOCAQEAa1K7ha/fPK0v
-DYblhfgE/BxziT6eLpkMo8ITY8gzWRS2HGqvpI5A1c11EpRYyRn6IOJrcK89GvlP
-+t9+gHgeouVvTYNMnGj8MK5QYfcUbWcTXqSsrmnFpAT3sYiJHWQfF0mOEgD73N5X
-H/GBSOjU69lf8uwf2KITIQ2y9xsC5mSqt6dTEMkUlH6zeHOahVNhLYU8gV+Ewfck
-9KxVF1cEQYsLM3AYRuNN6Pvfj6zHlTcTrVgHsIMENlQSUkNjbwmwIWlSocDCN5PB
-26qGMGmUl29YxPOJvS7F+3u+RGASj7/sPRZJTZO9kj5GBfuTeEQTBW2PrlBvdVhV
-QZ37VLoseg==
------END CERTIFICATE-----
-"""
 
 
 class MissingKeyError(Exception):
@@ -60,14 +36,20 @@ def access_key() -> str:
 
 
 def tls_context() -> ssl.SSLContext:
-    """기본 신뢰 목록에 AX2_CA 를 추가한 인증서 확인 설정."""
+    """DBGateway 주소에 쓸 인증서 확인 설정.
+
+    임시: 사내 SSL 검사 장비가 AX1 서버 인증서를 다시 서명하고 그 발급 인증서를 보내지 않아 PC 에서 확인할 수 없다.
+    검사 장비에 AX1 인증서 신뢰 등록이 끝날 때까지 AX1 주소에서만 확인을 끈다. 등록이 끝나면 AX1 분기를 삭제한다.
+    """
     context = ssl.create_default_context()
-    context.load_verify_locations(cadata=AX2_CA)
+    if urllib.parse.urlsplit(gateway_url()).hostname == AX1_HOST:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
     return context
 
 
 def client(timeout: float = 30):
-    """AX2_CA 를 신뢰하는 httpx.Client. 리다이렉트는 따라가지 않는다(따라가면 접근 키를 다른 주소로 보낼 수 있다)."""
+    """tls_context() 로 연결하는 httpx.Client. 리다이렉트는 따라가지 않는다(따라가면 접근 키를 다른 주소로 보낼 수 있다)."""
     import httpx
 
     return httpx.Client(verify=tls_context(), follow_redirects=False, timeout=timeout)

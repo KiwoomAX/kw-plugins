@@ -125,7 +125,7 @@ python "${CLAUDE_SKILL_DIR}/scripts/fetch_manifest.py" --names
 
 | 항목 | 값 |
 |---|---|
-| 주소 | DBGateway 주소(사내망). 주소·접근 키·사내 인증서는 이 플러그인의 `gateway.py`에서 얻는다. 기본 주소, 환경 변수 `QUERY_GATEWAY_URL`, 인증서를 신뢰 목록에 추가하는 이유는 [gateway.md](../../reference/gateway.md)에 있다 |
+| 주소 | DBGateway 주소(사내망). 주소·접근 키·사내 인증서는 이 플러그인의 `gateway.py`에서 얻는다. 기본 주소, 환경 변수 `QUERY_GATEWAY_URL`, AX1 주소에서 인증서 확인을 끄는 이유(임시)는 [gateway.md](../../reference/gateway.md)에 있다 |
 | 메서드·경로 | `POST /winus/query/{id}`. id는 매니페스트의 쿼리 id. 기존 코드가 주소 뒤에 인자를 붙여 GET으로 호출하면 이전 방식이니, 지금 동작하더라도 POST로 바꾼다 |
 | 본문 | `{"args": {이름: 값}}`. 인자가 없는 쿼리는 `{}`를 보낸다. 테이블 쿼리는 `columns`·`where`·`limit`을 추가할 수 있다([table-query.md](table-query.md)) |
 | 인증 | 헤더 `Authorization: Bearer <접근 키>` |
@@ -196,7 +196,7 @@ try:
     ACCESS_KEY = access_key()
 except MissingKeyError as e:
     raise SystemExit(str(e)) from None
-# 사내 서버 인증서를 신뢰하고 리다이렉트를 따라가지 않는 연결.
+# 인증서 확인 설정은 gateway.py 가 정하고, 리다이렉트를 따라가지 않는 연결.
 CLIENT = client()
 
 MAX_TRIES = 3

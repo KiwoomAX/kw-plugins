@@ -3,8 +3,8 @@
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\test_data.ps1 [-RegistrySelfcheck]
 #
 # kw-data 는 kw-devops 의 searching-winus·searching-document·managing-sandbox 를 옮기고, DBGateway 주소·접근 키·
-# 사내 인증서(AX2_CA) 처리를 lib/gateway.py 와 reference/gateway.md 로 모은다. 사내 서버와 닿는 통로는 바꾸지 않는다.
-# 그래서 같은 호출을 b96e54f 코드와 새 코드로 각각 실행해, 보내려던 요청(주소·메서드·헤더·본문·인증서 설정)이 같은지 비교한다.
+# 인증서 확인 설정을 lib/gateway.py 와 reference/gateway.md 로 모은다. 사내 서버와 닿는 통로는 바꾸지 않는다.
+# 그래서 같은 호출을 fb6cb1e 코드와 새 코드로 각각 실행해, 보내려던 요청(주소·메서드·헤더·본문·인증서 설정)이 같은지 비교한다.
 #
 # 사내 서버에는 요청을 보내지 않는다. 파이썬은 tests/data/fake_net.py 가 urllib·httpx 를 가짜로 바꾸고 소켓 연결·
 # 브라우저 열기·레지스트리 읽기를 막는다. 리포트 검색(pwsh)은 Invoke-RestMethod·Invoke-WebRequest 를 같은 이름의 함수로
@@ -22,7 +22,7 @@ $NewLib   = Join-Path $New 'lib'
 $DataDir  = Join-Path $PSScriptRoot 'data'
 $Fake     = Join-Path $DataDir 'fake_net.py'
 $Probe    = Join-Path $DataDir 'probe_ca.pem'
-$Base     = 'b96e54f'
+$Base     = 'fb6cb1e'
 $Skills   = @('searching-winus', 'searching-document', 'managing-sandbox')
 
 $script:Pass = 0
@@ -83,16 +83,16 @@ function Invoke-Fake([string]$Name, [hashtable]$Vars, $Rules, [string[]]$FakeArg
         QUERY_GATEWAY_URL = $null; KIWOOM_ACCESS_KEY = $null
     }
     foreach ($k in $Vars.Keys) { $envs[$k] = $Vars[$k] }
-    $out = Invoke-WithEnv $envs { & python $Fake --log $log --rules $rulesPath --ax2 $script:Ax2Path --probe $Probe @FakeArgs 2>&1 | Out-String }
+    $out = Invoke-WithEnv $envs { & python $Fake --log $log --rules $rulesPath --probe $Probe @FakeArgs 2>&1 | Out-String }
     $code = $LASTEXITCODE
     $parsed = if (Test-Path $log) { Get-Content $log -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable } else { $null }
     return [pscustomobject]@{ Exit = $code; Out = $out; Log = $parsed; Config = $Config }
 }
 
 # 비교할 요청 목록. 어느 라이브러리로 보냈는지(lib)는 비교하지 않는다.
-function Get-Requests($run) {
+function Get-Requests($run, [switch]$NoTls) {
     if ($null -eq $run.Log) { return '<기록 없음>' }
-    $list = @($run.Log.requests | ForEach-Object { $r = [ordered]@{}; foreach ($k in $_.Keys) { if ($k -ne 'lib') { $r[$k] = $_[$k] } }; $r })
+    $list = @($run.Log.requests | ForEach-Object { $r = [ordered]@{}; foreach ($k in $_.Keys) { if ($k -ne 'lib' -and -not ($NoTls -and $k -eq 'tls')) { $r[$k] = $_[$k] } }; $r })
     # 대상 파일·코드 블록이 없어 실행하지 못한 상태(setup_error)는 요청이 없어도 같다고 보지 않는다.
     return Get-Canon @{ requests = $list; exit = $run.Exit; blocked = @($run.Log.blocked); setup_error = [bool]$run.Log.setup_error }
 }
@@ -100,23 +100,18 @@ function Get-Requests($run) {
 function Test-NoNetwork($run) { return ($null -ne $run.Log -and @($run.Log.blocked).Count -eq 0) }
 
 try {
-    # ── 기준 코드(b96e54f) 꺼내기 ──
+    # ── 기준 코드(fb6cb1e) 꺼내기 ──
     $Old = Join-Path $Work 'old'
     New-Item -ItemType Directory -Path $Old | Out-Null
     $zip = Join-Path $Work 'old.zip'
     & git -C $Repo archive --format=zip -o $zip $Base -- plugins/kw-devops
     Expand-Archive -Path $zip -DestinationPath $Old
     $OldSkills = Join-Path $Old 'plugins/kw-devops/skills'
-    $oldFetchText = [IO.File]::ReadAllText((Join-Path $OldSkills 'searching-winus/scripts/fetch_manifest.py'))
-    $m = [regex]::Match($oldFetchText, '(?s)AX2_CA = """\\\r?\n(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----\r?\n)"""')
-    if (-not $m.Success) { throw "b96e54f fetch_manifest.py 에서 AX2_CA 를 찾지 못함" }
-    $script:Ax2Path = Join-Path $Work 'ax2.pem'
-    [IO.File]::WriteAllText($script:Ax2Path, $m.Groups[1].Value, $Utf8)
     $oldWinusMd = [IO.File]::ReadAllText((Join-Path $OldSkills 'searching-winus/SKILL.md'))
     $km = [regex]::Match($oldWinusMd, 'KEY_PAGE = "([^"]+)"')
     $mm = [regex]::Match($oldWinusMd, 'raise SystemExit\(f"(접근 키 없음[^"]*)"\)')
     $MissingKeyMessage = $mm.Groups[1].Value.Replace('{KEY_PAGE}', $km.Groups[1].Value)
-    if (-not $km.Success -or -not $mm.Success) { throw "b96e54f searching-winus SKILL.md 에서 접근 키 안내 문구를 찾지 못함" }
+    if (-not $km.Success -or -not $mm.Success) { throw "fb6cb1e searching-winus SKILL.md 에서 접근 키 안내 문구를 찾지 못함" }
 
     $Paths = @{
         old = @{
@@ -179,21 +174,22 @@ try {
 
     # 같은 호출을 기준 코드와 새 코드로 실행해 요청 기록을 비교한다.
     $script:AllRuns = [System.Collections.Generic.List[object]]::new()
-    function Compare-Passage([string]$Label, [scriptblock]$RunOne) {
+    # -NoTls: 이전 쿼리 코드는 모든 주소에서 인증서 확인을 껐고(TLS = False), 새 코드는 AX1 주소에서만 끈다. 그 차이는 아래에서 따로 확인한다.
+    function Compare-Passage([string]$Label, [scriptblock]$RunOne, [switch]$NoTls) {
         $o = & $RunOne 'old'
         $n = & $RunOne 'new'
         foreach ($x in @($o) + @($n)) { $script:AllRuns.Add($x) }
-        $oc = (@($o) | ForEach-Object { Get-Requests $_ }) -join "`n"
-        $nc = (@($n) | ForEach-Object { Get-Requests $_ }) -join "`n"
+        $oc = (@($o) | ForEach-Object { Get-Requests $_ -NoTls:$NoTls }) -join "`n"
+        $nc = (@($n) | ForEach-Object { Get-Requests $_ -NoTls:$NoTls }) -join "`n"
         Assert "통로 유지: $Label" ($oc -eq $nc)
         if ($oc -ne $nc) {
-            Write-Host "      b96e54f: $oc" -ForegroundColor DarkGray
+            Write-Host "      fb6cb1e: $oc" -ForegroundColor DarkGray
             Write-Host "      새 코드: $nc" -ForegroundColor DarkGray
         }
         return @{ old = $o; new = $n }
     }
 
-    Write-Host '--- 통로 유지: b96e54f 와 새 코드의 요청 비교 ---'
+    Write-Host '--- 통로 유지: fb6cb1e 와 새 코드의 요청 비교 ---'
     $Kept = @{}
     foreach ($combo in $EnvCombos.Keys) {
         $vars = $EnvCombos[$combo]
@@ -213,7 +209,7 @@ try {
         $Kept["select|$combo"] = Compare-Passage "샌드박스 select($combo)" {
             param($side) Invoke-Fake "select-$side" $vars $SandboxRules @('script', $Paths[$side].Sandbox, 'select', '--request', $selectReq)
         }
-        $Kept["query|$combo"] = Compare-Passage "WINUS 쿼리 코드 fetch($combo)" {
+        $Kept["query|$combo"] = Compare-Passage -NoTls "WINUS 쿼리 코드 fetch($combo)" {
             param($side) Invoke-Fake "query-$side" $vars @($R.Query) (@('code', $Paths[$side].WinusMd, $callFetch) + $Paths[$side].Lib)
         }
     }
@@ -230,22 +226,28 @@ try {
     $Kept['record'] = Compare-Passage '샌드박스 record add' {
         param($side) Invoke-Fake "record-$side" $keyOnly $SandboxRules @('script', $Paths[$side].Sandbox, 'record', 'add', '--schema', 'BS', '--table', 't', '--purpose', '검사용')
     }
-    $Kept['queryRedirect'] = Compare-Passage 'WINUS 쿼리 코드 리다이렉트(따라가지 않음)' {
+    $Kept['queryRedirect'] = Compare-Passage -NoTls 'WINUS 쿼리 코드 리다이렉트(따라가지 않음)' {
         param($side) Invoke-Fake "qredirect-$side" $keyOnly @($R.Redirect, $R.Elsewhere) (@('code', $Paths[$side].WinusMd, $callFetch) + $Paths[$side].Lib)
     }
-    $Kept['over'] = Compare-Passage 'WINUS 쿼리 코드 51회 요청은 한 번도 보내지 않음' {
+    $Kept['over'] = Compare-Passage -NoTls 'WINUS 쿼리 코드 51회 요청은 한 번도 보내지 않음' {
         param($side) Invoke-Fake "over-$side" $keyOnly @($R.Query) (@('code', $Paths[$side].WinusMd, $callOver) + $Paths[$side].Lib)
     }
-    $Kept['batches'] = Compare-Passage 'WINUS 쿼리 코드 묶음 중 400 거절' {
+    $Kept['batches'] = Compare-Passage -NoTls 'WINUS 쿼리 코드 묶음 중 400 거절' {
         param($side) Invoke-Fake "batches-$side" $keyOnly @($R.Query400) (@('code', $Paths[$side].WinusMd, $callBatches) + $Paths[$side].Lib)
     }
 
     # 비교가 의미 있으려면 기준 코드가 실제로 요청을 기록해야 한다(검사 장치 자체의 확인).
     $oldManifest = @($Kept['manifest|키만 있음'].old)
-    Assert '검사 장치: 기준 코드의 매니페스트 요청이 기본 주소로 기록됨' ($oldManifest[0].Log -and @($oldManifest[0].Log.requests).Count -eq 1 -and $oldManifest[0].Log.requests[0].url -eq 'https://192.7.4.221/dbgateway/winus/manifest')
+    Assert '검사 장치: 기준 코드의 매니페스트 요청이 기본 주소로 기록됨' ($oldManifest[0].Log -and @($oldManifest[0].Log.requests).Count -eq 1 -and $oldManifest[0].Log.requests[0].url -eq 'https://115.71.30.60/dbgateway/winus/manifest')
     Assert '검사 장치: 기준 코드의 두 번째 매니페스트 요청에 If-None-Match 가 있음' ($oldManifest[1].Log -and $oldManifest[1].Log.requests[0].headers['if-none-match'] -eq '"e1"')
     $oldQuery = @($Kept['query|주소·키 있음'].old)[0]
-    Assert '검사 장치: 기준 코드의 쿼리 요청이 AX2_CA 를 신뢰하는 설정으로 기록됨' ($oldQuery.Log -and $oldQuery.Log.requests[0].url -eq 'https://gw.test.invalid/dbgateway/winus/query/7' -and $oldQuery.Log.requests[0].tls.trusts_ax2 -and $oldQuery.Log.requests[0].tls.default_store)
+    Assert '검사 장치: 기준 코드의 쿼리 요청이 기록됨' ($oldQuery.Log -and $oldQuery.Log.requests[0].url -eq 'https://gw.test.invalid/dbgateway/winus/query/7')
+    # 인증서 확인은 AX1 주소에서만 끈다(임시). 다른 https 주소는 확인한다.
+    foreach ($k in 'manifest', 'schemas', 'query') {
+        $ax1 = @($Kept["$k|키만 있음"].new)[0].Log.requests[0]; $etc = @($Kept["$k|주소·키 있음"].new)[0].Log.requests[0]
+        Assert "$k 요청: AX1 주소는 인증서 확인을 끄고 다른 주소는 확인함" ($ax1.url.StartsWith('https://115.71.30.60/') -and $ax1.tls.verify_mode -eq 'CERT_NONE' -and
+            $etc.url.StartsWith('https://gw.test.invalid/') -and $etc.tls.verify_mode -eq 'CERT_REQUIRED' -and $etc.tls.check_hostname -and $etc.tls.default_store)
+    }
 
     Write-Host '--- 옮긴 동작 검사(새 경로) ---'
     $q = @($Kept['query|키만 있음'].new)[0]
@@ -338,7 +340,7 @@ try { . ([scriptblock]::Create($text)) } catch { $err = "$_" }
         $oc = if ($o -is [string]) { $o } else { Get-Canon @{ calls = @($o.calls); failed = [bool]$o.error } }
         $nc = if ($n -is [string]) { $n } else { Get-Canon @{ calls = @($n.calls); failed = [bool]$n.error } }
         Assert "통로 유지: 리포트 검색 $($c.label)" ($oc -eq $nc -and $o -isnot [string])
-        if ($oc -ne $nc) { Write-Host "      b96e54f: $oc" -ForegroundColor DarkGray; Write-Host "      새 코드: $nc" -ForegroundColor DarkGray }
+        if ($oc -ne $nc) { Write-Host "      fb6cb1e: $oc" -ForegroundColor DarkGray; Write-Host "      새 코드: $nc" -ForegroundColor DarkGray }
     }
     $ds = $Doc['search'].new
     $dsCall = if ($ds -isnot [string]) { @($ds.calls)[0] }
@@ -358,19 +360,20 @@ try { . ([scriptblock]::Create($text)) } catch { $err = "$_" }
     $g.keyUnset = Invoke-Fake 'gw-key-unset' @{} @() @('gateway', $NewLib, 'key')
     $g.keyBlank = Invoke-Fake 'gw-key-blank' @{ KIWOOM_ACCESS_KEY = '   ' } @() @('gateway', $NewLib, 'key')
     $g.client   = Invoke-Fake 'gw-client' @{} @() @('gateway', $NewLib, 'client')
-    $g.ax2      = Invoke-Fake 'gw-ax2' @{} @() @('gateway', $NewLib, 'ax2')
+    $g.clientEtc = Invoke-Fake 'gw-client-etc' @{ QUERY_GATEWAY_URL = 'https://gw.test.invalid/dbgateway' } @() @('gateway', $NewLib, 'client')
     foreach ($x in $g.Values) { $script:AllRuns.Add($x) }
     Assert 'gateway_url() 은 QUERY_GATEWAY_URL 값을 돌려줌' ($g.urlSet.Log.result.value -eq 'https://gw.test.invalid/dbgateway')
-    Assert 'gateway_url() 은 환경 변수가 없으면 https://192.7.4.221/dbgateway' ($g.urlUnset.Log.result.value -eq 'https://192.7.4.221/dbgateway')
+    Assert 'gateway_url() 은 환경 변수가 없으면 https://115.71.30.60/dbgateway' ($g.urlUnset.Log.result.value -eq 'https://115.71.30.60/dbgateway')
     Assert 'access_key() 는 KIWOOM_ACCESS_KEY 의 앞뒤 공백·줄바꿈을 지운 값' ($g.keySet.Log.result.value -eq 'kwam_x')
     Assert 'access_key() 는 키가 없으면 MissingKeyError' ($g.keyUnset.Log.result.is_missing_key_error -eq $true)
-    Assert 'MissingKeyError 메시지가 b96e54f searching-winus 의 발급 안내 문구와 같음' ($g.keyUnset.Log.result.message -eq $MissingKeyMessage)
+    Assert 'MissingKeyError 메시지가 fb6cb1e searching-winus 의 발급 안내 문구와 같음' ($g.keyUnset.Log.result.message -eq $MissingKeyMessage)
     Assert 'access_key() 는 공백뿐인 키도 MissingKeyError' ($g.keyBlank.Log.result.is_missing_key_error -eq $true)
     $ct = $g.client.Log.result
     Assert 'client() 는 httpx.Client' ($ct.is_httpx_client -eq $true)
-    Assert 'client() 는 AX2_CA 를 기본 신뢰 목록에 추가하고 인증서를 확인함' ($ct.tls -and $ct.tls.trusts_ax2 -and $ct.tls.default_store -and $ct.tls.verify_mode -eq 'CERT_REQUIRED' -and $ct.tls.check_hostname)
+    Assert 'client() 는 AX1 주소에서만 인증서 확인을 끔(임시)' ($ct.tls -and $ct.tls.verify_mode -eq 'CERT_NONE')
+    $ce = $g.clientEtc.Log.result
+    Assert 'client() 는 다른 https 주소에서 기본 신뢰 목록으로 인증서를 확인함' ($ce.tls -and $ce.tls.default_store -and $ce.tls.verify_mode -eq 'CERT_REQUIRED' -and $ce.tls.check_hostname)
     Assert 'client() 는 리다이렉트를 따라가지 않음(접근 키를 다른 주소로 보내지 않음)' ($ct.follow_redirects -eq $false)
-    Assert 'AX2_CA 가 b96e54f fetch_manifest.py 의 값과 같음' ($g.ax2.Log.result.same_as_b96e54f -eq $true)
 
     Write-Host '--- 스킬 스크립트가 gateway.py 를 쓰는지(대체 실행) ---'
     # 새 플러그인을 임시 폴더에 복사하고 그 gateway.py 의 주소·키·인증서만 다른 값으로 바꾼다. 스크립트가 gateway.py 를
@@ -383,15 +386,11 @@ try { . ([scriptblock]::Create($text)) } catch { $err = "$_" }
         $gwPath = Join-Path $ProbeRoot 'lib/gateway.py'
         $gwText = [IO.File]::ReadAllText($gwPath)
         $probePem = ([IO.File]::ReadAllText($Probe)).Trim()
-        $pemRx = [regex]'(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----'
-        if ($pemRx.IsMatch($gwText)) {
-            $gwText = $pemRx.Replace($gwText, $probePem.Replace('$', '$$'), 1)
-            $gwText += "`n`n# kw-data 검사: 실행 경로 확인용 대체`ndef gateway_url():`n    return `"https://probe.test.invalid/gw`"`n`n`ndef access_key():`n    return `"kwam_probe_key`"`n"
-            [IO.File]::WriteAllText($gwPath, $gwText, $Utf8)
-            $probeReady = $true
-        }
+        $gwText += "`n`n# kw-data 검사: 실행 경로 확인용 대체`ndef gateway_url():`n    return `"https://probe.test.invalid/gw`"`n`n`ndef access_key():`n    return `"kwam_probe_key`"`n`n`ndef tls_context():`n    context = ssl.create_default_context()`n    context.load_verify_locations(cadata=`"`"`"$probePem`n`"`"`")`n    return context`n"
+        [IO.File]::WriteAllText($gwPath, $gwText, $Utf8)
+        $probeReady = $true
     }
-    Assert '대체 실행 준비: gateway.py 에 인증서 값이 있음' $probeReady
+    Assert '대체 실행 준비: gateway.py 가 있음' $probeReady
     $probeVars = @{ QUERY_GATEWAY_URL = 'https://env.test.invalid/gw'; KIWOOM_ACCESS_KEY = 'kwam_env_key' }
     $probeCases = @(
         @{ label = 'fetch_manifest.py'; rules = @($R.Manifest200); args = @('script', (Join-Path $ProbeRoot 'skills/searching-winus/scripts/fetch_manifest.py')) },
@@ -403,7 +402,7 @@ try { . ([scriptblock]::Create($text)) } catch { $err = "$_" }
         $script:AllRuns.Add($run)
         $reqs = if ($run.Log) { @($run.Log.requests) } else { @() }
         Assert "$($pc.label) 는 gateway.py 의 주소·키·인증서로 요청함" ($probeReady -and $reqs.Count -ge 1 -and
-            @($reqs | Where-Object { -not $_.url.StartsWith('https://probe.test.invalid/gw/') -or $_.headers['authorization'] -ne 'Bearer kwam_probe_key' -or -not $_.tls.trusts_probe -or $_.tls.trusts_ax2 }).Count -eq 0)
+            @($reqs | Where-Object { -not $_.url.StartsWith('https://probe.test.invalid/gw/') -or $_.headers['authorization'] -ne 'Bearer kwam_probe_key' -or -not $_.tls.trusts_probe }).Count -eq 0)
     }
 
     Write-Host '--- 문서·구성 ---'
@@ -478,7 +477,7 @@ try { . ([scriptblock]::Create($text)) } catch { $err = "$_" }
     & git -C $Repo diff --quiet $Base -- plugins/kw-devops
     $sameTracked = ($LASTEXITCODE -eq 0)
     $extra = & git -C $Repo status --porcelain --untracked-files=all -- plugins/kw-devops
-    Assert 'plugins/kw-devops 가 b96e54f 와 같음' ($sameTracked -and -not $extra)
+    Assert 'plugins/kw-devops 가 fb6cb1e 와 같음' ($sameTracked -and -not $extra)
 
     Write-Host '--- 사내 서버에 요청하지 않음 ---'
     $leaks = @($script:AllRuns | Where-Object { $_ -and $_.Log -and -not (Test-NoNetwork $_) })

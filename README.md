@@ -26,7 +26,7 @@
 | 층 | 플러그인 | 목록상 지위 | 맡는 일 |
 |---|---|---|---|
 | 기반 | `kw-control-tower` | 설치기가 설치 | 동기화, 사내 지침 원본, 모든 PC 에 적용하는 차단 훅, 사내 인증서, 부서 플러그인 배포 안내 |
-| 업무 | `kw-office` | 필수 | 문서 형식(한글·PDF·발표자료·엑셀·워드·인코딩), 업무 엑셀 이해(셀 설명·쿼리 추출) |
+| 업무 | `kw-office` | 필수 | 문서 형식(한글·PDF·발표자료·엑셀·워드·인코딩), 업무 엑셀 이해와 전환(셀 설명·쿼리 추출·DBGateway 매크로 전환) |
 | 업무 | `kw-data` | 권장 | 사내 데이터 조회와 저장: WINUS(DBGateway), fnguide 리포트 검색, 샌드박스 테이블. 사내망 PC 에서만 쓸 수 있어 권장이다 |
 | 도구 만들기 | `kw-build` | 필수 | 작업 폴더 등록 → 화면 디자인 → 대시보드·엑셀 화면 → 저장·업로드 → 코드 흐름 설명 → 배포 요청 |
 
@@ -35,7 +35,7 @@
 | 플러그인 | 스킬 |
 |---|---|
 | `kw-control-tower` | `making-team-plugin`, `register-corp-certs` |
-| `kw-office` | `common`, `docx`, `explaining-excel-cell`, `extracting-excel-queries`, `hwp`, `pdf`, `pptx`, `xlsx` |
+| `kw-office` | `common`, `converting-excel-queries`, `docx`, `explaining-excel-cell`, `extracting-excel-queries`, `hwp`, `pdf`, `pptx`, `xlsx` |
 | `kw-data` | `managing-sandbox`, `searching-document`, `searching-winus` |
 | `kw-build` | `building-dashboard-from-excel`, `building-kiwoom-dashboard`, `deploying-kiwoom-service`, `designing-kiwoom-frontend`, `explaining-code-flow`, `saving-work`, `starting-feature-repo` |
 
@@ -192,7 +192,7 @@
 | `plugins/kw-control-tower/scripts/plugin-updates.ps1` | 업데이트할 다른 마켓플레이스를 고르는 함수 |
 | `plugins/kw-control-tower/hooks/` | 세션 점검 훅, 도커 인증서 안내, 차단 훅(금융투자협회, 가짜 `python3`, 전역 `CLAUDE.md`, git 기록 보호) |
 | `plugins/kw-control-tower/templates/claude-md-ko.md` | 사내 지침 원본. 동기화가 각 PC 의 `~/.claude/kw-ax/` 로 복사한다 |
-| `plugins/kw-office/skills/` | 문서 형식 스킬 6개와 업무 엑셀 이해 스킬 2개 |
+| `plugins/kw-office/skills/` | 문서 형식 스킬 6개와 업무 엑셀 스킬 3개 |
 | `plugins/kw-data/skills/` | 사내 데이터 스킬 3개 |
 | `plugins/kw-data/lib/gateway.py` | DBGateway 주소·접근 키·사내 인증서 처리를 한 곳에서 정하는 공통 코드 |
 | `plugins/kw-build/skills/` | 도구 만들기 스킬 7개 |

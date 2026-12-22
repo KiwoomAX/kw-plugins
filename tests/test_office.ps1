@@ -19,7 +19,7 @@ $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $PluginDir) { $PluginDir = Join-Path $Repo 'plugins/kw-office' }
 $PluginDir = [IO.Path]::GetFullPath($PluginDir)
 $Helpers   = Join-Path $PSScriptRoot 'office'
-$Base      = 'b96e54f'   # 이전 플러그인 폴더가 그대로여야 하는 commit
+$Base      = 'fb6cb1e'   # 이전 플러그인 폴더가 그대로여야 하는 commit
 
 $script:Pass = 0
 $script:Fail = 0
@@ -62,11 +62,12 @@ $Skills = [ordered]@{
     'docx'                     = 'plugins/kw-doc-formats/skills/docx'
     'explaining-excel-cell'    = 'plugins/kw-dashboard/skills/explaining-excel-cell'
     'extracting-excel-queries' = 'plugins/kw-dashboard/skills/extracting-excel-queries'
+    'converting-excel-queries' = 'plugins/kw-dashboard/skills/converting-excel-queries'
 }
 $OwnPlugins = 'kw-(doc-formats|dashboard|devops|design|github|control-tower|office|data|build)'
 
 Write-Host '--- 이전 플러그인 폴더 ---'
-# 이전 플러그인은 이번 릴리즈에 b96e54f 내용 그대로 남아야 첫 세션의 업데이트가 실패하지 않는다(설계 8.2).
+# 이전 플러그인은 이번 릴리즈에 fb6cb1e 내용 그대로 남아야 첫 세션의 업데이트가 실패하지 않는다(설계 8.2).
 Push-Location $Repo
 try {
     $null = & git diff --quiet $Base -- plugins/kw-doc-formats plugins/kw-dashboard 2>&1
@@ -87,7 +88,7 @@ Write-Host '--- 스킬 폴더와 머리 형식 ---'
 $skillRoot = Join-Path $PluginDir 'skills'
 $dirs = @(Get-ChildItem -LiteralPath $skillRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object Name | Sort-Object)
 $want = @($Skills.Keys | Sort-Object)
-Assert 'skills 아래 폴더가 정확히 스킬 8개' (($dirs -join ',') -eq ($want -join ',')) ("있음: " + ($dirs -join ', '))
+Assert 'skills 아래 폴더가 정확히 스킬 9개' (($dirs -join ',') -eq ($want -join ',')) ("있음: " + ($dirs -join ', '))
 foreach ($n in $Skills.Keys) {
     $md   = Join-Path $skillRoot "$n/SKILL.md"
     $text = Read-TextOrEmpty $md
@@ -106,11 +107,39 @@ foreach ($n in $Skills.Keys) {
     Assert "$n disable-model-invocation 이 원본과 같다('$odmi')" ($head -ne '' -and $dmi -eq $odmi) "지금 '$dmi'"
 }
 
+Write-Host '--- converting-excel-queries ---'
+# 매크로는 엑셀 없이 실행할 수 없어, 접근 키·주소·값 쓰기의 안전 조건을 소스에서 확인한다.
+$CxDir   = Join-Path $skillRoot 'converting-excel-queries'
+$cxMacro = Read-TextOrEmpty (Join-Path $CxDir 'assets/DBGatewayCommon.bas')
+Assert '전환 매크로는 접근 키를 환경 변수에서만 읽는다' (($cxMacro -match 'EnvValue\("KIWOOM_ACCESS_KEY"\)') -and -not ($cxMacro -match 'kwam_'))
+Assert '전환 매크로는 환경 변수를 Environ 이 아니라 Windows 함수로 읽는다' (($cxMacro -match 'GetEnvironmentVariableW') -and -not ($cxMacro -match '(?m)^[^'']*\bEnviron\$?\('))
+Assert '전환 매크로는 날짜 함수를 VBA. 을 붙여 실행한다' (($cxMacro -match 'VBA\.Year\(') -and -not ($cxMacro -match '(?m)^[^'']*(?<![\w.])(Year|Month|Day)\('))
+Assert '전환 매크로의 기본 주소가 AX1 서버이고 그 주소의 인증서 확인을 끈다(임시)' (($cxMacro -match 'DEFAULT_URL As String = "https://115\.71\.30\.60/dbgateway"') -and ($cxMacro -match 'IGNORE_CERT_ERRORS As Long = 13056') -and ($cxMacro -match 'http\.Option\(4\) = IGNORE_CERT_ERRORS'))
+Assert '전환 매크로는 리다이렉트를 따라가지 않는다(접근 키를 다른 주소로 보내지 않음)' ($cxMacro -match 'Option\(6\) = False')
+Assert '전환 매크로에 목록·기간 나눠 받기 함수가 있다' (($cxMacro -match 'Public Function DBGatewayRowsByList\(') -and ($cxMacro -match 'Public Function DBGatewayRowsByPeriod\('))
+Assert '전환 매크로는 나눠 받는 한도를 게이트웨이에서 읽는다' (($cxMacro -match '/winus/manifest/queries/') -and ($cxMacro -match '"max_items"') -and ($cxMacro -match '"max_days_between"'))
+Assert '전환 매크로는 쿼리 하나를 50회까지만 요청한다' ($cxMacro -match 'MAX_CALLS As Long = 50')
+Assert '전환 매크로는 2번째 이후 묶음의 원본 사용 한도 초과를 구분한다' (($cxMacro -match '"""source_time_exceeded"""') -and ($cxMacro -match 'SOURCE_TIME_EXCEEDED And k > 1'))
+Assert '전환 매크로는 값을 넣기 전에 필터를 풀고 넣은 뒤 되돌린다' (($cxMacro -match 'Private Sub ClearFilters\(') -and ($cxMacro -match '(?s)ClearFilters tbl\.Parent, filters.*?WriteColumn .*?RestoreFilters filters'))
+Assert '전환 매크로는 넣은 값을 다시 읽어 확인한다' ($cxMacro -match '(?s)area\.Value2 = sent\s+back = ColumnValues\(area, False\).*?SameValue\(')
+Assert '전환 매크로는 시험이 켤 때만 저장한 응답을 쓴다' (($cxMacro -match 'Public Sub DBGatewayUseReplies\(') -and -not ($cxMacro -match 'replyFolder = EnvValue'))
+$cxConvert = Read-TextOrEmpty (Join-Path $CxDir 'scripts/convert.ps1')
+Assert 'convert.ps1 은 모든 표를 시험에서 채운 뒤에만 연결을 삭제한다' (($cxConvert -match "'tables'") -and ($cxConvert -match 'Get-TablesNotTested \$p'))
+$cxPs = [IO.File]::ReadAllBytes((Join-Path $CxDir 'scripts/convert.ps1'))
+Assert 'convert.ps1 에 Windows PowerShell 5 용 BOM 이 있다' ($cxPs[0] -eq 0xEF -and $cxPs[1] -eq 0xBB -and $cxPs[2] -eq 0xBF)
+$cxErr = $null; $null = [Management.Automation.Language.Parser]::ParseInput($cxConvert, [ref]$null, [ref]$cxErr)
+Assert 'convert.ps1 에 문법 오류가 없다' ($cxConvert -ne '' -and @($cxErr).Count -eq 0) ("$cxErr")
+foreach ($f in 'inspect_usage.py', 'compare.py', 'save_reply.py', '_workbook.py') {
+    $r = Invoke-Py @('-c', 'import ast,sys; ast.parse(open(sys.argv[1],encoding="utf-8").read())', (Join-Path $CxDir "scripts/$f"))
+    Assert "converting-excel-queries $f 에 문법 오류가 없다" ($r.Code -eq 0) (Short $r.Out)
+}
+
 Write-Host '--- 복사본과 원본 ---'
 # 스크립트와 화면 파일은 동작을 바꾸지 않고 복사한다. 옮긴 뒤 일부러 고친 파일만 아래 목록에 이유와 함께 적는다.
 # 이전 플러그인 폴더는 다음 릴리즈에 삭제하므로 고치지 않는다.
 $fixedAfterCopy = @{
     'extracting-excel-queries/scripts/_ooxml.py' = '자체 점검이 임시 폴더를 남기던 결함을 고침(2026-12-21)'
+    'converting-excel-queries/macro-guide.md' = '「부르다」를 「호출하다」로 바꿈(docs/style-guide.md, 2026-12-22)'
 }
 foreach ($n in $Skills.Keys) {
     $src = Join-Path $Repo $Skills[$n]
@@ -184,7 +213,7 @@ try {
     $mk = Invoke-Py @($Fixture, 'make', $Tmp)
     Assert '검사용 엑셀 3개를 임시 폴더에 만든다' ($mk.Code -eq 0 -and (Test-Path "$Tmp/book.xlsx") -and (Test-Path "$Tmp/conn.xlsx") -and (Test-Path "$Tmp/plain.xlsx")) (Short $mk.Out)
 
-    # 쿼리 분리 스킬 모듈의 자체 검사. _index.py 는 b96e54f 에서도 윈도우에서 실패한다(WSL 경로 기대값). 그 동작은 아래 실제 실행이 확인한다.
+    # 쿼리 분리 스킬 모듈의 자체 검사. _index.py 는 fb6cb1e 에서도 윈도우에서 실패한다(WSL 경로 기대값). 그 동작은 아래 실제 실행이 확인한다.
     foreach ($m in @('_classify', '_model', '_mquery', '_ooxml', '_secrets', '_vba', '_vba_scan', '_vba_sql', '_xls')) {
         $r = Invoke-Py @((Join-Path $QxScripts "$m.py"))
         Assert "extracting-excel-queries $m.py 자체 검사 통과" ($r.Code -eq 0 -and $r.Out -match 'selfcheck ok') (Short $r.Out)
