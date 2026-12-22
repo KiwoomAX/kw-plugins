@@ -58,13 +58,33 @@ def read_table(p, part):
         f = c.find(M + "calculatedColumnFormula")
         columns.append({"name": c.get("name").replace("_x000a_", "\n"), "filled_by_query": bool(qt) and c.get("id") not in unbound,
                         "formula": None if f is None else f.text})
-    return {"table": t.get("displayName"), "range": t.get("ref"), "connection": cid, "refresh_on_open": on_open, "columns": columns}
+    state = [f"필터가 걸림: {columns[int(f.get('colId'))]['name']}" for f in t.iter(M + "filterColumn") if len(f)]
+    if int(t.get("totalsRowCount") or 0):
+        state.append("요약 행이 있음")
+    if t.get("headerRowCount") == "0":
+        state.append("머리글이 숨겨짐")
+    return {"table": t.get("displayName"), "range": t.get("ref"), "connection": cid, "refresh_on_open": on_open, "columns": columns,
+            "state": state}
+
+
+def sheet_state(p, part):
+    """값을 넣는 데 영향을 주는 시트의 상태. 시트 앞부분의 칸은 읽지 않고 설정만 찾는다."""
+    if not part.startswith("xl/worksheets/"):
+        return []
+    text = p.z.read(part)
+    state = []
+    if re.search(rb'<(?:\w+:)?sheetProtection\b[^>]*\bsheet="(?:1|true)"', text):
+        state.append("시트가 보호됨")
+    if re.search(rb"<(?:\w+:)?filterColumn\b", text):
+        state.append("시트에 필터가 걸림")
+    return state
 
 
 def read_results(p):
     """조회 결과가 있는 곳 전부. 표로 받는 것과, 표 없이 시트에 바로 받는 것을 함께 찾는다."""
     results = []
     for index, (sheet, part) in enumerate(p.sheets):
+        first = len(results)
         for target in p.rels(part).values():
             if target.startswith("xl/tables/"):
                 t = read_table(p, target)
@@ -76,7 +96,11 @@ def read_results(p):
                 ref = next((split_sheet(v)[1].replace("$", "") for n, local, v in p.names
                             if n == name and local == str(index)), None)
                 results.append({"sheet": sheet, "table": None, "range": ref, "connection": q.get("connectionId"),
-                                "refresh_on_open": q.get("refreshOnLoad") in ("1", "true"), "columns": []})
+                                "refresh_on_open": q.get("refreshOnLoad") in ("1", "true"), "columns": [], "state": []})
+        if len(results) > first:
+            state = sheet_state(p, part)
+            for r in results[first:]:
+                r["state"] += state
     return results
 
 
@@ -133,6 +157,7 @@ def read_cells(p, matcher, results, wanted):
     usage = [defaultdict(lambda: {"count": 0, "example_cell": "", "example": ""}) for _ in results]
     beside = [defaultdict(dict) for _ in results]
     others, dynamic, errors, saved = [[] for _ in results], Counter(), defaultdict(list), {}
+    typed = [Counter() for _ in results]   # 수식 열에 값을 직접 넣은 칸 수
     for sheet, part in p.sheets:
         if not part.startswith("xl/worksheets/"):
             continue
@@ -142,6 +167,12 @@ def read_cells(p, matcher, results, wanted):
             at = f"{col_letters(c.col)}{c.row}"
             if (sheet, at) in wanted:
                 saved[(sheet, at)] = c.value
+            if not c.formula and c.value not in (None, ""):
+                for i, b in inside:
+                    if b and b[0] <= c.col <= b[2] and b[1] < c.row <= b[3]:
+                        columns = results[i]["columns"]
+                        if columns and columns[c.col - b[0]]["formula"] and not columns[c.col - b[0]]["filled_by_query"]:
+                            typed[i][columns[c.col - b[0]]["name"]] += 1
             if c.error:
                 errors[(sheet, col_letters(c.col), c.value)].append(at)
             if not c.formula:
@@ -176,6 +207,7 @@ def read_cells(p, matcher, results, wanted):
     for i, r in enumerate(results):
         r["used_by_formulas"] = [{"sheet": s, "column": c, **u} for (s, c), u in usage[i].items()]
         r["used_by_others"] = sorted(set(others[i]))
+        r["state"] += [f"수식 열에 직접 넣은 값이 있음: {name} {n}칸" for name, n in typed[i].items()]
         r["in_use"] = bool(r["used_by_formulas"] or r["used_by_others"])
         r["formulas_beside"] = formulas_beside(beside[i], bounds(r["range"])) if r["range"] else []
     return dynamic, errors, saved
@@ -294,6 +326,9 @@ def main(argv):
         where = "; ".join(f"{r['sheet']} {r['table'] or ''} {r.get('saved_rows', 0)}행 {'사용 중' if r['in_use'] else '참조 없음'}"
                           + (f" 표 옆 수식 {len(r['formulas_beside'])}열" if r.get("formulas_beside") else "") for r in q["results"])
         print(f"{q['name']}\t조건 {len(q['parameters'])}개\t{where or '결과 시트 없음'}")
+        for r in q["results"]:
+            if r["state"]:
+                print(f"  {r['sheet']} {r['table'] or ''} 확인할 상태: {'; '.join(r['state'])}")
     print(f"전환하지 않는 연결 {len(result['not_converted'])}개, 기존 오류 {sum(e['count'] for e in result['existing_errors'])}칸")
     print(f"결과: {args.out}")
     return 3 if result["blocked"] else 0

@@ -231,7 +231,7 @@ $cxDesc = ([regex]::Match($cxText, '(?m)^description:\s*(.+)$')).Groups[1].Value
 Assert 'converter description says when to open the skill' ($cxDesc -match '^Use when ')
 Assert 'converter description is a safe plain scalar' (-not ($cxDesc -match ': | #'))
 Assert 'converter opens only as a slash command' ($cxText -match '(?m)^disable-model-invocation:\s*true\s*$')
-foreach ($f in @('macro-guide.md', 'assets/DBGatewayCommon.bas', 'scripts/_workbook.py', 'scripts/inspect_usage.py', 'scripts/compare.py', 'scripts/convert.ps1')) {
+foreach ($f in @('macro-guide.md', 'assets/DBGatewayCommon.bas', 'scripts/_workbook.py', 'scripts/inspect_usage.py', 'scripts/compare.py', 'scripts/convert.ps1', 'scripts/save_reply.py')) {
     Assert "converter ships $f" (Test-Path (Join-Path $CxDir $f))
 }
 $cxMacro = Read-TextOrEmpty (Join-Path $CxDir 'assets/DBGatewayCommon.bas')
@@ -248,7 +248,15 @@ Assert 'converter macro splits lists and periods over the limit' (($cxMacro -mat
 Assert 'converter macro reads split limits from the gateway, not a constant' (($cxMacro -match '/winus/manifest/queries/') -and ($cxMacro -match '"max_items"') -and ($cxMacro -match '"max_days_between"'))
 Assert 'converter macro stops before calling one query more than 50 times' ($cxMacro -match 'MAX_CALLS As Long = 50')
 Assert 'converter macro tells source-time refusals after the first chunk apart' (($cxMacro -match '"""source_time_exceeded"""') -and ($cxMacro -match 'SOURCE_TIME_EXCEEDED And k > 1'))
+# Excel writes only to visible rows on a filtered sheet, so a write must clear filters first and read the values back.
+Assert 'converter macro clears filters before writing and restores them' (($cxMacro -match 'Private Sub ClearFilters\(') -and ($cxMacro -match '(?s)ClearFilters tbl\.Parent, filters.*?WriteColumn .*?RestoreFilters filters'))
+Assert 'converter macro reads written values back' ($cxMacro -match '(?s)area\.Value2 = sent\s+back = ColumnValues\(area, False\).*?SameValue\(')
+$cxConvert = Read-TextOrEmpty (Join-Path $CxDir 'scripts/convert.ps1')
+Assert 'converter keeps connections until every table was written in a test' (($cxConvert -match "'tables'") -and ($cxConvert -match 'Get-TablesNotTested \$p'))
+# Saved replies are a test-only switch. An environment variable could turn it on for an employee by accident.
+Assert 'converter macro uses saved replies only when the test turns them on' (($cxMacro -match 'Public Sub DBGatewayUseReplies\(') -and -not ($cxMacro -match 'replyFolder = EnvValue'))
 $cxGuide = Read-TextOrEmpty (Join-Path $CxDir 'macro-guide.md')
+Assert 'macro guide writes results only through the shared functions' (($cxGuide -match 'DBGatewayWriteTable') -and ($cxGuide -match 'DBGatewayFailText') -and -not ($cxGuide -match '(?m)^\s*[^\s|`-].*\.(Value2|Formula) = '))
 Assert 'macro guide tells when to use the split functions' (($cxGuide -match 'DBGatewayRowsByList') -and ($cxGuide -match 'DBGatewayRowsByPeriod'))
 $cxPs = [IO.File]::ReadAllBytes((Join-Path $CxDir 'scripts/convert.ps1'))
 Assert 'convert.ps1 keeps its BOM for Windows PowerShell 5' ($cxPs[0] -eq 0xEF -and $cxPs[1] -eq 0xBB -and $cxPs[2] -eq 0xBF)
