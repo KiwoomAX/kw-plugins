@@ -612,7 +612,7 @@ try {
             continue
         }
 
-        # 자동 업데이트는 우리 마켓플레이스만 활성화한다. 외부 마켓플레이스의 그 값은 언제나 사용자의 것이다.
+        # 자동 업데이트는 우리 마켓플레이스만 활성화한다. 외부 마켓플레이스는 단계 11 이 비활성화한다.
         if (-not $ours) { continue }
 
         $settings = Read-Json $settingsPath
@@ -1483,9 +1483,41 @@ function Update-OtherMarketplace($T) {
     }
     return @($failed)
 }
-Show '11. 자동 업데이트가 켜진 다른 마켓플레이스를 업데이트합니다.'
+function Set-AutoUpdate([string]$Name, [bool]$On) {
+    # 두 등록 파일에 있는 등록에 자동 업데이트 값을 적는다. 공식 마켓플레이스는 값이 없으면 켜진 것이라 거짓을 직접 적는다.
+    $settings = Read-Json $settingsPath
+    $known = Read-Json $knownPath
+    $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
+    foreach ($f in @(@{ Reg = (Get-Prop (Get-Prop $settings 'extraKnownMarketplaces') $Name); Doc = $settings; Path = $settingsPath },
+                     @{ Reg = (Get-Prop $kr $Name); Doc = $known; Path = $knownPath })) {
+        if ($null -eq $f.Reg -or (Get-Prop $f.Reg 'autoUpdate') -eq $On) { continue }
+        $f.Reg | Add-Member -NotePropertyName 'autoUpdate' -NotePropertyValue $On -Force
+        Save-Json $f.Doc $f.Path
+    }
+}
+function Update-AutoValues {
+    # 외부 마켓플레이스는 훅이 전달하지 않아도 여기서 직접 찾는다. 설치기가 방금 등록한 것도 같은 실행에서 비활성화하기 위해서다.
+    $known = Read-Json $knownPath
+    $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
+    $skip = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' }) +
+        @($manifest.retiredMarketplaces | ForEach-Object { Get-Prop $_ 'name' })
+    $jobs = @(Get-ExternalAutoNames (Read-Json $settingsPath) $kr @(Get-Prop $manifest 'releaseBranchRepos') $skip | ForEach-Object { @{ Name = $_; On = $false; External = $true } })
+    $auto = "$env:KWCT_AUTO" | Where-Object { $_ } | ConvertFrom-Json
+    $jobs += @($auto.PSObject.Properties | Where-Object { $_ } | ForEach-Object { @{ Name = $_.Name; On = [bool]$_.Value; External = $false } })
+    foreach ($j in $jobs) {
+        $name = $j.Name
+        try {
+            if (-not $WhatIfOnly) { Set-AutoUpdate $name $j.On }
+            if ($j.External) { Note "외부 마켓플레이스의 자동 업데이트를 비활성화했습니다: $name. 업데이트하려면 claude plugin marketplace update $name 을 실행한 뒤 claude plugin update 를 실행해 주십시오." }
+            elseif ($j.On) { if (-not $WhatIfOnly) { $state.Remove("autooff-$name") }; Note "release_AX 브랜치가 확인되어 자동 업데이트를 다시 활성화했습니다: $name" }
+            else { if (-not $WhatIfOnly) { $state["autooff-$name"] = '1' }; Note "release_AX 브랜치를 받는 마켓플레이스가 아니어서 자동 업데이트를 비활성화했습니다: $name. 플러그인 담당자에게 문의해 주십시오." }
+        } catch { Fail '11' "자동 업데이트 값을 바꾸지 못했습니다: $name ($($_.Exception.Message))" -NoStuck }
+    }
+}
+Show '11. 허용한 저장소의 release_AX 만 자동으로 업데이트합니다.'
 if (Want 11) {
     . (Join-Path $root 'scripts\plugin-updates.ps1')
+    if (-not $UpdateOnly) { Update-AutoValues }
     $records = "$env:KWCT_RECORDS" | Where-Object { $_ } | ConvertFrom-Json
     foreach ($r in @($records.PSObject.Properties | Where-Object { $_ -and -not $WhatIfOnly })) {
         if ($r.Value) { $state[$r.Name] = "$($r.Value)" } else { $state.Remove($r.Name) }
