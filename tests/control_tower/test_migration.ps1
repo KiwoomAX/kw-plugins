@@ -37,10 +37,12 @@ function New-TestManifest([object[]]$Required = @(), [object[]]$Suggested = @(),
         defaultModel = 'opus'; minNodeVersion = '26.13.1'
     }
 }
+# 가짜 PC 의 설치 버전은 이 저장소 마켓플레이스의 버전과 같게 둔다. 다르면 동기화가 업데이트까지 실행해 시험 조건이 바뀐다.
+$curVersion = "$(@((Get-Content -LiteralPath (Join-Path $repo '.claude-plugin\marketplace.json') -Raw -Encoding UTF8 | ConvertFrom-Json).plugins)[0].version)"
 function Start-Case([string]$Name, $Manifest, [hashtable]$Pc, [switch]$Brief, [string]$Fail = '') {
     # 시나리오 하나: 가짜 PC 와 가짜 컨트롤 타워를 만들고 단계 2·3 을 실행한다.
     $dir = Join-Path $tmp $Name
-    $pcArgs = @{ Version = '0.1.1'; Root = (Join-Path $dir 'pc') } + $Pc
+    $pcArgs = @{ Version = $curVersion; Root = (Join-Path $dir 'pc') } + $Pc
     $pc = New-FakePc @pcArgs
     $ct = New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $Manifest
     $r = Invoke-FakePcSync -Pc $pc -PluginRoot $ct -Steps '2,3' -Brief:$Brief -Fail $Fail
@@ -67,7 +69,7 @@ Check '그때 동기화가 실패 없이 끝난다(종료 코드 0)' { $r.ExitCo
 $r = Start-Case 'array-one-missing' $m @{ Installed = @($devops, $data) }
 Check '대체 중 kw-build 가 없으면 kw-devops 를 남기고 uninstall 을 호출하지 않는다' { (Has $r $devops) -and -not (Called $r '^plugin uninstall ') }
 $dir = Join-Path $tmp 'array-folder-gone'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($devops, $data, $build)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @($devops, $data, $build)
 Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-build') -Recurse -Force
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check '설치 기록에 kw-build 가 있어도 설치 폴더가 없으면 kw-devops 를 남긴다' { (Has $r $devops) -and -not (Called $r '^plugin uninstall ') }
@@ -239,20 +241,20 @@ Write-Host '(8) 권장 따라가기의 이전 플러그인 판정은 설치 폴�
 # 다만 설치 기록 파일(installed_plugins.json) 자체가 없으면 판정 근거가 없으므로 이번에는 설치하지 않고 suggestedDone 에도 적지 않는다.
 $m = New-TestManifest -Suggested @($follows)
 $dir = Join-Path $tmp 'follows-no-ip-file'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
 Remove-Item -LiteralPath (Join-Path $pc.Plugins 'installed_plugins.json') -Force
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check '설치 기록 파일이 없는 PC: kw-data 를 설치하지 않는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and -not (Has $r $data) }
 Check '설치 기록 파일이 없는 PC: suggestedDone 에 kw-data 를 적지 않는다(다음에 다시 판정한다)' { ($r.SuggestedDone -notcontains $data) -and ($r.SuggestedDone -contains $devops) }
 
 $dir = Join-Path $tmp 'follows-no-plugins-key'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
 Write-FakePcJson (Join-Path $pc.Plugins 'installed_plugins.json') ([ordered]@{ version = 2 })
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check '설치 기록에 plugins 항목이 없는 PC: kw-devops 를 제거한 것으로 보고 kw-data 를 설치하지 않고 suggestedDone 에 적는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and ($r.SuggestedDone -contains $data) }
 
 $dir = Join-Path $tmp 'follows-folder-gone'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($devops) -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @($devops) -SuggestedDone @($devops)
 Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-devops') -Recurse -Force
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check 'kw-devops 기록은 있으나 설치 폴더가 없는 PC: kw-data 를 설치하지 않고 suggestedDone 에 적는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") -and -not (Has $r $data) -and ($r.SuggestedDone -contains $data) }
@@ -264,26 +266,26 @@ function OffList($R) { @("$($R.State['followsOff'])" -split ';' | Where-Object {
 $m = New-TestManifest -Suggested @($follows)
 
 $dir = Join-Path $tmp 'off-not-listed'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
 Add-StateLine $pc 'followsOff=x@y'
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2'
 Check 'followsOff=x@y(권장 목록에 없음): 동기화 단계 2 뒤 followsOff 에서 x@y 가 사라진다' { (OffList $r) -notcontains 'x@y' }
 
 $dir = Join-Path $tmp 'off-update-only'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($data) -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @($data) -SuggestedDone @($devops)
 Add-StateLine $pc "followsOff=x@y;$data"
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3' -UpdateOnly
 Check '-UpdateOnly 동기화는 followsOff 를 줄이지 않는다(x@y 와 kw-data 가 남는다)' { ((OffList $r) -contains 'x@y') -and ((OffList $r) -contains $data) }
 
 $dir = Join-Path $tmp 'off-already-disabled'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($data) -Disabled @($data) -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @($data) -Disabled @($data) -SuggestedDone @($devops)
 Add-StateLine $pc "followsOff=$data"
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
 Check '사용자가 이미 kw-data 를 비활성화한 PC: claude plugin disable 을 호출하지 않고 kw-data 는 비활성화(false) 그대로다' { -not (Called $r "^plugin disable ") -and ($r.Enabled.$data -eq $false) }
 Check '사용자가 이미 kw-data 를 비활성화한 PC: suggestedDone 에 kw-data 를 적고 followsOff 에서 지운다' { ($r.SuggestedDone -contains $data) -and ((OffList $r) -notcontains $data) }
 
 $dir = Join-Path $tmp 'off-no-ip-file'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @() -SuggestedDone @($devops)
 Remove-Item -LiteralPath (Join-Path $pc.Plugins 'installed_plugins.json') -Force
 Add-StateLine $pc "followsOff=$data"
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
@@ -291,7 +293,7 @@ Check '설치 기록 파일이 없는 PC 의 followsOff=kw-data: 제거한 것�
 Check '설치 기록 파일이 없는 PC 의 followsOff=kw-data: kw-data 를 설치하지 않는다' { -not (Called $r "^plugin install $([regex]::Escape($data))") }
 
 $dir = Join-Path $tmp 'off-folder-gone'
-$pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($data) -SuggestedDone @($devops)
+$pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @($data) -SuggestedDone @($devops)
 Remove-Item -LiteralPath (Join-Path $pc.Plugins 'cache\kiwoom-ax\kw-data') -Recurse -Force
 Add-StateLine $pc "followsOff=$data"
 $r = Invoke-FakePcSync -Pc $pc -PluginRoot (New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest $m) -Steps '2,3'
@@ -307,7 +309,7 @@ Write-Host '(9) 세션 점검 훅: 목록과 다른 곳이 없어도 followsOff 
 function New-QuietPc([string]$Name, [string[]]$StateLines) {
     $dir = Join-Path $tmp $Name
     $ct = New-FakeControlTower -Root (Join-Path $dir 'ct') -Manifest (New-TestManifest -Required @($build) -Suggested @([ordered]@{ id = $data; follows = $devops }))
-    $pc = New-FakePc -Version '0.1.1' -Root (Join-Path $dir 'pc') -Installed @($ctId, $build, $data) -SuggestedDone @($devops)
+    $pc = New-FakePc -Version $curVersion -Root (Join-Path $dir 'pc') -Installed @($ctId, $build, $data) -SuggestedDone @($devops)
     $sp = Join-Path $pc.Config 'settings.json'
     $s = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json
     $s.extraKnownMarketplaces.'kiwoom-ax' | Add-Member autoUpdate $true -Force
