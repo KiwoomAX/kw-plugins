@@ -311,6 +311,7 @@ $quietRules = [System.Collections.ArrayList]::new()
 function Add-QuietRule([string]$Rule) { [void]$quietRules.Add($Rule) }
 $remoteOf = @{}          # 마켓플레이스 이름 → GitHub 의 최신 commit 번호. 동기화에 전달한다
 $updates = [System.Collections.ArrayList]::new()   # 동기화 단계 11 이 업데이트할 다른 마켓플레이스
+$autoSet = @{}           # 동기화 단계 11 이 바꿀 자동 업데이트 값. 이름마다 참이나 거짓이다
 $records = @{}           # 동기화 단계 11 이 상태 파일에 적을 값. 빈 값이면 그 줄을 삭제한다
 $script:NetMs = 0        # 훅 자체의 실행 시간에 포함하지 않는 네트워크 시간
 
@@ -358,7 +359,8 @@ try {
     . (Join-PathText $root 'scripts\plugin-updates.ps1')
     $oursNames = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' }) +
         @($manifest.retiredMarketplaces | ForEach-Object { Get-Prop $_ 'name' })
-    $targets = @(Get-UpdateTargets $settings $knownRoot $installedOf $oursNames)
+    $allowed = @(Get-Prop $manifest 'releaseBranchRepos')
+    $targets = @(Get-UpdateTargets $settings $knownRoot $installedOf $oursNames $allowed $kwState)
     foreach ($t in $targets) { $t.Check = Start-RemoteCheck $t }
     $checkUntil = [datetime]::UtcNow.AddSeconds(5)
 
@@ -422,7 +424,7 @@ try {
     # 두 파일은 서로 값을 주고받지 않는다. 그래서 2곳 모두 본다.
     $offAuto = [System.Collections.ArrayList]::new()
     foreach ($mk in @($manifest.marketplaces)) {
-        if ((Get-Prop $mk 'ours') -ne $true) { continue }   # 외부 마켓플레이스는 검사하지 않는다
+        if ((Get-Prop $mk 'ours') -ne $true) { continue }   # 외부 마켓플레이스는 질문 18 이 본다
         $name = Get-Prop $mk 'name'
         $m = Test-Marketplace $settings $known $name
         if (-not ($m.InSettings -or $m.InKnown)) { [void]$offAuto.Add("$name (등록 없음)"); continue }
@@ -739,7 +741,12 @@ try {
         }
     }
 
-    # --- 질문 18. 자동 업데이트가 켜진 다른 마켓플레이스에 새 commit 이 있나 ---
+    # --- 질문 18. 다른 마켓플레이스가 허용한 저장소의 release_AX 만 자동으로 업데이트하나 ---
+    # 외부 마켓플레이스의 자동 업데이트는 비활성화한다. 허용한 저장소라도 release_AX 가 없거나 등록에 다른 브랜치가 적혀 있으면
+    # 비활성화하고, release_AX 를 받을 수 있게 되면 다시 활성화한다(2026-12-22 사용자 결정). 백그라운드에서는 알림을 볼 수 없어 바꾸지 않는다.
+    $external = @(Get-ExternalAutoNames $settings $knownRoot $allowed $oursNames)
+    if ($external.Count -gt 0) { Add-Note 11 "외부 마켓플레이스의 자동 업데이트가 활성화되어 있습니다: $($external -join ', ')" }
+
     # 클로드 코드의 자동 업데이트는 첫 메시지 뒤 최대 10분 안의 무작위 시각에 실행되고 실패해도 알리지 않는다. 그래서 같은
     # 명령을 동기화가 정해진 시점에 실행하고 결과를 확인한다(2026-12-14 사용자 결정). 업데이트를 마친 commit 번호를
     # 상태 파일의 synced-<이름> 에 적고 GitHub 와 비교한다. 폴더의 commit 번호만 보면 폴더는 새것인데 플러그인 업데이트에
@@ -754,8 +761,15 @@ try {
         $refs = Wait-RemoteCheck $t.Check $checkUntil
         $script:NetMs += $net.ElapsedMilliseconds
         $sw.Start()
-        $choice = Get-RemoteChoice $refs $t.Ref (Test-ReleaseRepo $t.Url (Get-Prop $manifest 'releaseBranchRepos'))
+        $choice = Get-RemoteChoice $refs $t.Ref
         $key = "unchecked-$($t.Name)"
+        if ($null -eq $choice -and $refs -and $t.Ref -ne $script:ReleaseBranch) {
+            # GitHub 는 읽었지만 받을 release_AX 가 없다.
+            if ($UpdateOnly) { continue }
+            if ($t.Auto) { $autoSet[$t.Name] = $false }
+            if ($kwState[$key]) { $records[$key] = '' }
+            continue
+        }
         if ($null -eq $choice) {
             $since, $told = "$($kwState[$key])" -split ';'
             if (-not $since) { $since = $todayText }
@@ -770,10 +784,13 @@ try {
             if ($kwState[$key] -ne "$since;$told") { $records[$key] = "$since;$told" }
             continue
         }
+        if (-not $t.Auto) {
+            if ($UpdateOnly) { continue }
+            $autoSet[$t.Name] = $true
+        }
         if ($kwState[$key]) { $records[$key] = '' }
         $switch = $choice.Ref -and (@($t.Refs | Where-Object { $_ -ne $choice.Ref }).Count -gt 0)
-        $official = $script:OfficialMarketplaces -contains $t.Name
-        if (-not $switch -and -not (Test-UpdateDue $kwState["synced-$($t.Name)"] $choice.Sha $official)) { continue }
+        if (-not $switch -and -not (Test-UpdateDue $kwState["synced-$($t.Name)"] $choice.Sha)) { continue }
         $day, $n, $failed = "$($kwState["fails-$($t.Name)"])" -split ';'
         # 사용자가 직접 업데이트했으면 보류하지 않는다. 동기화가 확인하고 실패 기록을 삭제한다.
         if ($day -eq $todayText -and [int]$n -ge 3 -and
@@ -784,7 +801,8 @@ try {
         [void]$updates.Add(@{ Name = $t.Name; Ref = $choice.Ref; Sha = $choice.Sha; Switch = [bool]$switch; Ids = $t.Ids })
     }
     if ($updates.Count -gt 0) { Add-Note 11 "새 버전이 있는 마켓플레이스가 있습니다: $(($updates | ForEach-Object { $_.Name }) -join ', ')" -Update }
-    elseif ($records.Count -gt 0) { Add-Note 11 '마켓플레이스를 확인한 기록을 바꿉니다.' -Update }
+    if ($autoSet.Count -gt 0) { Add-Note 11 "마켓플레이스의 자동 업데이트 값을 바꿉니다: $(@($autoSet.Keys) -join ', ')" }
+    if ($updates.Count -eq 0 -and $autoSet.Count -eq 0 -and $records.Count -gt 0) { Add-Note 11 '마켓플레이스를 확인한 기록을 바꿉니다.' -Update }
 }
 catch {
     # 사용자에게는 아무것도 표시하지 않고 종료한다. 세션 시작을 훅의 사정으로 어지럽히지 않는다.
@@ -946,6 +964,7 @@ try {
     # 업데이트하지 못했으면 실패 횟수를 센다.
     $env:KWCT_REMOTE_HEAD = (@($remoteOf.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ';')
     $env:KWCT_UPDATES = [System.Text.Json.JsonSerializer]::Serialize($updates.ToArray(), [object[]], (Get-JsonOption))
+    $env:KWCT_AUTO = [System.Text.Json.JsonSerializer]::Serialize($autoSet, [hashtable], (Get-JsonOption))
     $env:KWCT_RECORDS = [System.Text.Json.JsonSerializer]::Serialize($records, [hashtable], (Get-JsonOption))
     # -Brief 로 호출한다. 동기화는 진행 출력을 기록 파일에 두고 결과만 낸다.
     $out = & pwsh -NoProfile -NonInteractive -File $sync -Brief -Steps ($runSteps -join ',') -BudgetSeconds 60 @(if ($UpdateOnly) { '-UpdateOnly' }) 2>&1

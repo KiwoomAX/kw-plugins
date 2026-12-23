@@ -8,7 +8,7 @@
 
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 
-# 브랜치가 적혀 있지 않은 등록에서 먼저 찾는 배포 브랜치다.
+# 자동으로 업데이트하는 유일한 브랜치다. 허용한 저장소(manifest.json 의 releaseBranchRepos)에서만 받는다(2026-12-22 사용자 결정).
 $script:ReleaseBranch = 'release_AX'
 
 # 자동 업데이트 값이 없을 때 클로드 코드가 켜진 것으로 보는 Anthropic 공식 마켓플레이스다.
@@ -72,8 +72,38 @@ function Test-ReleaseRepo([string]$Url, $Repos) {
     return $false
 }
 
-function Get-UpdateTargets($Settings, $Known, $InstalledOf, [string[]]$Skip) {
-    # 설치된 플러그인이 있고 자동 업데이트가 켜진 마켓플레이스를 돌려준다. $Skip 은 목록(manifest.json)이 따로 다루는 이름이다.
+function Get-Registrations($Settings, $Known, [string]$Name) {
+    # 전역 설정과 등록 파일에 있는 등록이다. 사용자가 고치는 파일은 전역 설정이므로 먼저 본다.
+    foreach ($reg in @((Get-Prop (Get-Prop $Settings 'extraKnownMarketplaces') $Name), (Get-Prop $Known $Name))) { if ($null -ne $reg) { $reg } }
+}
+
+function Test-AllowedMarketplace($Regs, $Repos) {
+    # 두 등록 파일이 모두 허용한 저장소를 가리킬 때만 참이다. 한쪽이 외부 저장소면 거기서 받을 수 있다.
+    $Regs = @($Regs)
+    if ($Regs.Count -eq 0) { return $false }
+    foreach ($reg in $Regs) {
+        $url = Get-SourceUrl (Get-Prop $reg 'source')
+        if (-not $url -or -not (Test-ReleaseRepo $url $Repos)) { return $false }
+    }
+    return $true
+}
+
+function Get-ExternalAutoNames($Settings, $Known, $Repos, [string[]]$Skip) {
+    # 자동 업데이트가 켜진 외부 마켓플레이스다. 동기화가 자동 업데이트를 비활성화한다. 외부 저장소가 침해되면 악성 코드가
+    # 정상 업데이트처럼 들어오기 때문이다. 이 PC 의 폴더나 파일을 가리키는 등록은 외부에서 받지 않으므로 그대로 둔다.
+    $names = @(foreach ($o in @((Get-Prop $Settings 'extraKnownMarketplaces'), $Known)) { if ($null -ne $o) { $o.PSObject.Properties.Name } }) | Select-Object -Unique
+    foreach ($name in @($names)) {
+        if (-not $name -or $Skip -contains $name -or -not (Test-AutoUpdate $Settings $Known $name)) { continue }
+        $regs = @(Get-Registrations $Settings $Known $name | Where-Object { $null -ne (Get-Prop $_ 'source') })
+        $remote = @($regs | Where-Object { @('directory', 'file', 'settings') -notcontains "$(Get-Prop (Get-Prop $_ 'source') 'source')" })
+        if ($remote.Count -gt 0 -and -not (Test-AllowedMarketplace $remote $Repos)) { $name }
+    }
+}
+
+function Get-UpdateTargets($Settings, $Known, $InstalledOf, [string[]]$Skip, $Repos, $State = @{}) {
+    # 설치된 플러그인이 있고 자동 업데이트가 켜진, 허용한 저장소의 마켓플레이스를 돌려준다. $Skip 은 목록(manifest.json)이 따로
+    # 다루는 이름이다. release_AX 가 없어 동기화가 자동 업데이트를 비활성화한 마켓플레이스(상태 파일의 autooff-<이름>)도
+    # 돌려준다. 담당자가 나중에 release_AX 를 만들면 다시 활성화하기 위해서다.
     if ($null -eq $InstalledOf -or (Test-UpdatesOff)) { return }
     $byMk = [ordered]@{}
     foreach ($id in @($InstalledOf.PSObject.Properties.Name)) {
@@ -85,14 +115,13 @@ function Get-UpdateTargets($Settings, $Known, $InstalledOf, [string[]]$Skip) {
         [void]$byMk[$name].Add($id)
     }
     foreach ($name in @($byMk.Keys)) {
-        if (-not (Test-AutoUpdate $Settings $Known $name)) { continue }
-        # 사용자가 고치는 파일은 전역 설정이므로 거기 적힌 브랜치를 등록 파일보다 먼저 본다.
-        $regs = @(@((Get-Prop (Get-Prop $Settings 'extraKnownMarketplaces') $name), (Get-Prop $Known $name)) | Where-Object { Test-TakesRef $_ })
-        if ($regs.Count -eq 0) { continue }
+        $auto = Test-AutoUpdate $Settings $Known $name
+        if (-not $auto -and -not $State["autooff-$name"]) { continue }
+        $regs = @(Get-Registrations $Settings $Known $name | Where-Object { Test-TakesRef $_ })
+        if (-not (Test-AllowedMarketplace $regs $Repos)) { continue }
         $refs = @($regs | ForEach-Object { "$(Get-Prop (Get-Prop $_ 'source') 'ref')" })
-        $url = Get-SourceUrl (Get-Prop $regs[-1] 'source')
-        if (-not $url) { continue }
-        @{ Name = $name; Url = $url; Ref = "$($refs | Where-Object { $_ } | Select-Object -First 1)"; Refs = $refs; Ids = @($byMk[$name]) }
+        @{ Name = $name; Url = (Get-SourceUrl (Get-Prop $regs[-1] 'source')); Ref = "$($refs | Where-Object { $_ } | Select-Object -First 1)"
+           Refs = $refs; Ids = @($byMk[$name]); Auto = $auto }
     }
 }
 
@@ -101,7 +130,6 @@ function Start-RemoteCheck($Target) {
     if (-not $script:GitExe) { return $null }   # git 이 없는 PC 다
     $psi = [System.Diagnostics.ProcessStartInfo]::new($script:GitExe)
     foreach ($a in @('-c', 'core.askPass=') + @('ls-remote', $Target.Url, 'HEAD', "refs/heads/$script:ReleaseBranch")) { $psi.ArgumentList.Add($a) }
-    if ($Target.Ref) { foreach ($a in @("refs/heads/$($Target.Ref)", "refs/tags/$($Target.Ref)", "refs/tags/$($Target.Ref)^{}")) { $psi.ArgumentList.Add($a) } }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
@@ -126,28 +154,18 @@ function Wait-RemoteCheck($Check, [datetime]$Until) {
     return $Check.Out.Result
 }
 
-function Get-RemoteChoice([string]$Text, [string]$Ref, [bool]$AllowRelease) {
-    # 받을 브랜치와 그 commit 번호를 고른다. 등록에 적힌 브랜치나 태그, 배포 브랜치, 기본 브랜치 순서다. 배포 브랜치는
-    # $AllowRelease 가 참인 사내 저장소에서만 본다. Ref 가 비어 있으면 기본 브랜치다. 적힌 브랜치가 GitHub 에 없으면
-    # 다른 브랜치로 바꾸지 않고 $null 을 돌려준다.
-    $heads = @{}
-    foreach ($m in [regex]::Matches("$Text", '(?m)^([0-9a-f]{40})\t(\S+)\r?$')) { $heads[$m.Groups[2].Value] = $m.Groups[1].Value }
-    if ($Ref) {
-        # 설명이 붙은 태그는 태그 자체의 번호가 아니라 '^{}' 줄의 commit 번호를 쓴다.
-        foreach ($k in @("refs/heads/$Ref", "refs/tags/$Ref^{}", "refs/tags/$Ref")) { if ($heads[$k]) { return @{ Ref = $Ref; Sha = $heads[$k] } } }
-        return $null
-    }
-    if ($AllowRelease -and $heads["refs/heads/$script:ReleaseBranch"]) { return @{ Ref = $script:ReleaseBranch; Sha = $heads["refs/heads/$script:ReleaseBranch"] } }
-    if ($heads['HEAD']) { return @{ Ref = ''; Sha = $heads['HEAD'] } }
+function Get-RemoteChoice([string]$Text, [string]$Ref) {
+    # release_AX 의 commit 번호를 돌려준다. GitHub 에 그 브랜치가 없거나, 사용자가 등록에 다른 브랜치나 태그를 적었으면 $null 이다.
+    # 다른 브랜치로 바꾸지도, 기본 브랜치를 대신 받지도 않는다.
+    if ($Ref -and $Ref -ne $script:ReleaseBranch) { return $null }
+    $m = [regex]::Match("$Text", "(?m)^([0-9a-f]{40})\trefs/heads/$script:ReleaseBranch\r?$")
+    if ($m.Success) { return @{ Ref = $script:ReleaseBranch; Sha = $m.Groups[1].Value } }
     return $null
 }
 
-function Test-UpdateDue([string]$Record, [string]$Sha, [bool]$Official) {
-    # 업데이트를 마친 commit 번호와 날짜('<commit>;<날짜>')를 GitHub 와 비교한다. 공식 마켓플레이스는 하루에 10번 넘게
-    # 바뀌므로 하루에 한 번만 업데이트한다. 매번 하면 새 세션을 열 때마다 기다리게 된다.
-    $done, $day = $Record -split ';'
-    if ($done -eq $Sha) { return $false }
-    return -not ($Official -and $day -eq [datetime]::Now.ToString('yyyy-MM-dd'))
+function Test-UpdateDue([string]$Record, [string]$Sha) {
+    # 업데이트를 마친 commit 번호('<commit>;<날짜>')를 GitHub 와 비교한다.
+    return ($Record -split ';')[0] -ne $Sha
 }
 
 function Get-ListedVersion([string]$Dir, [string]$Plugin) {
