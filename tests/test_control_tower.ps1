@@ -771,6 +771,12 @@ Check '사내 지침 템플릿이 금융투자협회 홈페이지에 접속하�
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
     ($tplSrc -match 'kofia\.or\.kr') -and ($tplSrc -match '에는 접속하지 않는다')
 }
+# 다른 사이트도 짧은 시간에 접속이 몰리면 회사 전체가 함께 쓰는 사내 IP 가 차단된다. 공식 API 를 먼저 찾고,
+# 반복 접속은 시작 전에 묻고, 거부되면 다시 시도하지 않는다.
+Check '사내 지침 템플릿이 외부 사이트는 공식 API 를 먼저 찾고 반복 접속 전에 묻는다고 한다' {
+    $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
+    ($tplSrc -match '공식 API') -and ($tplSrc -match '진행할지 묻는다') -and ($tplSrc -match '다시 시도하지 않는다')
+}
 # AX팀 문의는 스킬마다 따로 적지 않고 사내 지침 한 곳에서 문의 화면으로 안내한다. 초안은 묻고 나서 쓴다.
 Check '사내 지침 템플릿이 AX팀 문의를 문의 화면으로 안내하고 초안은 묻고 쓴다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
