@@ -119,6 +119,12 @@ $ot = "$tmp\ot".Replace('\', '/')
 Merge-GitConfig @("$tmp\os") "$tmp\ot"
 Check '사용자 폴더의 파일을 불러오던 설정을 옮겨도 자기 자신을 불러오지 않는다' { ((git config --file "$tmp\ot" --includes user.name) -eq 'nm') -and ((git config --file "$tmp\ot" --includes user.email) -eq 'mine@x') }
 [System.IO.File]::WriteAllText("$tmp\loop", "[include]`n`tpath = $ot`n", $u8); [System.IO.File]::WriteAllText("$tmp\os", "[include]`n`tpath = loop`n", $u8); [System.IO.File]::WriteAllText("$tmp\ot", "[user]`n`tname = nm`n", $u8)
+[System.IO.File]::WriteAllText("$tmp\ms", "[include]`n`tpath = $tmp/mt`n[safe]`n`tdirectory = D:/c`n".Replace('\', '/'), $u8); [System.IO.File]::WriteAllText("$tmp\mt", "[safe]`n`tdirectory = D:/a`n`tdirectory = D:/b`n", $u8)
+Merge-GitConfig @("$tmp\ms") "$tmp\mt"
+Check '사용자 폴더의 파일을 불러오던 설정은 여러 값을 모두 남긴다' { "$(git config --file "$tmp\mt" --get-all safe.directory)" -eq 'D:/a D:/b D:/c' }
+[System.IO.File]::WriteAllText("$tmp\cs", "[includeIf `"gitdir:c:/w/`"]`n`tpath = corp`n[includeIf `"gitdir:C:/w/`"]`n`tpath = corp`n", $u8); [System.IO.File]::WriteAllText("$tmp\ct", '')
+Merge-GitConfig @("$tmp\cs") "$tmp\ct"
+Check '대소문자만 다른 조건의 경로도 모두 바꾼다' { @(git config --file "$tmp\ct" --list | Where-Object { $_ -match '^includeif\.' -and $_ -like '*=?:/*/corp' }).Count -eq 2 }
 Check '다른 파일을 거쳐 자기 자신을 불러오면 되돌리고 멈춘다' {
     $threw = $false; try { Merge-GitConfig @("$tmp\os") "$tmp\ot" } catch { $threw = $true }
     $threw -and ((git config --file "$tmp\ot" --includes user.name) -eq 'nm')

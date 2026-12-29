@@ -1373,6 +1373,7 @@ function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir, 
         $moveDir = $MoveDir
         . $rulesLib
         . ([scriptblock]::Create($fn))
+        function Test-GitConfigSplit { $false }   # 이 PC 의 git 설정에 따라 결과가 달라지지 않게 한다. 안내는 test_git_config.ps1 이 검사한다
         Send-Hook
     } } finally { $env:CLAUDE_CODE_ENTRYPOINT = $oldEntry }
 }

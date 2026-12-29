@@ -500,20 +500,30 @@ function Merge-GitConfig([string[]]$Sources, [string]$Target) {
     try {
         if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination $tmp -Force; Set-ItemProperty -LiteralPath $tmp -Name IsReadOnly -Value $false }
         else { [System.IO.File]::WriteAllText($tmp, '') }
-        $want = [ordered]@{}   # 옮긴 뒤에도 같아야 하는 값. 여러 번 적힌 항목은 마지막 값이다
-        foreach ($s in $Sources) { foreach ($e in @(Read-GitConfig $s -Includes)) { $want[$e.Key] = $e.Value } }
-        foreach ($k in @($Sources | ForEach-Object { Read-GitConfig $_ } | ForEach-Object { $_.Key } | Where-Object { $_ -notmatch $incKey } | Select-Object -Unique)) {
+        # 항목 이름의 대소문자를 구분해 값을 모두 모은다. git 은 [url "…"] 이나 gitdir: 조건의 대소문자를 구분한다.
+        $collect = { param($Files)
+            $all = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+            foreach ($f in $Files) { foreach ($e in @(Read-GitConfig $f -Includes)) {
+                if (-not $all.ContainsKey($e.Key)) { $all[$e.Key] = [System.Collections.Generic.List[string]]::new() }
+                $all[$e.Key].Add($e.Value)
+            } }
+            $all
+        }
+        $want = & $collect $Sources   # 옮긴 뒤에도 남아야 하는 값
+        $path = { param($File, $Value) if ($Value -match '^(~|[A-Za-z]:|[\\/])') { $Value } else { [System.IO.Path]::GetFullPath($Value, [System.IO.Path]::GetDirectoryName($File)).Replace('\', '/') } }
+        # 원본이 $Target 을 불러오면 $Target 의 값도 지금 쓰는 값이므로 삭제하지 않는다.
+        $usesTarget = @(foreach ($s in $Sources) { foreach ($e in @(Read-GitConfig $s)) { if ($e.Key -match $incKey -and (& $path $s $e.Value).Replace('/', '\') -eq $Target) { $true } } }).Count -gt 0
+        if (-not $usesTarget) { foreach ($k in @($Sources | ForEach-Object { Read-GitConfig $_ } | ForEach-Object { $_.Key } | Where-Object { $_ -notmatch $incKey } | Select-Object -Unique)) {
             & git config --file $tmp --unset-all $k 2>$null
             if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $k" }   # 5 는 삭제할 항목이 없다는 뜻이다
-        }
+        } }
         foreach ($s in $Sources) {
             Copy-Item -LiteralPath $s -Destination $part -Force; Set-ItemProperty -LiteralPath $part -Name IsReadOnly -Value $false
-            $dir = [System.IO.Path]::GetDirectoryName($s); $done = @{}
+            $dir = [System.IO.Path]::GetDirectoryName($s); $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             foreach ($e in @(Read-GitConfig $s | Where-Object { $_.Key -match $incKey })) {
-                if ($done["$($e.Key)=$($e.Value)"]) { continue }
-                $done["$($e.Key)=$($e.Value)"] = $true
+                if (-not $done.Add("$($e.Key)=$($e.Value)")) { continue }
                 # 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
-                $full = if ($e.Value -match '^(~|[A-Za-z]:|[\\/])') { $e.Value } else { [System.IO.Path]::GetFullPath($e.Value, $dir).Replace('\', '/') }
+                $full = & $path $s $e.Value
                 & git config --file $tmp --fixed-value --unset-all $e.Key $full 2>$null   # 대상에 같은 줄이 있으면 한 번만 남긴다
                 if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $($e.Key)" }
                 if ($full.Replace('/', '\') -eq $Target) { & git config --file $part --fixed-value --unset-all $e.Key $e.Value }   # 자기 자신을 불러오면 git 이 멈춘다
@@ -533,11 +543,10 @@ function Merge-GitConfig([string[]]$Sources, [string]$Target) {
             $out = [System.IO.File]::Open($tmp, [System.IO.FileMode]::Append)
             try { $out.WriteByte(10); $out.Write($bytes, $skip, $bytes.Length - $skip) } finally { $out.Dispose() }
         }
-        $have = @{}
-        foreach ($e in @(Read-GitConfig $tmp -Includes)) { $have[$e.Key] = $e.Value }
+        $have = & $collect $tmp   # 값이 모두 남고, 이기는 마지막 값이 같은지 본다
         foreach ($k in $want.Keys) {
             if ($k -match $incKey) { continue }
-            if ($have[$k] -cne $want[$k]) { throw "git 설정 확인 실패: $k" }
+            if (-not $have.ContainsKey($k) -or $have[$k][-1] -cne $want[$k][-1] -or @($want[$k] | Where-Object { -not $have[$k].Contains($_) }).Count -gt 0) { throw "git 설정 확인 실패: $k" }
         }
         $had = Test-Path -LiteralPath $Target
         if ($had) { Copy-Item -LiteralPath $Target -Destination "$Target.kw.bak" -Force }
