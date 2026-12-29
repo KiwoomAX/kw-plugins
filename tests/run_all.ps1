@@ -4,7 +4,7 @@
 #
 # 실행하는 검사(각각 새 pwsh 프로그램, 제한 시간 -SuiteTimeoutMin 분):
 #   repo            tests/test_repo.ps1          저장소 전체(단위 7b 기준 1~6·8·10~13)
-#   control_tower   tests/test_control_tower.ps1 -ReportDir   컨트롤 타워. 보조 파일 tests/control_tower/ 의 test_history_guard.py,
+#   control_tower   tests/test_control_tower.ps1 -ReportDir   컨트롤 타워. 보조 파일 tests/control_tower/ 의 test_history_guard.py, test_git_config.ps1,
 #                                                test_migration.ps1, test_unit7a.ps1(test_migration_real.ps1·unit7a_guards.py 포함)을 실행해야 한다
 #   plugin_updates  tests/test_plugin_updates.ps1
 #   office          tests/test_office.ps1
@@ -168,6 +168,7 @@ if ($outputs.ContainsKey('data')) { Assert '8. data 검사가 레지스트리 �
 $links = [ordered]@{
     'control_tower' = [ordered]@{
         'test_history_guard.py' = 'Ran \d+ tests?'
+        'test_git_config.ps1'   = '지금 쓰는 이름과 메일이 이긴다'
         'test_migration.ps1'    = 'kw-data 를 install 한 뒤 claude plugin disable kw-data 를 호출한다'
         'test_unit7a.ps1'       = '4\. 전환 시험\(test_migration_real\.ps1\)'
     }

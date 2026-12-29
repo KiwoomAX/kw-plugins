@@ -3,7 +3,7 @@
 #   pwsh -File tests\test_control_tower.ps1 [-Quick] [-ReportDir <폴더>] [-RealClaude]
 #
 # 세션 점검 훅은 격리된 가짜 홈에서 실행해 실제 설정을 수정하지 않는다.
-# 보조 파일 tests/control_tower/ 의 test_history_guard.py, test_migration.ps1, test_unit7a.ps1 도 차례로 실행한다.
+# 보조 파일 tests/control_tower/ 의 test_history_guard.py, test_git_config.ps1, test_migration.ps1, test_unit7a.ps1 도 차례로 실행한다.
 # -Quick      test_unit7a.ps1 에 -Quick 을 준다(전환 시험 반복 수 축소).
 # -ReportDir  test_unit7a.ps1 이 전환 시험 결과(migration.md)를 쓰는 폴더.
 # -RealClaude 실제 claude 로 마켓플레이스를 검증한다(claude plugin validate). 주지 않으면 실행하지 않고 「확인하지 못함」으로 적는다.
@@ -1373,6 +1373,7 @@ function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir, 
         $moveDir = $MoveDir
         . $rulesLib
         . ([scriptblock]::Create($fn))
+        function Test-GitConfigSplit { $false }   # 이 PC 의 git 설정에 따라 결과가 달라지지 않게 한다. 안내는 test_git_config.ps1 이 검사한다
         Send-Hook
     } } finally { $env:CLAUDE_CODE_ENTRYPOINT = $oldEntry }
 }
@@ -2585,6 +2586,7 @@ function Invoke-Helper {
     Check "보조 파일 $Label 이 0 으로 끝난다" { $code -eq 0 }
 }
 Invoke-Helper 'test_history_guard.py' 'python' @((Join-Path $PSScriptRoot 'control_tower\test_history_guard.py'))
+Invoke-Helper 'test_git_config.ps1' $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_git_config.ps1'))
 Invoke-Helper 'test_migration.ps1' $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_migration.ps1'))
 $u7Args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_unit7a.ps1'),
             '-ReportPath', (Join-Path $ReportDir 'migration.md')) + @(if ($Quick) { '-Quick' })

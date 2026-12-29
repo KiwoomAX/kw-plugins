@@ -253,6 +253,17 @@ function Test-TakesRef($Registration) {
     return ($null -ne (Get-Prop $source 'repo')) -or ($null -ne (Get-Prop $source 'url'))
 }
 
+function Test-GitConfigSplit([string]$UserValue, [string]$RealHome) {
+    # git 이 사용자 폴더(C:\Users\<이름>)가 아닌 곳의 .gitconfig 를 읽는 PC 인지 본다. 회사 계정의 홈 폴더가 네트워크 드라이브로
+    # 지정된 PC 가 그렇다. 세션 점검 훅과 동기화 스크립트에 같은 함수가 있다. 글자 그대로 같아야 한다.
+    # 위치를 직접 정한 PC(GIT_CONFIG_GLOBAL 이 있거나 HOME 이 회사 계정의 홈 폴더와 다름)는 그대로 둔다. USERPROFILE 이
+    # 실제 사용자 폴더와 다르면 시험용 환경이므로 실제 사용자 환경 변수를 바꾸지 않게 거짓을 돌려준다.
+    if ($env:GIT_CONFIG_GLOBAL -or $UserValue) { return $false }
+    if (-not $RealHome -or "$env:USERPROFILE".TrimEnd('\') -ne $RealHome.TrimEnd('\')) { return $false }
+    $account = "$env:HOMEDRIVE$env:HOMEPATH".Replace('/', '\').TrimEnd('\')
+    if (-not $account -or $account -eq $RealHome.TrimEnd('\')) { return $false }
+    return (-not $env:HOME) -or ($env:HOME.Replace('/', '\').TrimEnd('\') -eq $account)
+}
 function Get-RemoteUrl {
     # 마켓플레이스 등록의 source 에서 코드 저장소 주소를 만든다. 최신 commit 을 확인할 수 없는
     # 형식이면 $null 이다. github 이면 코드 저장소 이름으로 만들고, https 주소면 그대로 쓴다.
@@ -803,6 +814,15 @@ try {
     if ($updates.Count -gt 0) { Add-Note 11 "새 버전이 있는 마켓플레이스가 있습니다: $(($updates | ForEach-Object { $_.Name }) -join ', ')" -Update }
     if ($autoSet.Count -gt 0) { Add-Note 11 "마켓플레이스의 자동 업데이트 값을 바꿉니다: $(@($autoSet.Keys) -join ', ')" }
     if ($updates.Count -eq 0 -and $autoSet.Count -eq 0 -and $records.Count -gt 0) { Add-Note 11 '마켓플레이스를 확인한 기록을 바꿉니다.' -Update }
+
+    # --- 질문 19. git 이 사용자 폴더의 .gitconfig 를 읽나 ----------------------
+    # 네트워크 드라이브는 응답이 늦을 수 있어 폴더를 열지 않고 환경 변수와 레지스트리 값만 본다. 동기화가 홈 폴더에 접속하지
+    # 못한 날에는 상태 파일의 gitConfigWait 에 날짜가 있으므로 그날은 다시 호출하지 않는다.
+    $script:Budget.Registry++
+    if ($script:GitExe -and $kwState['gitConfigWait'] -ne $todayText -and
+        (Test-GitConfigSplit ([Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')) ([Environment]::GetFolderPath('UserProfile')))) {
+        Add-Note 12 'git 설정이 사용자 폴더와 회사 계정의 홈 폴더로 나뉘어 있습니다.'
+    }
 }
 catch {
     # 사용자에게는 아무것도 표시하지 않고 종료한다. 세션 시작을 훅의 사정으로 어지럽히지 않는다.
@@ -857,13 +877,23 @@ function Get-JsonOption {
     return $opt
 }
 function Send-Hook {
+    # git 설정을 하나로 모으기 전에 연 터미널에는 새 환경 변수가 없어 git 이 이전 파일을 읽고 쓴다. 거기에 저장한 이름이나 로그인 연결은
+    # 새 터미널에서 보이지 않으므로, 이 세션의 명령에만 위치를 지정하게 한다. 동기화가 방금 모은 세션도 해당한다.
+    $gitFile = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')
+    if ($gitFile -and (Test-GitConfigSplit '' ([Environment]::GetFolderPath('UserProfile')))) {
+        Add-QuietRule "이 세션은 새 git 설정 위치가 적용되기 전에 연 터미널에서 실행 중이다. git, gh 와 git 을 쓰는 스크립트를 실행할 때는 같은 명령 안에서 환경 변수 GIT_CONFIG_GLOBAL 을 ``$gitFile`` 로 먼저 지정하라. gh auth login 처럼 사용자가 직접 실행할 명령은 터미널을 모두 닫고 새로 연 창에서 실행하라고 안내하라."
+    }
+    $quiet = if ($quietRules.Count -gt 0) { '다음 규칙은 사용자에게 먼저 언급하지 말고, 해당하는 작업을 할 때만 지켜라. ' + ($quietRules -join ' ') }
     if ($UpdateOnly) {
-        # 백그라운드 훅의 출력은 화면에 나오지 않고 다음 메시지 때 클로드에게만 전달된다. 새 버전을 설치했을 때만 내고,
+        # 백그라운드 훅의 출력은 화면에 나오지 않고 다음 메시지 때 클로드에게만 전달된다. 새 버전을 설치했을 때와 조용히 지킬 규칙이 있을 때만 내고,
         # 실패는 다음 새 세션이 알린다.
         $moved = @($say | Where-Object { $_ -match '^[^ ]+: (버전이 바뀌었습니다|새 버전으로 업데이트했습니다)\.' })
-        if (-not $needReload -or $moved.Count -eq 0) { return }
-        $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart'; additionalContext =
-            "플러그인이 업데이트되었다. 다음 답변 끝에 아래 줄을 그대로 붙이고 마지막 줄은 굵게 적어라. 한 번만 전하라.`n`n$(($moved + $reloadLine) -join "`n")" } }
+        $ctx = @(if ($quiet) { $quiet })
+        if ($needReload -and $moved.Count -gt 0) {
+            $ctx += "플러그인이 업데이트되었다. 다음 답변 끝에 아래 줄을 그대로 붙이고 마지막 줄은 굵게 적어라. 한 번만 전하라.`n`n$(($moved + $reloadLine) -join "`n")"
+        }
+        if ($ctx.Count -eq 0) { return }
+        $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart'; additionalContext = $ctx -join "`n`n" } }
         [System.Text.Json.JsonSerializer]::Serialize($out, [hashtable], (Get-JsonOption))
         return
     }
@@ -894,9 +924,7 @@ function Send-Hook {
         if ($syncLog) { $alert += " 동기화의 진행 기록은 $syncLog 에 있다." }
         $ctx += $alert
     }
-    if ($quietRules.Count -gt 0) {
-        $ctx += '다음 규칙은 사용자에게 먼저 언급하지 말고, 해당하는 작업을 할 때만 지켜라. ' + ($quietRules -join ' ')
-    }
+    if ($quiet) { $ctx += $quiet }
     if ($pending.Count -gt 0) {
         $ctx += '전역 CLAUDE.md 에서 지운 원문이 `{0}` 에 있다. 사용자의 첫 요청을 처리하기 전에 먼저 파일 이름 끝에 `.처리중` 을 붙여 다른 세션이 같은 파일을 처리하지 않게 하라. 이름을 바꾸지 못하면 다른 세션이 맡은 것이니 처리하지 마라. 파일을 읽고, 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리가 이미 같은 지시를 하는 내용만 버려라. 플러그인 지시와 다르거나 플러그인 지시에 예외를 두는 내용은 사용자의 결정이므로 남겨라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 지운 줄이 `@파일` 이면 연결만 지운 것이고 연결된 파일은 그대로 있다. 그 파일(상대 경로는 `~/.claude/` 기준)을 읽어 같은 기준으로 판단하고, 남길 내용이 있으면 파일 경로와 언제 열어야 하는지를 적은 전역 메모리 항목을 만들어라. 그 파일은 고치거나 지우지 마라. 끝나면 이름 끝을 `.done` 으로 바꿔라. 무엇을 옮겼는지, 무엇을 어떤 근거(파일과 행)로 버렸는지 사용자에게 표로 알려라.' -f ($pending -join ', ')
     }
