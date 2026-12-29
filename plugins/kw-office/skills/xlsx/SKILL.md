@@ -55,7 +55,11 @@ print(ws["B10"].value)                      # None 이면 계산된 적이 없�
 문자열로 오류를 판정하지 않는다. 열이 좁으면 숫자도 `####` 으로 보인다. 계산 결과를 파일로 남겨야 할 때만 `$out` 에
 스크래치패드의 새 경로를 주고, 확장자는 원본과 같게 한다(`.xlsm` 은 `.xlsm`).
 
+매크로를 끄고 계산하므로 VBA 사용자 정의 함수와 블룸버그 같은 추가 기능 함수는 `#NAME?` 같은 오류로 나올 수 있다.
+이 오류를 파일의 오류로 보고하지 않는다. 그 셀과 그 셀을 참조하는 셀은 사용자의 엑셀에서 확인하게 한다.
+
 ```powershell
+$ErrorActionPreference = 'Stop'   # 확인하다가 오류가 나면 다음 줄로 넘어가지 않고 멈춘다
 # 새로 실행된 엑셀인지 확인한다. 아니면 사용자의 엑셀일 수 있으므로 아무것도 하지 않고 멈춘다.
 $before = @(Get-Process EXCEL -ErrorAction SilentlyContinue | ForEach-Object Id)
 $excel = New-Object -ComObject Excel.Application
@@ -70,7 +74,7 @@ try {
     $links = $excel.AskToUpdateLinks      # 엑셀이 끝난 뒤에도 남는 설정이라 되돌린다
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
-    $excel.AskToUpdateLinks = $false
+    if ($null -ne $links) { $excel.AskToUpdateLinks = $false }
     $excel.EnableEvents = $false
     $excel.AutomationSecurity = 3         # 매크로를 실행하지 않는다
     $wb = $excel.Workbooks.Open($path, 0, $true)   # 연결 업데이트 없이, 읽기 전용
@@ -93,14 +97,31 @@ try {
     # 문서 수를 실제로 읽어 0일 때만 종료한다. 읽지 못한 것을 0으로 보지 않는다.
     $left = $null
     try { $left = $excel.Workbooks.Count } catch { }
-    if ($null -ne $left -and $left -eq 0) { $excel.Quit() }
+    if ($null -ne $left -and $left -eq 0) {
+        # 수를 읽은 직후 사용자가 문서를 열 수도 있다. 알림을 켜 두면 저장할지 묻는다.
+        $excel.DisplayAlerts = $true; $excel.Quit()
+    }
     else {
-        try { $excel.DisplayAlerts = $true; $excel.EnableEvents = $true; $excel.Visible = $true } catch { }
-        "작업용 엑셀(프로세스 번호 $($ours[0]))에 다른 문서가 있거나 문서 수를 읽지 못해 종료하지 않음. 사용자에게 알린다."
+        # 숨긴 채 연결을 놓으면 엑셀이 문서와 함께 종료될 수 있다. UserControl 을 켜서 사용자에게 넘긴다.
+        # 사용자가 셀을 입력하는 중이면 엑셀이 거절하므로 잠시 되풀이한다.
+        $shown = $false
+        foreach ($n in 1..30) {
+            try {
+                $excel.DisplayAlerts = $true; $excel.EnableEvents = $true
+                $excel.Visible = $true; $excel.UserControl = $true
+                $shown = $true; break
+            } catch { Start-Sleep -Seconds 1 }
+        }
+        "작업용 엑셀(프로세스 번호 $($ours[0]))에 다른 문서가 있거나 문서 수를 읽지 못해 종료하지 않음. 화면에 표시됨: $shown. 사용자에게 알린다."
     }
     $e = $null; $s = $null; $wb = $null
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    if ($null -ne $left -and $left -eq 0) {
+        # 강제로 종료하지 않고, 남아 있으면 알린다.
+        Wait-Process -Id $ours[0] -Timeout 15 -ErrorAction SilentlyContinue
+        if (Get-Process -Id $ours[0] -ErrorAction SilentlyContinue) { "작업용 엑셀(프로세스 번호 $($ours[0]))이 아직 끝나지 않음. 사용자에게 알린다." }
+    }
 }
 ```
 
