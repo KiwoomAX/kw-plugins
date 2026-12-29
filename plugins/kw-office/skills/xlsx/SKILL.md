@@ -1,6 +1,6 @@
 ---
 name: xlsx
-description: 엑셀(.xlsx)을 읽거나 만들 때 document-skills:xlsx와 함께 반드시 연다. 셀 글자 크기를 11로 두는 규칙과, 수식 값이 필요할 때 엑셀 프로그램을 부르는 대신 무엇을 하는지가 여기 있다. **엑셀을 COM으로 부르기 전에는 증상이 보이지 않아도 반드시 연다** — 그냥 부르면 사용자가 열어 둔 무관한 문서가 저장 확인 창도 없이 전부 닫힌다. 엑셀로 열 CSV의 인코딩은 common에 있다.
+description: 엑셀(.xlsx)을 읽거나 만들 때 document-skills:xlsx와 함께 반드시 연다. 셀 글자 크기를 11로 두는 규칙과, 수식 값이 필요할 때 엑셀 프로그램을 부르는 대신 무엇을 하는지가 여기 있다. **엑셀을 COM으로 부르기 전에는 증상이 보이지 않아도 반드시 연다** — 잘못 실행하면 사용자가 열어 둔 무관한 문서가 저장 확인 창도 없이 닫힐 수 있다. 엑셀로 열 CSV의 인코딩은 common에 있다.
 ---
 
 # 엑셀을 만들 때
@@ -14,15 +14,15 @@ description: 엑셀(.xlsx)을 읽거나 만들 때 document-skills:xlsx와 함�
 ## 읽기만 하면 되는 일에 엑셀 프로그램을 실행하지 않는다
 
 `openpyxl` 과 `pandas` 로 파일을 직접 읽으면 되고, 그러면 사용자가 쓰고 있는 엑셀에는 아무 일도
-일어나지 않는다. 프로그램을 실행하는 순간 사용자가 열어 둔 문서가 위험해진다. 왜 그런지와 어느
-프로그램에 같은 위험이 있는지는 `common` 의 「오피스 프로그램을 COM 으로 부를
+일어나지 않는다. 프로그램을 잘못 실행하면 사용자가 열어 둔 문서가 위험해진다. 왜 그런지와 어느
+프로그램에 같은 위험이 있는지는 `common` 의 「오피스 프로그램을 COM 으로 실행할
 때」에 있다.
 
 | 하려는 일 | 어떻게 하나 |
 |---|---|
 | 값·서식·시트 구조를 읽는다 | `openpyxl` 로 파일을 직접 연다. 프로그램을 실행하지 않는다 |
 | 새 파일을 만들거나 시트를 고친다 | `openpyxl` 로 쓴다. 원본을 직접 덮어쓰지 않는다 |
-| 수식을 실제로 계산시켜야 한다 | COM 말고는 길이 없다. 아래 방어를 반드시 건다 |
+| 수식을 실제로 계산시켜야 한다 | 아래 COM 예제를 쓴다. 검사를 빼지 않는다 |
 
 ### 수식 값이 필요할 때
 
@@ -43,25 +43,41 @@ print(ws["B10"].value)                      # None 이면 계산된 적이 없�
 
 ### COM 을 꼭 써야 한다면
 
-앞 절의 방법으로도 수식 값을 얻지 못해 COM 을 쓰게 되면, 공식 `document-skills:xlsx` 의 `recalc.py` 대신
-아래 예제를 쓴다. `recalc.py` 는 LibreOffice 로 계산하고 오류 값을 세고 결과를 파일에 다시 쓰는데,
-**이 PC 에는 LibreOffice 가 없어 실패한다.** 계산은 `CalculateFullRebuild()`, 오류 값은 수식 셀 중
-오류인 셀만 고르는 `SpecialCells(-4123, 16)` 으로 본다. 표시 문자열로 오류를 판정하지 않는다. 열이
-좁으면 숫자도 `####` 으로 보인다. 계산 결과를 파일로 남겨야 할 때만 `$out` 에 스크래치패드의 새 경로를
-주고, 확장자는 원본과 같게 한다(`.xlsm` 은 `.xlsm`).
+앞 절의 방법으로도 수식 값을 얻지 못해 COM 을 쓰게 되면 아래 예제를 쓴다. 사용자의 엑셀이 켜져 있어도 숨긴 엑셀을
+새로 실행하므로 닫아 달라고 하지 않아도 된다. 지킬 조건과 이유는 `common` 의 「엑셀이 실행 중일 때 지킬 조건」에 있다.
+검사를 빼고 일부만 옮겨 쓰지 않는다. 파이썬에서는 `Dispatch` 가 아니라 `DispatchEx` 를 쓰고 같은 조건을 지킨다.
+
+공식 `document-skills:xlsx` 의 `recalc.py` 는 LibreOffice 로 계산한 결과를 파일에 다시 쓴다. LibreOffice 가 없는 PC 에서는
+실패하고, 있는 PC 에서도 매크로와 차트가 달라질 수 있으므로 사용자의 기존 파일에 쓰지 않는다(`common` 의
+「LibreOffice 를 쓸 때」).
+
+계산은 `CalculateFullRebuild()`, 오류 값은 수식 셀 중 오류인 셀만 고르는 `SpecialCells(-4123, 16)` 으로 본다. 표시
+문자열로 오류를 판정하지 않는다. 열이 좁으면 숫자도 `####` 으로 보인다. 계산 결과를 파일로 남겨야 할 때만 `$out` 에
+스크래치패드의 새 경로를 주고, 확장자는 원본과 같게 한다(`.xlsm` 은 `.xlsm`).
+
+매크로를 끄고 계산하므로 VBA 사용자 정의 함수와 블룸버그 같은 추가 기능 함수는 `#NAME?` 같은 오류로 나올 수 있다.
+이 오류를 파일의 오류로 보고하지 않는다. 그 셀과 그 셀을 참조하는 셀은 사용자의 엑셀에서 확인하게 한다.
 
 ```powershell
-# 남의 엑셀에 붙는 것을 원천 차단한다. 이 검사 없이 아래를 실행하지 마라.
-if (@(Get-Process EXCEL -ErrorAction SilentlyContinue).Count -gt 0) {
-    throw "엑셀이 실행 중입니다. 사용자에게 닫아 달라고 요청한 뒤에 다시 실행하십시오."
+$ErrorActionPreference = 'Stop'   # 확인하다가 오류가 나면 다음 줄로 넘어가지 않고 멈춘다
+# 새로 실행된 엑셀인지 확인한다. 아니면 사용자의 엑셀일 수 있으므로 아무것도 하지 않고 멈춘다.
+$before = @(Get-Process EXCEL -ErrorAction SilentlyContinue | ForEach-Object Id)
+$excel = New-Object -ComObject Excel.Application
+$ours = @(Get-Process EXCEL -ErrorAction SilentlyContinue | ForEach-Object Id | Where-Object { $before -notcontains $_ })
+if ($ours.Count -ne 1 -or $excel.Workbooks.Count -ne 0) {
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel)   # Quit 하지 않는다
+    throw "새 엑셀인지 확인하지 못했습니다. 잠시 뒤 다시 실행하고, 되풀이되면 사용자에게 엑셀을 저장하고 닫아 달라고 요청하십시오."
 }
 
-$excel = New-Object -ComObject Excel.Application
-$excel.Visible = $false
-$excel.DisplayAlerts = $false
-$wb = $null
+$wb = $null; $links = $null
 try {
-    $wb = $excel.Workbooks.Open($path)
+    $links = $excel.AskToUpdateLinks      # 엑셀이 끝난 뒤에도 남는 설정이라 되돌린다
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    if ($null -ne $links) { $excel.AskToUpdateLinks = $false }
+    $excel.EnableEvents = $false
+    $excel.AutomationSecurity = 3         # 매크로를 실행하지 않는다
+    $wb = $excel.Workbooks.Open($path, 0, $true)   # 연결 업데이트 없이, 읽기 전용
     $excel.CalculateFullRebuild()
     foreach ($s in $wb.Worksheets) {
         # 보호된 시트는 오류 셀을 고르지 못한다. 통과로 보지 않고 확인하지 못했다고 알린다.
@@ -71,14 +87,42 @@ try {
         if ($e) { "오류: $($s.Name)!$($e.Address(0,0))" }
     }
     if ($out) {
-        # 계산 결과가 박힌 새 파일이다. DisplayAlerts 가 꺼져 있어 있는 파일을 묻지 않고 덮으므로 먼저 본다.
+        # DisplayAlerts 가 꺼져 있어 이미 있는 파일을 묻지 않고 덮어쓰므로 먼저 확인한다.
         if (Test-Path -LiteralPath $out) { throw "이미 있는 파일입니다: $out" }
         $wb.SaveAs($out)
     }
 } finally {
-    if ($wb) { $wb.Close($false) }   # 원본에 저장하지 않는다. 결과 파일이 필요하면 try 안에서 스크래치패드의 새 경로로 SaveAs 한다
-    $excel.Quit()                     # 위 검사를 통과했으므로 내가 띄운 인스턴스다
-    [Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null
+    if ($wb) { try { $wb.Close($false) } catch { "직접 연 문서를 닫지 못함: $($_.Exception.Message)" } }
+    if ($null -ne $links) { try { $excel.AskToUpdateLinks = $links } catch { "연결 업데이트 설정을 되돌리지 못함" } }
+    # 문서 수를 실제로 읽어 0일 때만 종료한다. 읽지 못한 것을 0으로 보지 않는다.
+    $left = $null; $quit = $false
+    try { $left = $excel.Workbooks.Count } catch { }
+    if ($null -ne $left -and $left -eq 0) {
+        # 수를 읽은 직후 사용자가 문서를 열 수도 있다. 알림을 켜 두면 저장할지 묻는다.
+        try { $excel.DisplayAlerts = $true; $excel.Quit(); $quit = $true } catch { }
+    }
+    if (-not $quit) {
+        # 숨긴 채 연결을 놓으면 엑셀이 문서와 함께 종료될 수 있다. UserControl 을 켜서 사용자에게 넘긴다.
+        # 사용자가 셀을 입력하는 중이면 엑셀이 거절하므로 잠시 되풀이한다.
+        $shown = $false
+        foreach ($n in 1..30) {
+            try {
+                $excel.DisplayAlerts = $true; $excel.EnableEvents = $true
+                $excel.Visible = $true; $excel.UserControl = $true
+                $shown = $true; break
+            } catch { Start-Sleep -Seconds 1 }
+        }
+        "작업용 엑셀(프로세스 번호 $($ours[0]))에 다른 문서가 있거나, 문서 수를 읽지 못했거나, 종료 요청이 거절돼 종료하지 않음. 화면에 표시됨: $shown. 사용자에게 알린다."
+        if (-not $shown) { "방금 연 문서가 화면에 없으면 다시 열어 저장 상태를 확인하라고 사용자에게 알린다." }
+    }
+    $e = $null; $s = $null; $wb = $null
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    if ($quit) {
+        # 강제로 종료하지 않고, 남아 있으면 알린다.
+        Wait-Process -Id $ours[0] -Timeout 15 -ErrorAction SilentlyContinue
+        if (Get-Process -Id $ours[0] -ErrorAction SilentlyContinue) { "작업용 엑셀(프로세스 번호 $($ours[0]))이 아직 끝나지 않음. 사용자에게 알린다." }
+    }
 }
 ```
 

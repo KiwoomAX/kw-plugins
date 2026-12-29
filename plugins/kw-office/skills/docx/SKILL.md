@@ -29,8 +29,8 @@ python -m markitdown 보고서.docx    # 읽을 때
 ```
 
 공식 스킬의 주석 달기와 `document.xml` 직접 수정 방법은 그대로 쓴다. 다만 공식 스킬이
-LibreOffice(`soffice.py`·`accept_changes.py`)로 하는 단계는 **이 PC 에서 실패한다.** LibreOffice 가
-없기 때문이다. 결과 PDF 확인과 변경 추적 받아들이기는 워드 COM 으로 하고, `.doc` 변환은 아래 표대로 한다.
+LibreOffice(`soffice.py`·`accept_changes.py`)로 하는 단계는 쓰지 않는다. LibreOffice 는 PC 마다 설치 여부가 다르고,
+있어도 다시 저장한 파일의 서식이 달라질 수 있다(`common` 의 「LibreOffice 를 쓸 때」). 결과 PDF 확인과 변경 추적 받아들이기는 워드 COM 으로 하고, `.doc` 변환은 아래 표대로 한다.
 
 | 공식 스킬의 단계 | 이 PC 의 대체 방법 |
 |---|---|
@@ -40,7 +40,7 @@ LibreOffice(`soffice.py`·`accept_changes.py`)로 하는 단계는 **이 PC 에�
 
 ```powershell
 # 워드가 떠 있으면 실행하지 않는다. 아래 Quit 이 열어 둔 문서까지 닫는다.
-# 왜 그런지는 common 의 「오피스 프로그램을 COM 으로 부를 때」에 있다.
+# 왜 그런지는 common 의 「오피스 프로그램을 COM 으로 실행할 때」에 있다.
 if (@(Get-Process WINWORD -ErrorAction SilentlyContinue).Count -gt 0) {
     throw "워드가 실행 중입니다. 사용자에게 닫아 달라고 요청한 뒤에 다시 실행하십시오."
 }

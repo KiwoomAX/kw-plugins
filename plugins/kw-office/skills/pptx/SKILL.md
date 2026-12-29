@@ -126,7 +126,7 @@ def koreanize_theme(src, dst, font="맑은 고딕"):
 
 ```powershell
 # 파워포인트가 떠 있으면 실행하지 않는다. 아래 Quit 이 열어 둔 발표자료까지 닫는다.
-# 왜 그런지는 common 의 「오피스 프로그램을 COM 으로 부를 때」에 있다.
+# 왜 그런지는 common 의 「오피스 프로그램을 COM 으로 실행할 때」에 있다.
 if (@(Get-Process POWERPNT -ErrorAction SilentlyContinue).Count -gt 0) {
     throw "파워포인트가 실행 중입니다. 닫아 달라고 요청한 뒤에 다시 실행하십시오."
 }
@@ -146,7 +146,8 @@ try {
 ### 결과를 눈으로 확인할 때
 
 공식 `document-skills:pptx` 의 시각 확인은 `soffice.py` 로 PDF 를 만들고 `pdftoppm` 으로 이미지를
-뽑는다. **이 PC 에는 LibreOffice 가 없어 앞 단계가 실패한다.** PDF 는 파워포인트 COM 으로 만들고
+뽑는다. LibreOffice 는 PC 마다 설치 여부가 다르고, 있어도 글꼴과 배치가 파워포인트와 다를 수 있다(`common` 의
+「LibreOffice 를 쓸 때」). PDF 는 파워포인트 COM 으로 만들고
 `pdftoppm` 은 그대로 쓴다(Poppler 는 설치기가 설치한다). 위 예제의 `try` 안에서 한 줄이면 된다.
 
 ```powershell
