@@ -114,6 +114,22 @@ Check '옮긴 값이 다르면 멈추고 기존 파일을 바꾸지 않는다' {
     $threw -and ([System.IO.File]::ReadAllText("$tmp\ot") -ceq $keep)
 }
 
+$ot = "$tmp\ot".Replace('\', '/')
+[System.IO.File]::WriteAllText("$tmp\os", "[user]`n`temail = mine@x`n[include]`n`tpath = $ot`n", $u8); [System.IO.File]::WriteAllText("$tmp\ot", "[user]`n`tname = nm`n", $u8)
+Merge-GitConfig @("$tmp\os") "$tmp\ot"
+Check '사용자 폴더의 파일을 불러오던 설정을 옮겨도 자기 자신을 불러오지 않는다' { ((git config --file "$tmp\ot" --includes user.name) -eq 'nm') -and ((git config --file "$tmp\ot" --includes user.email) -eq 'mine@x') }
+[System.IO.File]::WriteAllText("$tmp\loop", "[include]`n`tpath = $ot`n", $u8); [System.IO.File]::WriteAllText("$tmp\os", "[include]`n`tpath = loop`n", $u8); [System.IO.File]::WriteAllText("$tmp\ot", "[user]`n`tname = nm`n", $u8)
+Check '다른 파일을 거쳐 자기 자신을 불러오면 되돌리고 멈춘다' {
+    $threw = $false; try { Merge-GitConfig @("$tmp\os") "$tmp\ot" } catch { $threw = $true }
+    $threw -and ((git config --file "$tmp\ot" --includes user.name) -eq 'nm')
+}
+[System.IO.File]::WriteAllText("$tmp\os", "[user]`n`temail = mine@x`n[includeIf `"gitdir:./work/`"]`n`tpath = corp`n", $u8)
+[System.IO.File]::WriteAllText("$tmp\keep", "[alias]`n`tst = status`n", $u8); [System.IO.File]::WriteAllText("$tmp\ot", "[include]`n`tpath = keep`n", $u8); Set-ItemProperty -LiteralPath "$tmp\ot" -Name IsReadOnly -Value $true
+New-Item -ItemType Directory -Force -Path "$tmp\sub" | Out-Null; Move-Item -LiteralPath "$tmp\ot" -Destination "$tmp\sub\ot"; Copy-Item "$tmp\keep" "$tmp\sub\keep"
+Merge-GitConfig @("$tmp\os") "$tmp\sub\ot"
+Check 'gitdir:./ 조건을 전체 경로로 바꾼다' { "$(git config --file "$tmp\sub\ot" --name-only --list)".Contains("includeif.gitdir:$($tmp.Replace('\', '/'))/work/.path", [StringComparison]::OrdinalIgnoreCase) }
+Check '읽기 전용 파일이어도 옮기고 거기에만 있던 불러오기를 남긴다' { (git config --file "$tmp\sub\ot" --includes alias.st) -eq 'status' }
+
 Write-Host '세션 점검 훅과 동기화'
 # 플러그인 폴더의 복사본에서 실제 사용자 폴더와 사용자 환경 변수를 읽고 쓰는 곳만 가짜로 바꾼다. 다른 단계가 이 PC 를 바꾸지 않게
 # 목록을 비우고, 훅이 동기화에 전달하는 단계를 12 로 제한한다.
@@ -165,6 +181,8 @@ Check '네트워크 드라이브의 파일을 수정하지 않는다' { [System.
 $r = Start-GitHook $pc
 Check '다음 세션에서는 다시 실행하지 않는다' { ($r.Reg -ne '') -and ($r.Raw -notmatch 'systemMessage') }
 Check '이전에 연 터미널의 세션에는 클로드에게만 새 위치를 지정하라고 알린다' { $r.Quiet }
+$r = Start-GitHook $pc -UpdateOnly
+Check '이어서 연 세션에도 새 위치를 지정하라고 알린다' { $r.Quiet -and ($r.Raw -notmatch 'systemMessage') }
 $pc = New-GitPc; Remove-Item -LiteralPath $pc.Net -Recurse -Force
 $r = Start-GitHook $pc
 Check '홈 폴더에 접속할 수 없으면 바꾸지 않고 날짜를 적는다' { ($r.Reg -eq '') -and ($r.State -match "gitConfigWait=$(Get-Date -Format 'yyyy-MM-dd')") }

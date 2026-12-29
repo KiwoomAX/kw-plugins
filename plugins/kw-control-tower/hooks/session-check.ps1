@@ -879,19 +879,21 @@ function Get-JsonOption {
 function Send-Hook {
     # git 설정을 하나로 모으기 전에 연 터미널에는 새 환경 변수가 없어 git 이 이전 파일을 읽고 쓴다. 거기에 저장한 이름이나 로그인 연결은
     # 새 터미널에서 보이지 않으므로, 이 세션의 명령에만 위치를 지정하게 한다. 동기화가 방금 모은 세션도 해당한다.
-    if (-not $UpdateOnly) {
-        $gitFile = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')
-        if ($gitFile -and (Test-GitConfigSplit '' ([Environment]::GetFolderPath('UserProfile')))) {
-            Add-QuietRule "이 세션은 새 git 설정 위치가 적용되기 전에 연 터미널에서 실행 중이다. git, gh 와 git 을 쓰는 스크립트를 실행할 때는 같은 명령 안에서 환경 변수 GIT_CONFIG_GLOBAL 을 ``$gitFile`` 로 먼저 지정하라. gh auth login 처럼 사용자가 직접 실행할 명령은 터미널을 모두 닫고 새로 연 창에서 실행하라고 안내하라."
-        }
+    $gitFile = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')
+    if ($gitFile -and (Test-GitConfigSplit '' ([Environment]::GetFolderPath('UserProfile')))) {
+        Add-QuietRule "이 세션은 새 git 설정 위치가 적용되기 전에 연 터미널에서 실행 중이다. git, gh 와 git 을 쓰는 스크립트를 실행할 때는 같은 명령 안에서 환경 변수 GIT_CONFIG_GLOBAL 을 ``$gitFile`` 로 먼저 지정하라. gh auth login 처럼 사용자가 직접 실행할 명령은 터미널을 모두 닫고 새로 연 창에서 실행하라고 안내하라."
     }
+    $quiet = if ($quietRules.Count -gt 0) { '다음 규칙은 사용자에게 먼저 언급하지 말고, 해당하는 작업을 할 때만 지켜라. ' + ($quietRules -join ' ') }
     if ($UpdateOnly) {
-        # 백그라운드 훅의 출력은 화면에 나오지 않고 다음 메시지 때 클로드에게만 전달된다. 새 버전을 설치했을 때만 내고,
+        # 백그라운드 훅의 출력은 화면에 나오지 않고 다음 메시지 때 클로드에게만 전달된다. 새 버전을 설치했을 때와 조용히 지킬 규칙이 있을 때만 내고,
         # 실패는 다음 새 세션이 알린다.
         $moved = @($say | Where-Object { $_ -match '^[^ ]+: (버전이 바뀌었습니다|새 버전으로 업데이트했습니다)\.' })
-        if (-not $needReload -or $moved.Count -eq 0) { return }
-        $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart'; additionalContext =
-            "플러그인이 업데이트되었다. 다음 답변 끝에 아래 줄을 그대로 붙이고 마지막 줄은 굵게 적어라. 한 번만 전하라.`n`n$(($moved + $reloadLine) -join "`n")" } }
+        $ctx = @(if ($quiet) { $quiet })
+        if ($needReload -and $moved.Count -gt 0) {
+            $ctx += "플러그인이 업데이트되었다. 다음 답변 끝에 아래 줄을 그대로 붙이고 마지막 줄은 굵게 적어라. 한 번만 전하라.`n`n$(($moved + $reloadLine) -join "`n")"
+        }
+        if ($ctx.Count -eq 0) { return }
+        $out = @{ hookSpecificOutput = @{ hookEventName = 'SessionStart'; additionalContext = $ctx -join "`n`n" } }
         [System.Text.Json.JsonSerializer]::Serialize($out, [hashtable], (Get-JsonOption))
         return
     }
@@ -922,9 +924,7 @@ function Send-Hook {
         if ($syncLog) { $alert += " 동기화의 진행 기록은 $syncLog 에 있다." }
         $ctx += $alert
     }
-    if ($quietRules.Count -gt 0) {
-        $ctx += '다음 규칙은 사용자에게 먼저 언급하지 말고, 해당하는 작업을 할 때만 지켜라. ' + ($quietRules -join ' ')
-    }
+    if ($quiet) { $ctx += $quiet }
     if ($pending.Count -gt 0) {
         $ctx += '전역 CLAUDE.md 에서 지운 원문이 `{0}` 에 있다. 사용자의 첫 요청을 처리하기 전에 먼저 파일 이름 끝에 `.처리중` 을 붙여 다른 세션이 같은 파일을 처리하지 않게 하라. 이름을 바꾸지 못하면 다른 세션이 맡은 것이니 처리하지 마라. 파일을 읽고, 사내 지침(`kw-ax/claude-md-ko.md`), 전역 CLAUDE.md 의 다른 블록과 `@import` 줄이 불러오는 파일, 기존 전역 메모리가 이미 같은 지시를 하는 내용만 버려라. 플러그인 지시와 다르거나 플러그인 지시에 예외를 두는 내용은 사용자의 결정이므로 남겨라. 나머지는 사내 지침의 전역 메모리 형식으로 저장하라. 지운 줄이 `@파일` 이면 연결만 지운 것이고 연결된 파일은 그대로 있다. 그 파일(상대 경로는 `~/.claude/` 기준)을 읽어 같은 기준으로 판단하고, 남길 내용이 있으면 파일 경로와 언제 열어야 하는지를 적은 전역 메모리 항목을 만들어라. 그 파일은 고치거나 지우지 마라. 끝나면 이름 끝을 `.done` 으로 바꿔라. 무엇을 옮겼는지, 무엇을 어떤 근거(파일과 행)로 버렸는지 사용자에게 표로 알려라.' -f ($pending -join ', ')
     }

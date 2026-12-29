@@ -496,23 +496,36 @@ function Merge-GitConfig([string[]]$Sources, [string]$Target) {
     # git 이 지금 쓰는 파일($Sources)의 내용을 $Target 끝에 그대로 붙인다. 뒤에 적힌 값이 이기므로 지금 쓰는 값과 순서가 유지된다.
     # $Target 에 있던 같은 항목은 먼저 삭제하고, 거기에만 있는 항목은 남긴다. 임시 파일에서 고치고 다시 읽어 확인한 뒤에만
     # 바꾼다. 원본 파일은 수정하지 않는다.
-    $tmp = "$Target.kwtmp"; $part = "$Target.kwpart"
+    $tmp = "$Target.kwtmp"; $part = "$Target.kwpart"; $incKey = '^include(if\..*)?\.path$'
     try {
-        if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination $tmp -Force }
+        if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination $tmp -Force; Set-ItemProperty -LiteralPath $tmp -Name IsReadOnly -Value $false }
         else { [System.IO.File]::WriteAllText($tmp, '') }
         $want = [ordered]@{}   # 옮긴 뒤에도 같아야 하는 값. 여러 번 적힌 항목은 마지막 값이다
         foreach ($s in $Sources) { foreach ($e in @(Read-GitConfig $s -Includes)) { $want[$e.Key] = $e.Value } }
-        foreach ($k in @($Sources | ForEach-Object { Read-GitConfig $_ } | ForEach-Object { $_.Key } | Select-Object -Unique)) {
+        foreach ($k in @($Sources | ForEach-Object { Read-GitConfig $_ } | ForEach-Object { $_.Key } | Where-Object { $_ -notmatch $incKey } | Select-Object -Unique)) {
             & git config --file $tmp --unset-all $k 2>$null
             if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $k" }   # 5 는 삭제할 항목이 없다는 뜻이다
         }
         foreach ($s in $Sources) {
-            Copy-Item -LiteralPath $s -Destination $part -Force
-            # 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
-            foreach ($e in @(Read-GitConfig $s | Where-Object { $_.Key -match '^include(if\..*)?\.path$' -and $_.Value -notmatch '^(~|[A-Za-z]:|[\\/])' })) {
-                $full = [System.IO.Path]::GetFullPath($e.Value, [System.IO.Path]::GetDirectoryName($s)).Replace('\', '/')
-                & git config --file $part --fixed-value --replace-all $e.Key $full $e.Value
+            Copy-Item -LiteralPath $s -Destination $part -Force; Set-ItemProperty -LiteralPath $part -Name IsReadOnly -Value $false
+            $dir = [System.IO.Path]::GetDirectoryName($s); $done = @{}
+            foreach ($e in @(Read-GitConfig $s | Where-Object { $_.Key -match $incKey })) {
+                if ($done["$($e.Key)=$($e.Value)"]) { continue }
+                $done["$($e.Key)=$($e.Value)"] = $true
+                # 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
+                $full = if ($e.Value -match '^(~|[A-Za-z]:|[\\/])') { $e.Value } else { [System.IO.Path]::GetFullPath($e.Value, $dir).Replace('\', '/') }
+                & git config --file $tmp --fixed-value --unset-all $e.Key $full 2>$null   # 대상에 같은 줄이 있으면 한 번만 남긴다
+                if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $($e.Key)" }
+                if ($full.Replace('/', '\') -eq $Target) { & git config --file $part --fixed-value --unset-all $e.Key $e.Value }   # 자기 자신을 불러오면 git 이 멈춘다
+                elseif ($full -cne $e.Value) { & git config --file $part --fixed-value --replace-all $e.Key $full $e.Value }
+                else { continue }
                 if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $($e.Key)" }
+            }
+            # gitdir:./ 조건도 설정 파일이 있는 폴더를 기준으로 하므로 전체 경로로 바꾼다.
+            foreach ($k in @(Read-GitConfig $part | ForEach-Object { $_.Key } | Where-Object { $_ -match '^includeif\.gitdir(/i)?:\./' } | Select-Object -Unique)) {
+                $cond = $k.Substring(10, $k.Length - 15)
+                & git config --file $part --rename-section "includeIf.$cond" "includeIf.$($cond.Replace(':./', ":$($dir.Replace('\', '/').TrimEnd('/'))/"))" 2>$null
+                if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $k" }
             }
             # 글자로 바꾸지 않고 바이트 그대로 붙여 UTF-8 이 아닌 이름도 지금과 같게 남긴다. 파일 맨 앞의 UTF-8 표시만 뺀다.
             $bytes = [System.IO.File]::ReadAllBytes($part)
@@ -523,11 +536,18 @@ function Merge-GitConfig([string[]]$Sources, [string]$Target) {
         $have = @{}
         foreach ($e in @(Read-GitConfig $tmp -Includes)) { $have[$e.Key] = $e.Value }
         foreach ($k in $want.Keys) {
-            if ($k -match '^include(if\..*)?\.path$') { continue }
+            if ($k -match $incKey) { continue }
             if ($have[$k] -cne $want[$k]) { throw "git 설정 확인 실패: $k" }
         }
-        if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination "$Target.kw.bak" -Force }
+        $had = Test-Path -LiteralPath $Target
+        if ($had) { Copy-Item -LiteralPath $Target -Destination "$Target.kw.bak" -Force }
         Move-Item -LiteralPath $tmp -Destination $Target -Force
+        # 다른 파일을 거쳐 이 파일을 다시 불러오는 설정은 바꾼 뒤에만 드러난다. 읽지 못하면 되돌린다.
+        try { [void]@(Read-GitConfig $Target -Includes) }
+        catch {
+            if ($had) { Copy-Item -LiteralPath "$Target.kw.bak" -Destination $Target -Force } else { Remove-Item -LiteralPath $Target -Force }
+            throw
+        }
     } finally { Remove-Item -LiteralPath $tmp, $part -Force -ErrorAction SilentlyContinue }
 }
 function Get-OldVersionText {
@@ -1478,7 +1498,7 @@ try {
     }
     else {
         $xdg = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.config' }
-        $gitSources = @((Join-Path $xdg 'git\config'), (Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.gitconfig') | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+        $gitSources = @("$xdg\git\config", (Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.gitconfig') | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
         if (-not $WhatIfOnly) {
             Merge-GitConfig $gitSources $gitTarget
             [Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', $gitTarget, 'User')
