@@ -3,7 +3,7 @@
 #   pwsh -File tests\test_control_tower.ps1 [-Quick] [-ReportDir <폴더>] [-RealClaude]
 #
 # 세션 점검 훅은 격리된 가짜 홈에서 실행해 실제 설정을 수정하지 않는다.
-# 보조 파일 tests/control_tower/ 의 test_history_guard.py, test_migration.ps1, test_unit7a.ps1 도 차례로 실행한다.
+# 보조 파일 tests/control_tower/ 의 test_history_guard.py, test_git_config.ps1, test_migration.ps1, test_unit7a.ps1 도 차례로 실행한다.
 # -Quick      test_unit7a.ps1 에 -Quick 을 준다(전환 시험 반복 수 축소).
 # -ReportDir  test_unit7a.ps1 이 전환 시험 결과(migration.md)를 쓰는 폴더.
 # -RealClaude 실제 claude 로 마켓플레이스를 검증한다(claude plugin validate). 주지 않으면 실행하지 않고 「확인하지 못함」으로 적는다.
@@ -771,6 +771,12 @@ Check '사내 지침 템플릿이 금융투자협회 홈페이지에 접속하�
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
     ($tplSrc -match 'kofia\.or\.kr') -and ($tplSrc -match '에는 접속하지 않는다')
 }
+# 다른 사이트도 짧은 시간에 접속이 몰리면 회사 전체가 함께 쓰는 사내 IP 가 차단된다. 공식 API 를 먼저 찾고,
+# 반복 접속은 시작 전에 묻고, 거부되면 다시 시도하지 않는다.
+Check '사내 지침 템플릿이 외부 사이트는 공식 API 를 먼저 찾고 반복 접속 전에 묻는다고 한다' {
+    $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
+    ($tplSrc -match '공식 API') -and ($tplSrc -match '진행할지 묻는다') -and ($tplSrc -match '다시 시도하지 않는다')
+}
 # AX팀 문의는 스킬마다 따로 적지 않고 사내 지침 한 곳에서 문의 화면으로 안내한다. 초안은 묻고 나서 쓴다.
 Check '사내 지침 템플릿이 AX팀 문의를 문의 화면으로 안내하고 초안은 묻고 쓴다' {
     $tplSrc = Get-Content (Join-Path $plugin 'templates\claude-md-ko.md') -Raw -Encoding UTF8
@@ -1367,6 +1373,7 @@ function Invoke-SendHook([string[]]$Screen, [string[]]$Rules, [string]$MoveDir, 
         $moveDir = $MoveDir
         . $rulesLib
         . ([scriptblock]::Create($fn))
+        function Test-GitConfigSplit { $false }   # 이 PC 의 git 설정에 따라 결과가 달라지지 않게 한다. 안내는 test_git_config.ps1 이 검사한다
         Send-Hook
     } } finally { $env:CLAUDE_CODE_ENTRYPOINT = $oldEntry }
 }
@@ -2579,6 +2586,7 @@ function Invoke-Helper {
     Check "보조 파일 $Label 이 0 으로 끝난다" { $code -eq 0 }
 }
 Invoke-Helper 'test_history_guard.py' 'python' @((Join-Path $PSScriptRoot 'control_tower\test_history_guard.py'))
+Invoke-Helper 'test_git_config.ps1' $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_git_config.ps1'))
 Invoke-Helper 'test_migration.ps1' $ps7 @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_migration.ps1'))
 $u7Args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'control_tower\test_unit7a.ps1'),
             '-ReportPath', (Join-Path $ReportDir 'migration.md')) + @(if ($Quick) { '-Quick' })

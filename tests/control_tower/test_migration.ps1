@@ -315,6 +315,11 @@ function New-QuietPc([string]$Name, [string[]]$StateLines) {
     $s.extraKnownMarketplaces.'kiwoom-ax' | Add-Member autoUpdate $true -Force
     $s | Add-Member outputStyle 'Concise' -Force
     Write-FakePcJson $sp $s
+    # 외부 마켓플레이스의 자동 업데이트가 켜져 있으면 훅이 동기화 단계 11 을 호출한다. 이미 비활성화한 PC 로 둔다.
+    $kp = Join-Path $pc.Plugins 'known_marketplaces.json'
+    $k = Get-Content -LiteralPath $kp -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($p in @($k.PSObject.Properties | Where-Object { $_.Name -ne 'kiwoom-ax' })) { $p.Value | Add-Member autoUpdate $false -Force }
+    Write-FakePcJson $kp $k
     [System.IO.File]::WriteAllText((Join-Path $pc.Config 'CLAUDE.md'),
         "# BEGIN AX 설치 (자동 생성 블록이므로 직접 고치지 마십시오)`n@kw-ax/claude-md-ko.md`n# END AX 설치`n`n# BEGIN global-memory (자동 생성 블록이므로 직접 고치지 마십시오)`n@global-memory/MEMORY.md`n# END global-memory`n",
         [System.Text.UTF8Encoding]::new($false))

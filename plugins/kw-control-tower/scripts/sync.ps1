@@ -471,6 +471,94 @@ function Test-TakesRef($Registration) {
     return ($null -ne (Get-Prop $source 'repo')) -or ($null -ne (Get-Prop $source 'url'))
 }
 
+function Test-GitConfigSplit([string]$UserValue, [string]$RealHome) {
+    # git 이 사용자 폴더(C:\Users\<이름>)가 아닌 곳의 .gitconfig 를 읽는 PC 인지 본다. 회사 계정의 홈 폴더가 네트워크 드라이브로
+    # 지정된 PC 가 그렇다. 세션 점검 훅과 동기화 스크립트에 같은 함수가 있다. 글자 그대로 같아야 한다.
+    # 위치를 직접 정한 PC(GIT_CONFIG_GLOBAL 이 있거나 HOME 이 회사 계정의 홈 폴더와 다름)는 그대로 둔다. USERPROFILE 이
+    # 실제 사용자 폴더와 다르면 시험용 환경이므로 실제 사용자 환경 변수를 바꾸지 않게 거짓을 돌려준다.
+    if ($env:GIT_CONFIG_GLOBAL -or $UserValue) { return $false }
+    if (-not $RealHome -or "$env:USERPROFILE".TrimEnd('\') -ne $RealHome.TrimEnd('\')) { return $false }
+    $account = "$env:HOMEDRIVE$env:HOMEPATH".Replace('/', '\').TrimEnd('\')
+    if (-not $account -or $account -eq $RealHome.TrimEnd('\')) { return $false }
+    return (-not $env:HOME) -or ($env:HOME.Replace('/', '\').TrimEnd('\') -eq $account)
+}
+function Read-GitConfig([string]$File, [switch]$Includes) {
+    # 설정 파일의 항목을 적힌 순서대로 돌려준다. -Includes 는 그 파일이 불러오는 다른 파일의 항목까지 읽는다.
+    $raw = @(& git config --file $File $(if ($Includes) { '--includes' } else { '--no-includes' }) --null --list 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "git 설정 읽기 실패: $File" }
+    foreach ($item in $raw.Split([char]0)) {
+        if (-not $item) { continue }
+        $i = $item.IndexOf("`n")
+        if ($i -lt 0) { @{ Key = $item; Value = '' } } else { @{ Key = $item.Substring(0, $i); Value = $item.Substring($i + 1) } }
+    }
+}
+function Merge-GitConfig([string[]]$Sources, [string]$Target) {
+    # git 이 지금 쓰는 파일($Sources)의 내용을 $Target 끝에 그대로 붙인다. 뒤에 적힌 값이 이기므로 지금 쓰는 값과 순서가 유지된다.
+    # $Target 에 있던 같은 항목은 먼저 삭제하고, 거기에만 있는 항목은 남긴다. 임시 파일에서 고치고 다시 읽어 확인한 뒤에만
+    # 바꾼다. 원본 파일은 수정하지 않는다.
+    $tmp = "$Target.kwtmp"; $part = "$Target.kwpart"; $incKey = '^include(if\..*)?\.path$'
+    try {
+        if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination $tmp -Force; Set-ItemProperty -LiteralPath $tmp -Name IsReadOnly -Value $false }
+        else { [System.IO.File]::WriteAllText($tmp, '') }
+        # 항목 이름의 대소문자를 구분해 값을 모두 모은다. git 은 [url "…"] 이나 gitdir: 조건의 대소문자를 구분한다.
+        $collect = { param($Files)
+            $all = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+            foreach ($f in $Files) { foreach ($e in @(Read-GitConfig $f -Includes)) {
+                if (-not $all.ContainsKey($e.Key)) { $all[$e.Key] = [System.Collections.Generic.List[string]]::new() }
+                $all[$e.Key].Add($e.Value)
+            } }
+            $all
+        }
+        $want = & $collect $Sources   # 옮긴 뒤에도 남아야 하는 값
+        $path = { param($File, $Value) if ($Value -match '^(~|[A-Za-z]:|[\\/])') { $Value } else { [System.IO.Path]::GetFullPath($Value, [System.IO.Path]::GetDirectoryName($File)).Replace('\', '/') } }
+        # 원본이 $Target 을 불러오면 $Target 의 값도 지금 쓰는 값이므로 삭제하지 않는다.
+        $usesTarget = @(foreach ($s in $Sources) { foreach ($e in @(Read-GitConfig $s)) { if ($e.Key -match $incKey -and (& $path $s $e.Value).Replace('/', '\') -eq $Target) { $true } } }).Count -gt 0
+        if (-not $usesTarget) { foreach ($k in @($Sources | ForEach-Object { Read-GitConfig $_ } | ForEach-Object { $_.Key } | Where-Object { $_ -notmatch $incKey } | Select-Object -Unique)) {
+            & git config --file $tmp --unset-all $k 2>$null
+            if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $k" }   # 5 는 삭제할 항목이 없다는 뜻이다
+        } }
+        foreach ($s in $Sources) {
+            Copy-Item -LiteralPath $s -Destination $part -Force; Set-ItemProperty -LiteralPath $part -Name IsReadOnly -Value $false
+            $dir = [System.IO.Path]::GetDirectoryName($s); $done = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($e in @(Read-GitConfig $s | Where-Object { $_.Key -match $incKey })) {
+                if (-not $done.Add("$($e.Key)=$($e.Value)")) { continue }
+                # 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
+                $full = & $path $s $e.Value
+                & git config --file $tmp --fixed-value --unset-all $e.Key $full 2>$null   # 대상에 같은 줄이 있으면 한 번만 남긴다
+                if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $($e.Key)" }
+                if ($full.Replace('/', '\') -eq $Target) { & git config --file $part --fixed-value --unset-all $e.Key $e.Value }   # 자기 자신을 불러오면 git 이 멈춘다
+                elseif ($full -cne $e.Value) { & git config --file $part --fixed-value --replace-all $e.Key $full $e.Value }
+                else { continue }
+                if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $($e.Key)" }
+            }
+            # gitdir:./ 조건도 설정 파일이 있는 폴더를 기준으로 하므로 전체 경로로 바꾼다.
+            foreach ($k in @(Read-GitConfig $part | ForEach-Object { $_.Key } | Where-Object { $_ -match '^includeif\.gitdir(/i)?:\./' } | Select-Object -Unique)) {
+                $cond = $k.Substring(10, $k.Length - 15)
+                & git config --file $part --rename-section "includeIf.$cond" "includeIf.$($cond.Replace(':./', ":$($dir.Replace('\', '/').TrimEnd('/'))/"))" 2>$null
+                if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $k" }
+            }
+            # 글자로 바꾸지 않고 바이트 그대로 붙여 UTF-8 이 아닌 이름도 지금과 같게 남긴다. 파일 맨 앞의 UTF-8 표시만 뺀다.
+            $bytes = [System.IO.File]::ReadAllBytes($part)
+            $skip = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+            $out = [System.IO.File]::Open($tmp, [System.IO.FileMode]::Append)
+            try { $out.WriteByte(10); $out.Write($bytes, $skip, $bytes.Length - $skip) } finally { $out.Dispose() }
+        }
+        $have = & $collect $tmp   # 값이 모두 남고, 이기는 마지막 값이 같은지 본다
+        foreach ($k in $want.Keys) {
+            if ($k -match $incKey) { continue }
+            if (-not $have.ContainsKey($k) -or $have[$k][-1] -cne $want[$k][-1] -or @($want[$k] | Where-Object { -not $have[$k].Contains($_) }).Count -gt 0) { throw "git 설정 확인 실패: $k" }
+        }
+        $had = Test-Path -LiteralPath $Target
+        if ($had) { Copy-Item -LiteralPath $Target -Destination "$Target.kw.bak" -Force }
+        Move-Item -LiteralPath $tmp -Destination $Target -Force
+        # 다른 파일을 거쳐 이 파일을 다시 불러오는 설정은 바꾼 뒤에만 드러난다. 읽지 못하면 되돌린다.
+        try { [void]@(Read-GitConfig $Target -Includes) }
+        catch {
+            if ($had) { Copy-Item -LiteralPath "$Target.kw.bak" -Destination $Target -Force } else { Remove-Item -LiteralPath $Target -Force }
+            throw
+        }
+    } finally { Remove-Item -LiteralPath $tmp, $part -Force -ErrorAction SilentlyContinue }
+}
 function Get-OldVersionText {
     # 알림에 적을 업데이트 전 버전이다. 플러그인마다 다르면 가장 낮은 값을 쓰고, 버전 형식이 아닌 값
     # (버전을 쓰기 전에 설치되어 commit 번호가 적힌 플러그인)이 있으면 '이전 버전' 으로 적는다.
@@ -551,6 +639,7 @@ try {
 # (refreshed), 권장 기록(suggestedDone), 비활성화를 다시 시도할 권장 플러그인(followsOff), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
 # 다른 마켓플레이스는 이름마다 업데이트를 마친 commit 번호(synced-), 하루 실패 횟수와 실패한 플러그인(fails-), 제한 시간에 걸려
 # 남은 업데이트(partial-), GitHub 를 확인하지 못한 날짜(unchecked-)를 적는다.
+# 회사 계정의 홈 폴더에 접속하지 못한 날짜(gitConfigWait)도 적는다.
 # 이전 버전이 적은 ranOnce 는 권장 기록으로 전환할 때만 읽는다.
 $state = @{}
 if (Test-Path -LiteralPath $statePath) {
@@ -612,7 +701,7 @@ try {
             continue
         }
 
-        # 자동 업데이트는 우리 마켓플레이스만 활성화한다. 외부 마켓플레이스의 그 값은 언제나 사용자의 것이다.
+        # 자동 업데이트는 우리 마켓플레이스만 활성화한다. 외부 마켓플레이스는 단계 11 이 비활성화한다.
         if (-not $ours) { continue }
 
         $settings = Read-Json $settingsPath
@@ -1400,6 +1489,35 @@ try {
 } else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
 Save-State
 
+# ---------------------------------------------------------------- 단계 12
+# 단계 11 은 시간이 모자랄 때 밀리도록 맨 마지막에 실행하므로 이 단계를 그 앞에 둔다.
+Show '12. git 설정을 사용자 폴더의 파일 하나로 모읍니다.'
+if (Want 12) {
+try {
+    # 회사 계정의 홈 폴더가 네트워크 드라이브(예: U:\)인 PC 에서 git 은 그 폴더의 .gitconfig 를 읽고, 홈 폴더를 사용자 폴더로 보는
+    # 프로그램은 C:\Users\<이름>\.gitconfig 를 읽는다. 로그인 연결이 한쪽에만 있으면 GitHub 로그인 창이 뜬다. 지금 쓰는 값을
+    # 사용자 폴더의 파일로 옮기고 GIT_CONFIG_GLOBAL 이 그 파일을 가리키게 한다(2026-12-29 사용자 결정).
+    $gitTarget = Join-Path $userHome '.gitconfig'
+    $userValue = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')
+    if (-not (Test-GitConfigSplit $userValue ([Environment]::GetFolderPath('UserProfile')))) { Say '이미 한 파일만 쓰거나 위치를 직접 정한 PC 입니다. 그대로 둡니다.' }
+    elseif (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { Say 'git 이 없어 그대로 둡니다.' }
+    elseif (-not (Test-Path -LiteralPath "$env:HOMEDRIVE$env:HOMEPATH" -PathType Container)) {
+        if (-not $WhatIfOnly) { $state['gitConfigWait'] = Get-Date -Format 'yyyy-MM-dd' }
+        Say "홈 폴더에 접속할 수 없어 내일 다시 확인합니다: $env:HOMEDRIVE$env:HOMEPATH"
+    }
+    else {
+        $xdg = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.config' }
+        $gitSources = @("$xdg\git\config", (Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.gitconfig') | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+        if (-not $WhatIfOnly) {
+            Merge-GitConfig $gitSources $gitTarget
+            [Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', $gitTarget, 'User')
+            $state.Remove('gitConfigWait')
+        }
+        Note "git 이 $gitTarget 만 읽도록 바꾸고 지금 쓰던 git 설정을 옮겼습니다. 열려 있는 터미널과 클로드 코드를 모두 닫고 새로 열면 적용됩니다."
+    }
+} catch { Fail '12' "git 설정을 옮기지 못했습니다. 이전 설정은 그대로입니다: $($_.Exception.Message)" }
+} else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
+Save-State
 # ---------------------------------------------------------------- 단계 11
 # 세션 점검 훅이 전달한 마켓플레이스만 업데이트한다. kw-plugins 는 단계 1·2 가 다룬다. 시간이 모자라면 이 단계만
 # 다음 세션으로 밀리도록 맨 마지막에 둔다.
@@ -1483,9 +1601,41 @@ function Update-OtherMarketplace($T) {
     }
     return @($failed)
 }
-Show '11. 자동 업데이트가 켜진 다른 마켓플레이스를 업데이트합니다.'
+function Set-AutoUpdate([string]$Name, [bool]$On) {
+    # 두 등록 파일에 있는 등록에 자동 업데이트 값을 적는다. 공식 마켓플레이스는 값이 없으면 켜진 것이라 거짓을 직접 적는다.
+    $settings = Read-Json $settingsPath
+    $known = Read-Json $knownPath
+    $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
+    foreach ($f in @(@{ Reg = (Get-Prop (Get-Prop $settings 'extraKnownMarketplaces') $Name); Doc = $settings; Path = $settingsPath },
+                     @{ Reg = (Get-Prop $kr $Name); Doc = $known; Path = $knownPath })) {
+        if ($null -eq $f.Reg -or (Get-Prop $f.Reg 'autoUpdate') -eq $On) { continue }
+        $f.Reg | Add-Member -NotePropertyName 'autoUpdate' -NotePropertyValue $On -Force
+        Save-Json $f.Doc $f.Path
+    }
+}
+function Update-AutoValues {
+    # 외부 마켓플레이스는 훅이 전달하지 않아도 여기서 직접 찾는다. 설치기가 방금 등록한 것도 같은 실행에서 비활성화하기 위해서다.
+    $known = Read-Json $knownPath
+    $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
+    $skip = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' }) +
+        @($manifest.retiredMarketplaces | ForEach-Object { Get-Prop $_ 'name' })
+    $jobs = @(Get-ExternalAutoNames (Read-Json $settingsPath) $kr (@(Get-Prop $manifest 'releaseBranchRepos') + @(Get-Prop $manifest 'officialRepos')) $skip | ForEach-Object { @{ Name = $_; On = $false; External = $true } })
+    $auto = "$env:KWCT_AUTO" | Where-Object { $_ } | ConvertFrom-Json
+    $jobs += @($auto.PSObject.Properties | Where-Object { $_ } | ForEach-Object { @{ Name = $_.Name; On = [bool]$_.Value; External = $false } })
+    foreach ($j in $jobs) {
+        $name = $j.Name
+        try {
+            if (-not $WhatIfOnly) { Set-AutoUpdate $name $j.On }
+            if ($j.External) { Note "외부 마켓플레이스의 자동 업데이트를 비활성화했습니다: $name. 업데이트하려면 claude plugin marketplace update $name 을 실행한 뒤 claude plugin update 를 실행해 주십시오." }
+            elseif ($j.On) { if (-not $WhatIfOnly) { $state.Remove("autooff-$name") }; Note "release_AX 브랜치가 확인되어 자동 업데이트를 다시 활성화했습니다: $name" }
+            else { if (-not $WhatIfOnly) { $state["autooff-$name"] = '1' }; Note "release_AX 브랜치를 받는 마켓플레이스가 아니어서 자동 업데이트를 비활성화했습니다: $name. 플러그인 담당자에게 문의해 주십시오." }
+        } catch { Fail '11' "자동 업데이트 값을 바꾸지 못했습니다: $name ($($_.Exception.Message))" -NoStuck }
+    }
+}
+Show '11. 허용한 저장소의 release_AX 만 자동으로 업데이트합니다.'
 if (Want 11) {
     . (Join-Path $root 'scripts\plugin-updates.ps1')
+    if (-not $UpdateOnly) { Update-AutoValues }
     $records = "$env:KWCT_RECORDS" | Where-Object { $_ } | ConvertFrom-Json
     foreach ($r in @($records.PSObject.Properties | Where-Object { $_ -and -not $WhatIfOnly })) {
         if ($r.Value) { $state[$r.Name] = "$($r.Value)" } else { $state.Remove($r.Name) }

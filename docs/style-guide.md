@@ -81,7 +81,7 @@ commit·push·main·branch·merge 같은 git 동작을 가리키는 말은 아�
 | 코드 저장소 | git 저장소(repository) | 레포, 저장소 |
 | 버전 | kw-plugins 의 버전. `marketplace.json` 에 적은 `MAJOR.MINOR.PATCH` 값이다. 예: 0.1.0 | |
 | commit 번호 | commit 을 가리키는 40자 값. 사용자 화면에는 적지 않는다 | 버전 번호, 해시 |
-| 릴리즈 | 버전을 올린 commit 으로 `release_AX` 브랜치를 옮겨 모든 PC 가 받게 하는 일 | 배포 |
+| 릴리즈 | 버전을 올린 변경을 PR 로 `release_AX` 브랜치에 병합해 모든 PC 가 받게 하는 일 | 배포 |
 | git 명의 | git commit 에 남는 이름과 메일(`user.name`, `user.email`) | |
 
 ### git 용어

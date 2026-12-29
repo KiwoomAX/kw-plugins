@@ -241,7 +241,7 @@ function Get-TemplateSkillNames([string]$Text) {
     return @($names)
 }
 $tplNames = @(Get-TemplateSkillNames $tpl)
-Check "문단이 12개다(지금 13문단 중 기억·전역 메모리 문단 4개를 3개로, 설계 6절) -> $($paras.Count)개" { $paras.Count -eq 12 }
+Check "문단이 15개다(지금 13문단 중 기억·전역 메모리 문단 4개를 3개로, 설계 6절. 그 뒤 외부 사이트 탐색 문단 3개 추가) -> $($paras.Count)개" { $paras.Count -eq 15 }
 $lastAx = -1; for ($i = 0; $i -lt $paras.Count; $i++) { if ($paras[$i] -match '초안') { $lastAx = $i } }
 Check "AX 문의 초안 문단 뒤의 기억·전역 메모리 문단이 3개다 -> $(if ($lastAx -ge 0) { $paras.Count - $lastAx - 1 } else { '초안 문단 없음' })" { ($lastAx -ge 0) -and (($paras.Count - $lastAx - 1) -eq 3) }
 Check '스킬을 「플러그인:스킬」 형태로 적지 않는다' { $tpl -notmatch '(?<![\w/])(kw-[a-z-]+|document-skills|disciplined-coder|superpowers):[a-z]' }
