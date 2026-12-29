@@ -95,13 +95,13 @@ try {
     if ($wb) { try { $wb.Close($false) } catch { "직접 연 문서를 닫지 못함: $($_.Exception.Message)" } }
     if ($null -ne $links) { try { $excel.AskToUpdateLinks = $links } catch { "연결 업데이트 설정을 되돌리지 못함" } }
     # 문서 수를 실제로 읽어 0일 때만 종료한다. 읽지 못한 것을 0으로 보지 않는다.
-    $left = $null
+    $left = $null; $quit = $false
     try { $left = $excel.Workbooks.Count } catch { }
     if ($null -ne $left -and $left -eq 0) {
         # 수를 읽은 직후 사용자가 문서를 열 수도 있다. 알림을 켜 두면 저장할지 묻는다.
-        $excel.DisplayAlerts = $true; $excel.Quit()
+        try { $excel.DisplayAlerts = $true; $excel.Quit(); $quit = $true } catch { }
     }
-    else {
+    if (-not $quit) {
         # 숨긴 채 연결을 놓으면 엑셀이 문서와 함께 종료될 수 있다. UserControl 을 켜서 사용자에게 넘긴다.
         # 사용자가 셀을 입력하는 중이면 엑셀이 거절하므로 잠시 되풀이한다.
         $shown = $false
@@ -112,12 +112,13 @@ try {
                 $shown = $true; break
             } catch { Start-Sleep -Seconds 1 }
         }
-        "작업용 엑셀(프로세스 번호 $($ours[0]))에 다른 문서가 있거나 문서 수를 읽지 못해 종료하지 않음. 화면에 표시됨: $shown. 사용자에게 알린다."
+        "작업용 엑셀(프로세스 번호 $($ours[0]))에 다른 문서가 있거나, 문서 수를 읽지 못했거나, 종료 요청이 거절돼 종료하지 않음. 화면에 표시됨: $shown. 사용자에게 알린다."
+        if (-not $shown) { "방금 연 문서가 화면에 없으면 다시 열어 저장 상태를 확인하라고 사용자에게 알린다." }
     }
     $e = $null; $s = $null; $wb = $null
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    if ($null -ne $left -and $left -eq 0) {
+    if ($quit) {
         # 강제로 종료하지 않고, 남아 있으면 알린다.
         Wait-Process -Id $ours[0] -Timeout 15 -ErrorAction SilentlyContinue
         if (Get-Process -Id $ours[0] -ErrorAction SilentlyContinue) { "작업용 엑셀(프로세스 번호 $($ours[0]))이 아직 끝나지 않음. 사용자에게 알린다." }
