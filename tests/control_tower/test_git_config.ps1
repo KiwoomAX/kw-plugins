@@ -84,12 +84,34 @@ Check '두 번 실행해도 결과가 같다' { (@(Read-GitConfig $dst | ForEach
 $new = Join-Path $tmp 'new.gitconfig'
 Merge-GitConfig @() $new
 Check '옮길 설정이 없으면 빈 파일을 만든다' { (Test-Path $new) -and ((Get-Item $new).Length -eq 0) }
-foreach ($bad in @(@{ N = '형식 오류'; B = $u8.GetBytes("[user`nname") }, @{ N = 'UTF-8 이 아닌 이름'; B = [byte[]]($u8.GetBytes("[user]`n`tname = ") + 0xB1, 0xE8 + $u8.GetBytes("`n")) })) {
-    [System.IO.File]::WriteAllBytes("$tmp\bad", $bad.B); $keep = [System.IO.File]::ReadAllText($dst)
-    Check "$($bad.N)이면 오류로 멈추고 기존 파일을 바꾸지 않는다" {
-        $threw = $false; try { Merge-GitConfig @("$tmp\bad") $dst } catch { $threw = $true }
-        $threw -and ([System.IO.File]::ReadAllText($dst) -ceq $keep)
-    }
+[System.IO.File]::WriteAllText("$tmp\bad", "[user`nname"); $keep = [System.IO.File]::ReadAllText($dst)
+Check '형식 오류이면 오류로 멈추고 기존 파일을 바꾸지 않는다' {
+    $threw = $false; try { Merge-GitConfig @("$tmp\bad") $dst } catch { $threw = $true }
+    $threw -and ([System.IO.File]::ReadAllText($dst) -ceq $keep) -and -not (Test-Path "$dst.kwtmp")
+}
+Write-Host '순서와 여러 파일'
+[System.IO.File]::WriteAllText("$tmp\corp", "[user]`n`temail = corp@x`n", $u8)
+$orders = @(
+    @{ N = '불러오는 파일 뒤에 적은 메일'; S = "[user]`n`tname = a`n[include]`n`tpath = corp`n[user]`n`temail = mine@x`n"; T = '' }
+    @{ N = '사용자 폴더에 다른 메일이 있을 때의 메일'; S = "[include]`n`tpath = corp`n[user]`n`temail = mine@x`n"; T = "[user]`n`temail = old@x`n`tsigningkey = k`n" }
+    @{ N = '사용자 폴더의 파일이 다른 파일을 불러올 때의 메일'; S = "[user]`n`temail = mine@x`n"; T = "[user]`n`temail = old@x`n`tsigningkey = k`n[include]`n`tpath = corp`n" }
+)
+foreach ($o in $orders) {
+    [System.IO.File]::WriteAllText("$tmp\os", $o.S, $u8); [System.IO.File]::WriteAllText("$tmp\ot", $o.T, $u8)
+    Merge-GitConfig @("$tmp\os") "$tmp\ot"
+    Check "$($o.N)이 바뀌지 않는다" { (git config --file "$tmp\ot" --includes user.email) -eq 'mine@x' }
+}
+[System.IO.File]::WriteAllBytes("$tmp\bad", [byte[]]($u8.GetBytes("[user]`n`tname = ") + 0xB1, 0xE8 + $u8.GetBytes("`n"))); [System.IO.File]::WriteAllText("$tmp\ot", '')
+Merge-GitConfig @("$tmp\bad") "$tmp\ot"
+Check 'UTF-8 이 아닌 이름을 바이트 그대로 옮긴다' { [Convert]::ToHexString([System.IO.File]::ReadAllBytes("$tmp\ot")).Contains('B1E8') }
+[System.IO.File]::WriteAllText("$tmp\bom", "[user]`n`tname = b`n", [System.Text.UTF8Encoding]::new($true)); [System.IO.File]::WriteAllText("$tmp\ot", $dstText, $u8)
+Merge-GitConfig @("$tmp\os", "$tmp\bom") "$tmp\ot"
+Check '파일 2개를 차례로 옮기고 맨 앞의 UTF-8 표시를 뺀다' { ((git config --file "$tmp\ot" user.name) -eq 'b') -and ((git config --file "$tmp\ot" user.email) -eq 'mine@x') }
+Check '옮긴 값이 다르면 멈추고 기존 파일을 바꾸지 않는다' {
+    $real = ${function:Read-GitConfig}; $keep = [System.IO.File]::ReadAllText("$tmp\ot"); $threw = $false
+    function Read-GitConfig([string]$File, [switch]$Includes) { foreach ($e in @(& $real $File -Includes:$Includes)) { if ($File -like '*.kwtmp') { $e.Value = 'broken' }; $e } }
+    try { Merge-GitConfig @("$tmp\os") "$tmp\ot" } catch { $threw = "$_" -match '확인 실패' }
+    $threw -and ([System.IO.File]::ReadAllText("$tmp\ot") -ceq $keep)
 }
 
 Write-Host '세션 점검 훅과 동기화'
@@ -109,7 +131,7 @@ foreach ($f in 'scripts\sync.ps1', 'hooks\session-check.ps1') {
     if ($f -like '*sync*') { $pairs += , @("[Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', `$gitTarget, 'User')", "[IO.File]::WriteAllText(`$env:FAKE_REG, `$gitTarget)", 1) }
     else { $pairs += , @("-Steps (`$runSteps -join ',')", "-Steps (@(`$runSteps | Where-Object { `$_ -eq 12 }) -join ',')", 1) }
     foreach ($x in $pairs) {
-        if ([regex]::Matches($t, [regex]::Escape($x[0])).Count -ne $x[2]) { throw "바꿀 코드가 $($x[2])곳이 아님: $f $($x[0])" }
+        if ([regex]::Matches($t, [regex]::Escape($x[0])).Count -ne $(if ($f -like '*check*' -and $x[0] -notlike '-Steps*') { 2 } else { $x[2] })) { throw "바꿀 코드가 $($x[2])곳이 아님: $f $($x[0])" }
         $t = $t.Replace($x[0], $x[1])
     }
     [System.IO.File]::WriteAllText($p, $t, $u8)
@@ -118,6 +140,7 @@ function New-GitPc {
     $h = Join-Path $tmp ([guid]::NewGuid().ToString('n').Substring(0, 6)); $net = "$h-net"
     New-Item -ItemType Directory -Force -Path (Join-Path $h '.claude\plugins'), $net | Out-Null
     [System.IO.File]::WriteAllText("$h\.claude\settings.json", '{"outputStyle":"x","model":"x"}', $u8)
+    New-Item -ItemType Directory -Force -Path "$net\.config\git" | Out-Null; [System.IO.File]::WriteAllText("$net\.config\git\config", "[pull]`n`trebase = true`n", $u8)
     [System.IO.File]::WriteAllText("$net\.gitconfig", $srcText, $u8); [System.IO.File]::WriteAllText("$h\.gitconfig", $dstText, $u8)
     @{ Home = $h; Net = $net; Reg = "$h-reg" }
 }
@@ -126,7 +149,7 @@ function Start-GitHook($Pc, [string]$Real = $Pc.Home, [switch]$UpdateOnly) {
     $out = & $ps7 -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ("`$env:USERPROFILE='$($Pc.Home)'; `$env:HOMEDRIVE='$drive'; `$env:HOMEPATH='$path'; `$env:HOME=`$null; `$env:XDG_CONFIG_HOME=`$null; " +
         "`$env:GIT_CONFIG_GLOBAL=`$null; `$env:FAKE_REG='$($Pc.Reg)'; `$env:FAKE_REAL='$Real'; `$env:CLAUDE_PLUGIN_ROOT='$root'; & '$root\hooks\session-check.ps1' $(if ($UpdateOnly) { '-UpdateOnly' })") 2>&1
     $st = "$($Pc.Home)\.claude\kw-control-tower.state"; $err = "$($Pc.Home)\.claude\kw-control-tower.error"
-    @{ Raw = "$out"; Reg = "$(if (Test-Path $Pc.Reg) { Get-Content $Pc.Reg -Raw })"; State = "$(if (Test-Path $st) { Get-Content $st -Raw })"; Error = "$(if (Test-Path $err) { Get-Content $err -Raw })" }
+    @{ Raw = "$out"; Reg = "$(if (Test-Path $Pc.Reg) { Get-Content $Pc.Reg -Raw })"; Quiet = "$out" -match 'GIT_CONFIG_GLOBAL 을 `'; State = "$(if (Test-Path $st) { Get-Content $st -Raw })"; Error = "$(if (Test-Path $err) { Get-Content $err -Raw })" }
 }
 $pc = New-GitPc
 $r = Start-GitHook $pc -UpdateOnly
@@ -135,11 +158,13 @@ $r = Start-GitHook $pc -Real 'C:\Users\someone-else'
 Check '시험용 환경에서는 바꾸지 않는다' { ($r.Reg -eq '') -and ([System.IO.File]::ReadAllText("$($pc.Home)\.gitconfig") -ceq $dstText) }
 $r = Start-GitHook $pc
 Check '새 세션에서 설정을 옮기고 환경 변수를 정한 뒤 알린다' {
-    ($r.Reg -eq "$($pc.Home)\.gitconfig") -and ((git config --file "$($pc.Home)\.gitconfig" user.email) -eq 'hong@example.com') -and ($r.Raw -match '모두 닫고 새로 열면') -and ($r.Error -eq '')
+    ($r.Reg -eq "$($pc.Home)\.gitconfig") -and ((git config --file "$($pc.Home)\.gitconfig" user.email) -eq 'hong@example.com') -and ($r.Raw -match '모두 닫고 새로 열면') -and $r.Quiet -and ($r.Error -eq '')
 }
+Check '.config\git\config 의 항목도 옮긴다' { (git config --file "$($pc.Home)\.gitconfig" pull.rebase) -eq 'true' }
 Check '네트워크 드라이브의 파일을 수정하지 않는다' { [System.IO.File]::ReadAllText("$($pc.Net)\.gitconfig") -ceq $srcText }
 $r = Start-GitHook $pc
-Check '다음 세션에서는 다시 실행하지 않는다' { ($r.Reg -ne '') -and ($r.Raw.Trim() -eq '') }
+Check '다음 세션에서는 다시 실행하지 않는다' { ($r.Reg -ne '') -and ($r.Raw -notmatch 'systemMessage') }
+Check '이전에 연 터미널의 세션에는 클로드에게만 새 위치를 지정하라고 알린다' { $r.Quiet }
 $pc = New-GitPc; Remove-Item -LiteralPath $pc.Net -Recurse -Force
 $r = Start-GitHook $pc
 Check '홈 폴더에 접속할 수 없으면 바꾸지 않고 날짜를 적는다' { ($r.Reg -eq '') -and ($r.State -match "gitConfigWait=$(Get-Date -Format 'yyyy-MM-dd')") }

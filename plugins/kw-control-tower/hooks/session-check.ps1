@@ -877,6 +877,14 @@ function Get-JsonOption {
     return $opt
 }
 function Send-Hook {
+    # git 설정을 하나로 모으기 전에 연 터미널에는 새 환경 변수가 없어 git 이 이전 파일을 읽고 쓴다. 거기에 저장한 이름이나 로그인 연결은
+    # 새 터미널에서 보이지 않으므로, 이 세션의 명령에만 위치를 지정하게 한다. 동기화가 방금 모은 세션도 해당한다.
+    if (-not $UpdateOnly) {
+        $gitFile = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')
+        if ($gitFile -and (Test-GitConfigSplit '' ([Environment]::GetFolderPath('UserProfile')))) {
+            Add-QuietRule "이 세션은 새 git 설정 위치가 적용되기 전에 연 터미널에서 실행 중이다. git, gh 와 git 을 쓰는 스크립트를 실행할 때는 같은 명령 안에서 환경 변수 GIT_CONFIG_GLOBAL 을 ``$gitFile`` 로 먼저 지정하라. gh auth login 처럼 사용자가 직접 실행할 명령은 터미널을 모두 닫고 새로 연 창에서 실행하라고 안내하라."
+        }
+    }
     if ($UpdateOnly) {
         # 백그라운드 훅의 출력은 화면에 나오지 않고 다음 메시지 때 클로드에게만 전달된다. 새 버전을 설치했을 때만 내고,
         # 실패는 다음 새 세션이 알린다.

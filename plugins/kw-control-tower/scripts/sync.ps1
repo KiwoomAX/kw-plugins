@@ -482,54 +482,54 @@ function Test-GitConfigSplit([string]$UserValue, [string]$RealHome) {
     if (-not $account -or $account -eq $RealHome.TrimEnd('\')) { return $false }
     return (-not $env:HOME) -or ($env:HOME.Replace('/', '\').TrimEnd('\') -eq $account)
 }
-function Read-GitConfig([string]$File) {
-    # 설정 파일의 항목을 적힌 순서대로 돌려준다. 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
-    $raw = @(& git config --file $File --no-includes --null --list 2>$null) -join "`n"
+function Read-GitConfig([string]$File, [switch]$Includes) {
+    # 설정 파일의 항목을 적힌 순서대로 돌려준다. -Includes 는 그 파일이 불러오는 다른 파일의 항목까지 읽는다.
+    $raw = @(& git config --file $File $(if ($Includes) { '--includes' } else { '--no-includes' }) --null --list 2>$null) -join "`n"
     if ($LASTEXITCODE -ne 0) { throw "git 설정 읽기 실패: $File" }
     foreach ($item in $raw.Split([char]0)) {
         if (-not $item) { continue }
         $i = $item.IndexOf("`n")
-        $key = if ($i -lt 0) { $item } else { $item.Substring(0, $i) }
-        $value = if ($i -lt 0) { 'true' } else { $item.Substring($i + 1) }   # 값 없이 이름만 적은 항목은 참이다
-        if ($value.Contains([char]0xFFFD)) { throw "UTF-8 이 아닌 글자: $File 의 $key" }
-        if ($key -match '^include(if\..*)?\.path$' -and $value -notmatch '^(~|[A-Za-z]:|[\\/])') {
-            $value = [System.IO.Path]::GetFullPath($value, [System.IO.Path]::GetDirectoryName($File)).Replace('\', '/')
-        }
-        @{ Key = $key; Value = $value }
+        if ($i -lt 0) { @{ Key = $item; Value = '' } } else { @{ Key = $item.Substring(0, $i); Value = $item.Substring($i + 1) } }
     }
 }
 function Merge-GitConfig([string[]]$Sources, [string]$Target) {
-    # git 이 지금 쓰는 파일($Sources)의 항목을 $Target 에 옮긴다. 같은 항목이 있으면 지금 쓰는 값으로 바꾸고, $Target 에만 있는
-    # 항목은 남긴다. 임시 파일에서 고치고 다시 읽어 확인한 뒤에만 바꾼다. 원본 파일은 수정하지 않는다.
-    $groups = [ordered]@{}
-    foreach ($s in $Sources) {
-        foreach ($e in @(Read-GitConfig $s)) {
-            if (-not $groups.Contains($e.Key)) { $groups[$e.Key] = [System.Collections.ArrayList]::new() }
-            [void]$groups[$e.Key].Add($e.Value)
-        }
-    }
-    $tmp = "$Target.kwtmp"
+    # git 이 지금 쓰는 파일($Sources)의 내용을 $Target 끝에 그대로 붙인다. 뒤에 적힌 값이 이기므로 지금 쓰는 값과 순서가 유지된다.
+    # $Target 에 있던 같은 항목은 먼저 삭제하고, 거기에만 있는 항목은 남긴다. 임시 파일에서 고치고 다시 읽어 확인한 뒤에만
+    # 바꾼다. 원본 파일은 수정하지 않는다.
+    $tmp = "$Target.kwtmp"; $part = "$Target.kwpart"
     try {
         if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination $tmp -Force }
         else { [System.IO.File]::WriteAllText($tmp, '') }
-        foreach ($k in $groups.Keys) {
+        $want = [ordered]@{}   # 옮긴 뒤에도 같아야 하는 값. 여러 번 적힌 항목은 마지막 값이다
+        foreach ($s in $Sources) { foreach ($e in @(Read-GitConfig $s -Includes)) { $want[$e.Key] = $e.Value } }
+        foreach ($k in @($Sources | ForEach-Object { Read-GitConfig $_ } | ForEach-Object { $_.Key } | Select-Object -Unique)) {
             & git config --file $tmp --unset-all $k 2>$null
-            if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $k" }   # 5 는 지울 항목이 없다는 뜻이다
-            foreach ($v in $groups[$k]) {
-                & git config --file $tmp --add $k $v
-                if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $k" }
-            }
+            if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $k" }   # 5 는 삭제할 항목이 없다는 뜻이다
         }
-        $after = @(Read-GitConfig $tmp)
-        foreach ($k in $groups.Keys) {
-            $have = @($after | Where-Object { $_.Key -ceq $k } | ForEach-Object { $_.Value })
-            if (($have -join "`0") -cne ($groups[$k] -join "`0")) { throw "git 설정 확인 실패: $k" }
+        foreach ($s in $Sources) {
+            Copy-Item -LiteralPath $s -Destination $part -Force
+            # 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
+            foreach ($e in @(Read-GitConfig $s | Where-Object { $_.Key -match '^include(if\..*)?\.path$' -and $_.Value -notmatch '^(~|[A-Za-z]:|[\\/])' })) {
+                $full = [System.IO.Path]::GetFullPath($e.Value, [System.IO.Path]::GetDirectoryName($s)).Replace('\', '/')
+                & git config --file $part --fixed-value --replace-all $e.Key $full $e.Value
+                if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $($e.Key)" }
+            }
+            # 글자로 바꾸지 않고 바이트 그대로 붙여 UTF-8 이 아닌 이름도 지금과 같게 남긴다. 파일 맨 앞의 UTF-8 표시만 뺀다.
+            $bytes = [System.IO.File]::ReadAllBytes($part)
+            $skip = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+            $out = [System.IO.File]::Open($tmp, [System.IO.FileMode]::Append)
+            try { $out.WriteByte(10); $out.Write($bytes, $skip, $bytes.Length - $skip) } finally { $out.Dispose() }
+        }
+        $have = @{}
+        foreach ($e in @(Read-GitConfig $tmp -Includes)) { $have[$e.Key] = $e.Value }
+        foreach ($k in $want.Keys) {
+            if ($k -match '^include(if\..*)?\.path$') { continue }
+            if ($have[$k] -cne $want[$k]) { throw "git 설정 확인 실패: $k" }
         }
         if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination "$Target.kw.bak" -Force }
         Move-Item -LiteralPath $tmp -Destination $Target -Force
-    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    } finally { Remove-Item -LiteralPath $tmp, $part -Force -ErrorAction SilentlyContinue }
 }
-
 function Get-OldVersionText {
     # 알림에 적을 업데이트 전 버전이다. 플러그인마다 다르면 가장 낮은 값을 쓰고, 버전 형식이 아닌 값
     # (버전을 쓰기 전에 설치되어 commit 번호가 적힌 플러그인)이 있으면 '이전 버전' 으로 적는다.
