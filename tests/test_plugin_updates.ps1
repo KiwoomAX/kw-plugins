@@ -239,12 +239,14 @@ function Add-External($Pc, [string]$Name, $Source, $Auto) {
 $pc = New-Pc -Auto @{ a = $true }
 Add-External $pc 'ext' @{ source = 'github'; repo = 'other/x'; ref = 'release_AX' } $true
 Add-External $pc 'claude-plugins-official' @{ source = 'github'; repo = 'anthropics/claude-plugins-official' } $null
+Add-External $pc 'claude-code-plugins' @{ source = 'github'; repo = 'anthropics/claude-code' } $null
 Add-External $pc 'quiet' @{ source = 'github'; repo = 'other/y' } $null
 Add-External $pc 'local' @{ source = 'directory'; path = 'D:\x' } $true
 $null = Add-Release $pc 'a' 'release_AX' '1.1.0'
 $r = Start-Hook $pc
 Check '외부 마켓플레이스는 release_AX 가 적혀 있어도 자동 업데이트를 비활성화하고 실행하지 않는다' { ($r.Known.ext.autoUpdate -eq $false) -and ($r.Calls -notmatch 'ext') -and ($r.Screen -match '외부 마켓플레이스의 자동 업데이트를 비활성화했습니다: ext') }
-Check '값이 없는 공식 마켓플레이스에는 거짓을 직접 적는다' { $r.Known.'claude-plugins-official'.autoUpdate -eq $false }
+Check '목록의 officialRepos 에 있는 공식 마켓플레이스는 바꾸지 않는다' { ($null -eq $r.Known.'claude-plugins-official'.autoUpdate) -and ($r.Screen -notmatch 'claude-plugins-official') }
+Check '그 밖의 공식 마켓플레이스는 값이 없으면 거짓을 직접 적는다' { $r.Known.'claude-code-plugins'.autoUpdate -eq $false }
 Check '이미 꺼진 외부 마켓플레이스와 이 PC 의 폴더는 바꾸지 않는다' { ($null -eq $r.Known.quiet.autoUpdate) -and ($r.Known.local.autoUpdate -eq $true) }
 Check '같은 세션에서 사내 플러그인은 업데이트한다' { ($r.A -eq '1.1.0') -and ($r.Known.a.autoUpdate -eq $true) }
 $r = Start-Hook $pc

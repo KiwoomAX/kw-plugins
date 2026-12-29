@@ -1619,7 +1619,7 @@ function Update-AutoValues {
     $kr = Get-Prop $known 'marketplaces'; if ($null -eq $kr) { $kr = $known }
     $skip = @($manifest.marketplaces | Where-Object { (Get-Prop $_ 'ours') -eq $true } | ForEach-Object { Get-Prop $_ 'name' }) +
         @($manifest.retiredMarketplaces | ForEach-Object { Get-Prop $_ 'name' })
-    $jobs = @(Get-ExternalAutoNames (Read-Json $settingsPath) $kr @(Get-Prop $manifest 'releaseBranchRepos') $skip | ForEach-Object { @{ Name = $_; On = $false; External = $true } })
+    $jobs = @(Get-ExternalAutoNames (Read-Json $settingsPath) $kr (@(Get-Prop $manifest 'releaseBranchRepos') + @(Get-Prop $manifest 'officialRepos')) $skip | ForEach-Object { @{ Name = $_; On = $false; External = $true } })
     $auto = "$env:KWCT_AUTO" | Where-Object { $_ } | ConvertFrom-Json
     $jobs += @($auto.PSObject.Properties | Where-Object { $_ } | ForEach-Object { @{ Name = $_.Name; On = [bool]$_.Value; External = $false } })
     foreach ($j in $jobs) {

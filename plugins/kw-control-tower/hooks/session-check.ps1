@@ -753,9 +753,9 @@ try {
     }
 
     # --- 질문 18. 다른 마켓플레이스가 허용한 저장소의 release_AX 만 자동으로 업데이트하나 ---
-    # 외부 마켓플레이스의 자동 업데이트는 비활성화한다. 허용한 저장소라도 release_AX 가 없거나 등록에 다른 브랜치가 적혀 있으면
+    # 외부 마켓플레이스의 자동 업데이트는 비활성화하되 목록의 officialRepos 는 그대로 둔다. 허용한 저장소라도 release_AX 가 없거나 등록에 다른 브랜치가 적혀 있으면
     # 비활성화하고, release_AX 를 받을 수 있게 되면 다시 활성화한다(2026-12-22 사용자 결정). 백그라운드에서는 알림을 볼 수 없어 바꾸지 않는다.
-    $external = @(Get-ExternalAutoNames $settings $knownRoot $allowed $oursNames)
+    $external = @(Get-ExternalAutoNames $settings $knownRoot ($allowed + @(Get-Prop $manifest 'officialRepos')) $oursNames)
     if ($external.Count -gt 0) { Add-Note 11 "외부 마켓플레이스의 자동 업데이트가 활성화되어 있습니다: $($external -join ', ')" }
 
     # 클로드 코드의 자동 업데이트는 첫 메시지 뒤 최대 10분 안의 무작위 시각에 실행되고 실패해도 알리지 않는다. 그래서 같은
