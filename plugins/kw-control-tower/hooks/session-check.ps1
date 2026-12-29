@@ -253,6 +253,17 @@ function Test-TakesRef($Registration) {
     return ($null -ne (Get-Prop $source 'repo')) -or ($null -ne (Get-Prop $source 'url'))
 }
 
+function Test-GitConfigSplit([string]$UserValue, [string]$RealHome) {
+    # git 이 사용자 폴더(C:\Users\<이름>)가 아닌 곳의 .gitconfig 를 읽는 PC 인지 본다. 회사 계정의 홈 폴더가 네트워크 드라이브로
+    # 지정된 PC 가 그렇다. 세션 점검 훅과 동기화 스크립트에 같은 함수가 있다. 글자 그대로 같아야 한다.
+    # 위치를 직접 정한 PC(GIT_CONFIG_GLOBAL 이 있거나 HOME 이 회사 계정의 홈 폴더와 다름)는 그대로 둔다. USERPROFILE 이
+    # 실제 사용자 폴더와 다르면 시험용 환경이므로 실제 사용자 환경 변수를 바꾸지 않게 거짓을 돌려준다.
+    if ($env:GIT_CONFIG_GLOBAL -or $UserValue) { return $false }
+    if (-not $RealHome -or "$env:USERPROFILE".TrimEnd('\') -ne $RealHome.TrimEnd('\')) { return $false }
+    $account = "$env:HOMEDRIVE$env:HOMEPATH".Replace('/', '\').TrimEnd('\')
+    if (-not $account -or $account -eq $RealHome.TrimEnd('\')) { return $false }
+    return (-not $env:HOME) -or ($env:HOME.Replace('/', '\').TrimEnd('\') -eq $account)
+}
 function Get-RemoteUrl {
     # 마켓플레이스 등록의 source 에서 코드 저장소 주소를 만든다. 최신 commit 을 확인할 수 없는
     # 형식이면 $null 이다. github 이면 코드 저장소 이름으로 만들고, https 주소면 그대로 쓴다.
@@ -803,6 +814,15 @@ try {
     if ($updates.Count -gt 0) { Add-Note 11 "새 버전이 있는 마켓플레이스가 있습니다: $(($updates | ForEach-Object { $_.Name }) -join ', ')" -Update }
     if ($autoSet.Count -gt 0) { Add-Note 11 "마켓플레이스의 자동 업데이트 값을 바꿉니다: $(@($autoSet.Keys) -join ', ')" }
     if ($updates.Count -eq 0 -and $autoSet.Count -eq 0 -and $records.Count -gt 0) { Add-Note 11 '마켓플레이스를 확인한 기록을 바꿉니다.' -Update }
+
+    # --- 질문 19. git 이 사용자 폴더의 .gitconfig 를 읽나 ----------------------
+    # 네트워크 드라이브는 응답이 늦을 수 있어 폴더를 열지 않고 환경 변수와 레지스트리 값만 본다. 동기화가 홈 폴더에 접속하지
+    # 못한 날에는 상태 파일의 gitConfigWait 에 날짜가 있으므로 그날은 다시 호출하지 않는다.
+    $script:Budget.Registry++
+    if ($script:GitExe -and $kwState['gitConfigWait'] -ne $todayText -and
+        (Test-GitConfigSplit ([Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')) ([Environment]::GetFolderPath('UserProfile')))) {
+        Add-Note 12 'git 설정이 사용자 폴더와 회사 계정의 홈 폴더로 나뉘어 있습니다.'
+    }
 }
 catch {
     # 사용자에게는 아무것도 표시하지 않고 종료한다. 세션 시작을 훅의 사정으로 어지럽히지 않는다.

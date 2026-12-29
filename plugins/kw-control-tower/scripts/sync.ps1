@@ -471,6 +471,65 @@ function Test-TakesRef($Registration) {
     return ($null -ne (Get-Prop $source 'repo')) -or ($null -ne (Get-Prop $source 'url'))
 }
 
+function Test-GitConfigSplit([string]$UserValue, [string]$RealHome) {
+    # git 이 사용자 폴더(C:\Users\<이름>)가 아닌 곳의 .gitconfig 를 읽는 PC 인지 본다. 회사 계정의 홈 폴더가 네트워크 드라이브로
+    # 지정된 PC 가 그렇다. 세션 점검 훅과 동기화 스크립트에 같은 함수가 있다. 글자 그대로 같아야 한다.
+    # 위치를 직접 정한 PC(GIT_CONFIG_GLOBAL 이 있거나 HOME 이 회사 계정의 홈 폴더와 다름)는 그대로 둔다. USERPROFILE 이
+    # 실제 사용자 폴더와 다르면 시험용 환경이므로 실제 사용자 환경 변수를 바꾸지 않게 거짓을 돌려준다.
+    if ($env:GIT_CONFIG_GLOBAL -or $UserValue) { return $false }
+    if (-not $RealHome -or "$env:USERPROFILE".TrimEnd('\') -ne $RealHome.TrimEnd('\')) { return $false }
+    $account = "$env:HOMEDRIVE$env:HOMEPATH".Replace('/', '\').TrimEnd('\')
+    if (-not $account -or $account -eq $RealHome.TrimEnd('\')) { return $false }
+    return (-not $env:HOME) -or ($env:HOME.Replace('/', '\').TrimEnd('\') -eq $account)
+}
+function Read-GitConfig([string]$File) {
+    # 설정 파일의 항목을 적힌 순서대로 돌려준다. 다른 파일을 불러오는 상대 경로는 파일이 옮겨지면 달라지므로 전체 경로로 바꾼다.
+    $raw = @(& git config --file $File --no-includes --null --list 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "git 설정 읽기 실패: $File" }
+    foreach ($item in $raw.Split([char]0)) {
+        if (-not $item) { continue }
+        $i = $item.IndexOf("`n")
+        $key = if ($i -lt 0) { $item } else { $item.Substring(0, $i) }
+        $value = if ($i -lt 0) { 'true' } else { $item.Substring($i + 1) }   # 값 없이 이름만 적은 항목은 참이다
+        if ($value.Contains([char]0xFFFD)) { throw "UTF-8 이 아닌 글자: $File 의 $key" }
+        if ($key -match '^include(if\..*)?\.path$' -and $value -notmatch '^(~|[A-Za-z]:|[\\/])') {
+            $value = [System.IO.Path]::GetFullPath($value, [System.IO.Path]::GetDirectoryName($File)).Replace('\', '/')
+        }
+        @{ Key = $key; Value = $value }
+    }
+}
+function Merge-GitConfig([string[]]$Sources, [string]$Target) {
+    # git 이 지금 쓰는 파일($Sources)의 항목을 $Target 에 옮긴다. 같은 항목이 있으면 지금 쓰는 값으로 바꾸고, $Target 에만 있는
+    # 항목은 남긴다. 임시 파일에서 고치고 다시 읽어 확인한 뒤에만 바꾼다. 원본 파일은 수정하지 않는다.
+    $groups = [ordered]@{}
+    foreach ($s in $Sources) {
+        foreach ($e in @(Read-GitConfig $s)) {
+            if (-not $groups.Contains($e.Key)) { $groups[$e.Key] = [System.Collections.ArrayList]::new() }
+            [void]$groups[$e.Key].Add($e.Value)
+        }
+    }
+    $tmp = "$Target.kwtmp"
+    try {
+        if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination $tmp -Force }
+        else { [System.IO.File]::WriteAllText($tmp, '') }
+        foreach ($k in $groups.Keys) {
+            & git config --file $tmp --unset-all $k 2>$null
+            if (@(0, 5) -notcontains $LASTEXITCODE) { throw "git 설정 쓰기 실패: $k" }   # 5 는 지울 항목이 없다는 뜻이다
+            foreach ($v in $groups[$k]) {
+                & git config --file $tmp --add $k $v
+                if ($LASTEXITCODE -ne 0) { throw "git 설정 쓰기 실패: $k" }
+            }
+        }
+        $after = @(Read-GitConfig $tmp)
+        foreach ($k in $groups.Keys) {
+            $have = @($after | Where-Object { $_.Key -ceq $k } | ForEach-Object { $_.Value })
+            if (($have -join "`0") -cne ($groups[$k] -join "`0")) { throw "git 설정 확인 실패: $k" }
+        }
+        if (Test-Path -LiteralPath $Target) { Copy-Item -LiteralPath $Target -Destination "$Target.kw.bak" -Force }
+        Move-Item -LiteralPath $tmp -Destination $Target -Force
+    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+}
+
 function Get-OldVersionText {
     # 알림에 적을 업데이트 전 버전이다. 플러그인마다 다르면 가장 낮은 값을 쓰고, 버전 형식이 아닌 값
     # (버전을 쓰기 전에 설치되어 commit 번호가 적힌 플러그인)이 있으면 '이전 버전' 으로 적는다.
@@ -551,6 +610,7 @@ try {
 # (refreshed), 권장 기록(suggestedDone), 비활성화를 다시 시도할 권장 플러그인(followsOff), 단계별 실패 확인값(stuck-step<N>), kw-plugins 의 하루 실패 횟수(updateFails)다.
 # 다른 마켓플레이스는 이름마다 업데이트를 마친 commit 번호(synced-), 하루 실패 횟수와 실패한 플러그인(fails-), 제한 시간에 걸려
 # 남은 업데이트(partial-), GitHub 를 확인하지 못한 날짜(unchecked-)를 적는다.
+# 회사 계정의 홈 폴더에 접속하지 못한 날짜(gitConfigWait)도 적는다.
 # 이전 버전이 적은 ranOnce 는 권장 기록으로 전환할 때만 읽는다.
 $state = @{}
 if (Test-Path -LiteralPath $statePath) {
@@ -1400,6 +1460,35 @@ try {
 } else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
 Save-State
 
+# ---------------------------------------------------------------- 단계 12
+# 단계 11 은 시간이 모자랄 때 밀리도록 맨 마지막에 실행하므로 이 단계를 그 앞에 둔다.
+Show '12. git 설정을 사용자 폴더의 파일 하나로 모읍니다.'
+if (Want 12) {
+try {
+    # 회사 계정의 홈 폴더가 네트워크 드라이브(예: U:\)인 PC 에서 git 은 그 폴더의 .gitconfig 를 읽고, 홈 폴더를 사용자 폴더로 보는
+    # 프로그램은 C:\Users\<이름>\.gitconfig 를 읽는다. 로그인 연결이 한쪽에만 있으면 GitHub 로그인 창이 뜬다. 지금 쓰는 값을
+    # 사용자 폴더의 파일로 옮기고 GIT_CONFIG_GLOBAL 이 그 파일을 가리키게 한다(2026-12-29 사용자 결정).
+    $gitTarget = Join-Path $userHome '.gitconfig'
+    $userValue = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'User')
+    if (-not (Test-GitConfigSplit $userValue ([Environment]::GetFolderPath('UserProfile')))) { Say '이미 한 파일만 쓰거나 위치를 직접 정한 PC 입니다. 그대로 둡니다.' }
+    elseif (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { Say 'git 이 없어 그대로 둡니다.' }
+    elseif (-not (Test-Path -LiteralPath "$env:HOMEDRIVE$env:HOMEPATH" -PathType Container)) {
+        if (-not $WhatIfOnly) { $state['gitConfigWait'] = Get-Date -Format 'yyyy-MM-dd' }
+        Say "홈 폴더에 접속할 수 없어 내일 다시 확인합니다: $env:HOMEDRIVE$env:HOMEPATH"
+    }
+    else {
+        $xdg = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.config' }
+        $gitSources = @((Join-Path $xdg 'git\config'), (Join-Path "$env:HOMEDRIVE$env:HOMEPATH" '.gitconfig') | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+        if (-not $WhatIfOnly) {
+            Merge-GitConfig $gitSources $gitTarget
+            [Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', $gitTarget, 'User')
+            $state.Remove('gitConfigWait')
+        }
+        Note "git 이 $gitTarget 만 읽도록 바꾸고 지금 쓰던 git 설정을 옮겼습니다. 열려 있는 터미널과 클로드 코드를 모두 닫고 새로 열면 적용됩니다."
+    }
+} catch { Fail '12' "git 설정을 옮기지 못했습니다. 이전 설정은 그대로입니다: $($_.Exception.Message)" }
+} else { Say '이 단계는 고칠 것이 없어 건너뜁니다.' }
+Save-State
 # ---------------------------------------------------------------- 단계 11
 # 세션 점검 훅이 전달한 마켓플레이스만 업데이트한다. kw-plugins 는 단계 1·2 가 다룬다. 시간이 모자라면 이 단계만
 # 다음 세션으로 밀리도록 맨 마지막에 둔다.
